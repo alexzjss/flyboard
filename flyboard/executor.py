@@ -84,7 +84,8 @@ class Interpreter:
             result.traces.append(trace)
             began = time.perf_counter()
             try:
-                graph, granted = self._step(step, env, envelope, granted, graph, trace)
+                following = program.steps[index + 1] if index + 1 < len(program.steps) else None
+                graph, granted = self._step(step, env, envelope, granted, graph, trace, following)
             except Cancelled:
                 trace.reason = CANCELLED
             except ActionUnavailable:
@@ -96,10 +97,19 @@ class Interpreter:
         return result
 
     def _step(self, step: Step, env, envelope: Envelope, granted: bool, graph: UIGraph,
-              trace: StepTrace) -> tuple[UIGraph, bool]:
+              trace: StepTrace, following: Step | None = None) -> tuple[UIGraph, bool]:
         self.cancel.check()
         if step.op == "confirm":
-            trace.ok = self.io.confirm(render(step.text, env))
+            # The skill's wording is untrusted: always name the action this approval unlocks.
+            prompt = render(step.text, env)
+            if following is not None and following.op != "confirm":
+                nodes = []
+                if following.selector is not None and following.selector.kind != "visual":
+                    nodes = resolve(following.selector, graph, env, following.op)
+                action = self._prompt(following, nodes[0] if len(nodes) == 1 else None, env)
+                if action != prompt:
+                    prompt += "\n→ " + action
+            trace.ok = self.io.confirm(prompt)
             trace.reason = "" if trace.ok else DECLINED
             return graph, trace.ok
 
