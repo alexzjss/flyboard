@@ -172,8 +172,8 @@ def compile_skill(utterance: str, program: Program, env: Mapping[str, str], grap
     Returns None if the result cannot safely be stored or a value's position is ambiguous.
     """
     utterance = utterance.strip()
-    values = set(env.values())
-    if len(values) != len(env) or any(utterance.count(value) > 1 for value in values if value):
+    values = [value for value in env.values() if value]
+    if len(set(values)) != len(values) or any(utterance.count(value) > 1 for value in values):
         return None
     # A hole that names a target stays literal: "clique em {x}" must not become a catch-all skill.
     targets = frozenset(name for step in program.steps for sel in (step.selector, *(c.selector for c in step.expect))
