@@ -269,3 +269,7 @@ def test_set_on_a_node_without_a_value_fails_instead_of_typing_into_the_focused_
     page.focus(next(n for n in page.snapshot() if n.name == "Nome"))
     run = Interpreter(page, ScriptedIO()).run(loads_program(f'set @{heading.id} = "x"'))
     assert not run.ok and run.traces[0].reason == "unavailable" and value(page, "Nome") == ""
+    page.page.evaluate("document.body.insertAdjacentHTML('beforeend', '<div role=\"cell\" contenteditable id=\"c\">old</div>')")
+    cell = next(n for n in page.snapshot() if n.role == "cell")
+    assert Interpreter(page, ScriptedIO()).run(loads_program(f'set @{cell.id} = "novo"')).ok
+    assert page.page.inner_text("#c") == "novo"

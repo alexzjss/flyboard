@@ -69,7 +69,8 @@ _JS = r"""
     const text = ownText(el);
     if (!role && text && !(parent && leafy.has(emitted.get(parent)))) role = 'text';
     if (!role) continue;
-    const editable = role === 'textbox' && (el.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA') && !el.readOnly && !el.disabled;
+    const host = el.isContentEditable && !el.parentElement?.isContentEditable;  // editable whatever its ARIA role
+    const editable = (host || (role === 'textbox' && (el.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA'))) && !el.readOnly && !el.disabled;
     const password = el.type === 'password';
     const name = (el.getAttribute('aria-label') || el.labels?.[0]?.innerText
       || (tag === 'INPUT' && inputs[el.type] === 'button' ? el.value : '')
