@@ -1,0 +1,1 @@
+{"device":"cpu","mode":"mixed","steps":2,"threads":4,"max_image_edge":320,"max_new_tokens":64,"group_size":2,"policy_updates":1,"checkpointing":false,"temperature":0.65,"seed":459}

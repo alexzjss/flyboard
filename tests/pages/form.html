@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Cadastro</title>
+<style>body{font:16px sans-serif;margin:24px} label{display:block;margin:10px 0} [hidden]{display:none}
+canvas{display:block;margin-top:16px}</style></head>
+<body>
+<h1>Cadastro</h1>
+<section id="s1">
+  <label>Nome <input id="nome" type="text"></label>
+  <label><span id="lmail">E-mail</span> <input id="email" type="text" aria-labelledby="lmail"></label>
+  <button id="next" type="button">Próximo</button>
+</section>
+<section id="s2" hidden>
+  <label>Mensagem <textarea id="msg" rows="4" cols="40"></textarea></label>
+  <label><input id="terms" type="checkbox"> Aceito os termos</label>
+  <button id="send" type="button">Enviar</button>
+</section>
+<output id="status"></output>
+<canvas id="cv" width="200" height="60"></canvas>
+<script>
+const q = new URLSearchParams(location.search), $ = id => document.getElementById(id);
+if (q.get('v') === '2') $('lmail').textContent = 'Seu e-mail';
+if (q.get('bench') === '1') {
+  const grid = document.createElement('section');
+  grid.style.cssText = 'display:grid;grid-template-columns:repeat(20, minmax(0, 1fr));gap:2px';
+  for (let i = 0; i < 260; i++) {
+    const field = document.createElement('input');
+    field.setAttribute('aria-label', 'Benchmark ' + i);
+    grid.append(field);
+  }
+  document.body.append(grid);
+}
+$('next').onclick = () => { $('s1').hidden = true; $('s2').hidden = false; };
+$('send').onclick = () => { $('status').textContent = 'Enviado: ' + $('nome').value + ' <' + $('email').value + '>'; };
+// A control that exists only as pixels: no DOM node, no accessible name.
+const c = $('cv').getContext('2d');
+c.fillStyle = '#c62828'; c.beginPath(); c.arc(30, 30, 22, 0, 7); c.fill();
+$('cv').onclick = e => { if (Math.hypot(e.offsetX - 30, e.offsetY - 30) <= 22) $('status').textContent = 'Gravando'; };
+</script>
+</body></html>
