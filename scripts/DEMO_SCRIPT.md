@@ -31,8 +31,7 @@ nativo da página local (B2/B3 não são usados no ensaio):
 
 Se solicitado no terminal, traga a janela do Edge com o título indicado para o
 primeiro plano. O ensaio espera F6 (sim) ou F7 (não) em D2 e D3, sem tirar o foco do alvo.
-No Edge via UIA, o D1 usa uma única linha: o controle do Edge não aceita as quebras
-enviadas como texto Unicode. Teste as quebras no Bloco de Notas.
+No Edge via UIA, D1 insere o texto Unicode com quebra de linha no campo Mensagem.
 Pause interrompe a execução. No modo nativo, grave a tela inteira com
 Ferramenta de Captura do Windows (`Win+Shift+R`, selecione a área, **Iniciar**);
 salve como `.flyboard\videos\flyboard-windows.mp4`. Antes de gravar, use uma janela

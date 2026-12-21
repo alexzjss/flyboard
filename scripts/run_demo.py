@@ -10,7 +10,7 @@ from uuid import uuid4
 from flyboard import config
 from flyboard.app import HotkeyManager, OverlayIO, PynputHotkeyBackend, TkOverlayView
 from flyboard.app.build import build
-from flyboard.bench import DICTATION_TEXT, browser_desktop, run_scenarios
+from flyboard.bench import browser_desktop, run_scenarios
 from flyboard.core.safety import Cancelled
 from flyboard.journal import Journal
 from flyboard.kernel import Outcome
@@ -37,19 +37,51 @@ def _foreground_title() -> str:
     return title.value
 
 
+def _activate_demo_window(title: str) -> bool:
+    import ctypes
+    from ctypes import wintypes
+
+    user = ctypes.windll.user32
+    user.SetForegroundWindow.argtypes = (wintypes.HWND,)
+    user.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+    user.IsWindowVisible.argtypes = (wintypes.HWND,)
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    handles = []
+
+    @callback
+    def collect(hwnd, _):
+        caption = ctypes.create_unicode_buffer(512)
+        if (user.IsWindowVisible(hwnd) and user.GetWindowTextW(hwnd, caption, len(caption))
+                and caption.value.startswith(title + " - ")):
+            handles.append(hwnd)
+        return True
+
+    user.EnumWindows(collect, 0)
+    if len(handles) != 1:
+        return False
+    user.SetForegroundWindow(handles[0])
+    if title not in _foreground_title():
+        user.keybd_event(0x12, 0, 0, 0)
+        user.keybd_event(0x12, 0, 2, 0)
+        user.SetForegroundWindow(handles[0])
+    return True
+
+
 def _open_edge_form(page, platform, cancel, url: str, title: str, *, timeout: float = 30) -> None:
     page.goto(url)
     page.evaluate("(title) => { document.title = title; }", title)
     page.bring_to_front()
     deadline = time.perf_counter() + timeout
-    prompted = False
+    attempted = prompted = False
     while time.perf_counter() < deadline:
         cancel.check()
         if title in _foreground_title():
             ready = any(n.name == "Nome" and n.role == "textbox" for n in platform.snapshot())
             if ready and title in _foreground_title():
                 return
-        elif not prompted:
+        elif not attempted and _activate_demo_window(title):
+            attempted = True
+        elif not prompted and attempted:
             print(f'Traga a janela do Edge com o título "{title}" para o primeiro plano.', flush=True)
             prompted = True
         time.sleep(0.02)
@@ -86,7 +118,7 @@ def _windows_demo() -> None:
                     _open_edge_form(page, product.platform, product.cancel, url, title)
 
                 run_scenarios(product.platform, Journal(), on_scenario=_show, confirm=confirm,
-                              cancel=product.cancel, open_page=open_page, dictation_text=DICTATION_TEXT.splitlines()[0])
+                              cancel=product.cancel, open_page=open_page)
         finally:
             product.close()
 

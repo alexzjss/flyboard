@@ -58,7 +58,7 @@ def test_demo_reopens_fixture_for_each_scenario(tmp_path):
 def test_native_demo_waits_for_its_edge_window(monkeypatch, capsys):
     title = "Flyboard Demo · 12345678"
     url = "file:///form.html"
-    titles = iter(["Cadastro - Microsoft Edge", title, title])
+    titles = iter(["Cadastro - Microsoft Edge", "Explorador", title, title])
     calls = []
 
     class Page:
@@ -84,9 +84,10 @@ def test_native_demo_waits_for_its_edge_window(monkeypatch, capsys):
         return result
 
     monkeypatch.setattr(run_demo, "_foreground_title", foreground_title)
+    monkeypatch.setattr(run_demo, "_activate_demo_window", lambda target: calls.append(target) or True)
     run_demo._open_edge_form(Page(), Platform(), CancelToken(), url, title)
 
-    assert calls[3:] == ["Cadastro - Microsoft Edge", title, "snapshot", title]
+    assert calls[3:] == ["Cadastro - Microsoft Edge", title, "Explorador", title, "snapshot", title]
     assert title in capsys.readouterr().out
 
 

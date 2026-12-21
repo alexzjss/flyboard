@@ -31,18 +31,29 @@ FORM_NAME = "João Ávila"
 FORM_EMAIL = "joao@exemplo.com.br"
 FORM_REQUEST = f"Faça o cadastro de {FORM_NAME}, avance e envie"
 FORM_STATUS = f"Enviado: {FORM_NAME} <{FORM_EMAIL}>"
-FORM_STEPS = ('set textbox "Nome" = "{name}"', 'invoke button "Próximo"', 'invoke button "Enviar"')
+FORM_STEPS = (
+    'set textbox "Nome" = "{name}"',
+    'invoke button "Próximo" => exists button "Enviar"',
+    'invoke button "Enviar"',
+)
+
+
+def _form_steps(platform: Platform) -> tuple[str, ...]:
+    status = f"Enviado: {{name}} <{FORM_EMAIL}>"
+    sent = f'exists any "{status}"' if platform.name == "windows" else f'value status id "status" == "{status}"'
+    return (*FORM_STEPS[:-1], f"{FORM_STEPS[-1]} => {sent}")
 
 
 class RecordedPolicy:
-    def __init__(self) -> None:
+    def __init__(self, steps: tuple[str, ...] = FORM_STEPS) -> None:
         self.calls = 0
+        self.steps = steps
 
     def plan(self, request: str, graph: UIGraph) -> tuple[str, float, dict[str, str]] | None:
         self.calls += 1
         if request == FORM_REQUEST:
             name = request.removeprefix("Faça o cadastro de ").removesuffix(", avance e envie")
-            return "\n".join(FORM_STEPS), 1.0, {"name": name}
+            return "\n".join(self.steps), 1.0, {"name": name}
         return None
 
 
@@ -129,7 +140,7 @@ def run_scenarios(platform: Platform, journal: Journal, *,
         cancel.check()
     open_page(PAGE)
     setup = Interpreter(platform, ScriptedIO(), cancel=cancel).run(loads_program(
-        'invoke button "Próximo"\nfocus textbox "Mensagem"'))
+        'invoke button "Próximo" => exists textbox "Mensagem"\nfocus textbox "Mensagem"'))
     _require(setup.ok, "focar o campo de ditado")
     direct = Kernel(platform, ScriptedIO(), journal=journal, cancel=cancel).handle(
         Utterance(dictation_text, DICTATION))
@@ -139,7 +150,7 @@ def run_scenarios(platform: Platform, journal: Journal, *,
              and focused is not None and focused.value == dictation_text, "D1: ditado Unicode exato")
     record("D1", direct)
 
-    store, policy = SkillStore(), RecordedPolicy()
+    store, policy = SkillStore(), RecordedPolicy(_form_steps(platform))
     form_io = _FormIO(platform, confirm)
     kernel = Kernel(platform, form_io, store=store, journal=journal, cancel=cancel,
                     layers=[SkillLayer(store), RuleLayer(), ModelLayer(policy)])
@@ -169,18 +180,19 @@ def run_scenarios(platform: Platform, journal: Journal, *,
 
 
 class _RecordedStepPolicy:
-    def __init__(self) -> None:
+    def __init__(self, steps: tuple[str, ...]) -> None:
         self.calls = 0
+        self.steps = steps
 
     def next_step(self, request: str, graph: UIGraph) -> str:
-        step = FORM_STEPS[self.calls]
+        step = self.steps[self.calls]
         self.calls += 1
         return step
 
 
 def _baseline(platform: Platform) -> tuple[float, int]:
     _prepare_form(platform)
-    policy, form_io = _RecordedStepPolicy(), _FormIO(platform)
+    policy, form_io = _RecordedStepPolicy(_form_steps(platform)), _FormIO(platform)
     interpreter = Interpreter(platform, form_io)
     began = time.perf_counter()
     for _ in FORM_STEPS:
