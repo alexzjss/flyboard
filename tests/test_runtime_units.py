@@ -208,3 +208,20 @@ def test_label_ending_in_punctuation_wins_over_its_prefix():
     both = graph(*FORM, box("9", "button", "Próximo!"))
     program = RuleLayer().propose(Request("clique em Próximo! e clique em Próximo!"), both).program
     assert [resolve(step.selector, both, {})[0].id for step in program.steps] == ["9", "9"]
+
+
+def test_fill_skill_does_not_swallow_a_second_assignment():
+    store = SkillStore()
+    text = "preencha Nome com Ana"
+    proposal = RuleLayer().propose(Request(text), FORM)
+    store.add(compile_skill(text, proposal.program, proposal.env, FORM)[0])
+    assert store.match("preencha Nome com Bia, E-mail com b@x.org", FORM) is None
+    assert store.match("preencha Nome com Bia e E-mail com b@x.org", FORM) is None
+    assert store.match("preencha Nome com Silva, Bia e Caio", FORM)[1] == {"p1": "Silva, Bia e Caio"}
+
+
+def test_equal_values_bind_in_request_order_past_nine():
+    env = {f"v{n}": "x" if n in (2, 10) else f"u{n}" for n in range(1, 11)}
+    utterance = " ".join(f"f{n} {env[f'v{n}']}" for n in range(1, 11))
+    _, mapping, _ = generalise(utterance, env)
+    assert mapping["v2"] == "{p2}" and mapping["v10"] == "{p10}"
