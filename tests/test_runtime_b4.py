@@ -18,12 +18,12 @@ from flyboard.dsl import Cond, Selector, Skill, Step, dumps, loads, loads_progra
 from flyboard.dsl.ast import render
 from flyboard.executor import Interpreter
 from flyboard.kernel import Kernel
-from flyboard.router import Request, Router, RuleLayer
+from flyboard.router import ModelLayer, Request, Router, RuleLayer
 from flyboard.router._ranker_weights import WEIGHTS
 from flyboard.router.base import RISK_SHIFT, THRESHOLDS
 from flyboard.router.calibration import journal_thresholds
 from flyboard.router.ranker import ElementRanker, journal_pairs, synthetic_pairs, train
-from flyboard.skills import SkillLayer, SkillStore
+from flyboard.skills import SkillLayer, SkillStore, compile_skill
 from flyboard.verifier import resolve
 
 
@@ -231,6 +231,23 @@ class Desk:
         self.screen = UIGraph(nodes)
 
 
+def test_model_dialog_button_requires_one_confirmation_and_does_not_learn():
+    class Policy:
+        def plan(self, request, graph):
+            return "invoke @accept", 1.0
+
+    desk = Desk(Node("window", "window", "Form"),
+                control("dialog", "dialog", "Confirmation"),
+                control("accept", "button", "", "dialog", "invoke"))
+    io = ScriptedIO([True])
+    kernel = Kernel(desk, io, layers=[ModelLayer(Policy(), named_targets=True)])
+    outcome = kernel.command("continue")
+
+    assert outcome.ok and desk.invoked == ["accept"]
+    assert len(io.prompts) == 1 and outcome.traces[0].risk == Risk.COMMIT
+    assert not outcome.compiled and not kernel.store.skills
+
+
 def test_policy_holes_with_the_same_value_do_not_compile_a_skill():
     class Policy:
         def plan(self, request, graph):
@@ -257,9 +274,17 @@ def test_clearing_two_fields_does_not_compile_a_skill():
     command = 'fill Name with "", City with ""'
 
     outcome = kernel.command(command)
-    assert outcome.ok and outcome.layer == "L1"
+    assert not outcome.ok and outcome.reason == "no_route"
+    assert (desk.screen.get("name").value, desk.screen.get("city").value) == ("Ana", "Recife")
+    assert not kernel.store.skills
+
+    before = desk.snapshot()
+    program = loads_program('set @name = "{v1}"\nset @city = "{v2}"')
+    env = {"v1": "", "v2": ""}
+    run = kernel.interpreter.run(program, env)
+    assert run.ok and all(trace.verified for trace in run.traces)
     assert (desk.screen.get("name").value, desk.screen.get("city").value) == ("", "")
-    assert not outcome.compiled and not kernel.store.skills
+    assert compile_skill(command, program, env, before, observations=run.observations) is None
 
 
 def test_scoped_list_selection_does_not_replay_in_another_list():

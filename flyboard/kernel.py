@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from flyboard.core.io import UserIO
-from flyboard.core.safety import CancelToken, Envelope, Risk, classify
+from flyboard.core.safety import CancelToken, Envelope, Risk, classify_target
 from flyboard.dsl import Program, Selector, Step, substitute
 from flyboard.executor import REPAIRABLE, Grounder, Interpreter, RunResult, StepTrace
 from flyboard.verifier import resolve
@@ -175,7 +175,7 @@ class Kernel:
         for index in proposal.unnamed:
             step = proposal.program.steps[index]
             nodes = resolve(step.selector, graph, proposal.env, step.op)
-            if len(nodes) == 1 and classify(step.op, nodes[0].name, nodes[0].role, graph) > self.envelope.max_risk:
+            if len(nodes) == 1 and classify_target(step.op, nodes[0], graph) > self.envelope.max_risk:
                 risky[index] = nodes[0].id
         return risky
 
