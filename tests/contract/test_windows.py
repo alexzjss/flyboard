@@ -11,7 +11,15 @@ from flyboard.core.io import ScriptedIO
 from flyboard.core.safety import CancelToken
 from flyboard.dsl import loads_program
 from flyboard.executor import Interpreter
-from flyboard.platform.windows import ROLE_MAP, UIAPlatform, _Entry, _Events, _Tree, _role, _unicode_inputs
+from flyboard.platform.windows import (
+    ROLE_MAP,
+    UIAPlatform,
+    _Entry,
+    _Events,
+    _role,
+    _Tree,
+    _unicode_inputs,
+)
 
 
 @pytest.mark.parametrize(("control_type", "role"), [
