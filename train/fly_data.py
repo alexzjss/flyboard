@@ -69,8 +69,8 @@ def _policy(rng, graph, mode, lang, label, function, stage):
             request += " Depois aplique com Control+Enter." if pt else " Then apply with Control+Enter."
             program += f'\nkey "Control+Enter" => state {ref("message")} disabled'
             goal["values"]["#status"] = literal
-    masked, _ = slots_for(request)
-    tree = policy_tree(masked, graph)
+    masked, slots = slots_for(request)
+    tree = policy_tree(masked, graph, tuple(slots.values()))
     if tree is None:
         raise ValueError("Synthetic policy request exceeds the prompt budget")
     return {'task': "policy", 'request': request, 'prompt': policy_prompt(masked, tree),

@@ -182,6 +182,29 @@ def test_policy_ignores_common_words_when_ranking_field_contents(server):
     assert '"@b"' in payload["grammar"]
 
 
+@pytest.mark.parametrize(("request_text", "literal"), [
+    ('Focus the field containing "From"', "From"),
+    ('Focus the field and write "From"', "From"),
+    ('Foque o campo contendo “O”', "O"),
+])
+def test_policy_preserves_literal_content_evidence(server, request_text, literal):
+    client, received, responses = server
+    responses.append((200, "focus @b", "stop"))
+    graph = UIGraph({
+        "a": Node("a", "textbox", "Notes", value="z" * 1415,
+                  states=frozenset({"focused"}), actions=frozenset({"focus"})),
+        "b": Node("b", "textbox", "Subject", value=literal, actions=frozenset({"focus"})),
+    })
+    assert HoloPolicy(client).plan(request_text, graph)
+    payload = received[0][1]
+    content = payload["messages"][1]["content"]
+    assert len(content.encode()) <= MAX_POLICY_BYTES
+    assert f"@b textbox 'Subject' ={literal!r}" in json.loads(content)["ui_graph"]
+    assert '"@b"' in payload["grammar"]
+    if "write" in request_text:
+        assert json.loads(content)["request"] == "Focus the field and write {v1}"
+
+
 def test_grounder_and_writer_handle_their_own_contracts_and_errors(server):
     client, received, responses = server
     responses.extend([(200, '{"x":1000,"y":500}', "stop"), (200, "null", "stop"),

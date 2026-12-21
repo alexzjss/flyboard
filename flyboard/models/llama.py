@@ -136,7 +136,7 @@ class HoloPolicy:
         masked, slots = slots_for(request)
         if len(slots) > MAX_SLOTS:
             return Completion("-- abstain", None, True), {}
-        tree = policy_tree(masked, graph)
+        tree = policy_tree(masked, graph, tuple(slots.values()))
         if tree is None:
             return Completion("-- abstain", None, True), {}
         refs = [line.split(" ", 1)[0][1:] for line in tree.split("\n") if line.startswith("@")]
