@@ -1,7 +1,10 @@
+import ctypes
 import subprocess
 import sys
 import time
+from ctypes import wintypes
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -31,13 +34,36 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "windows_desktop: native Windows desktop check")
 
 
-def eventually(check, timeout=10):
+def eventually(check, timeout=10, interval=0.02):
     deadline = time.perf_counter() + timeout
     while time.perf_counter() < deadline:
         if result := check():
             return result
-        time.sleep(0.02)
+        time.sleep(interval)
     pytest.fail("the expected UI state did not appear")
+
+
+def activate_window(title_fragment):
+    user = ctypes.windll.user32
+    handles = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def collect(hwnd, _):
+        if user.IsWindowVisible(hwnd) and (length := user.GetWindowTextLengthW(hwnd)):
+            title = ctypes.create_unicode_buffer(length + 1)
+            user.GetWindowTextW(hwnd, title, len(title))
+            if title_fragment in title.value:
+                handles.append(hwnd)
+        return True
+
+    user.EnumWindows(collect, 0)
+    if handles and user.GetForegroundWindow() not in handles:
+        user.SetForegroundWindow(handles[0])
+        if user.GetForegroundWindow() not in handles:
+            user.keybd_event(0x12, 0, 0, 0)
+            user.keybd_event(0x12, 0, 2, 0)
+            user.SetForegroundWindow(handles[0])
+    return next((hwnd for hwnd in handles if hwnd == user.GetForegroundWindow()), None)
 
 
 @pytest.fixture(name="eventually")
@@ -45,31 +71,25 @@ def eventually_fixture():
     return eventually
 
 
-@pytest.fixture(scope="module")
-def edge_path():
-    import os
+def edge_page(platform, target):
+    from playwright.sync_api import sync_playwright
 
-    candidates = (Path(os.environ[key]) / "Microsoft/Edge/Application/msedge.exe"
-                  for key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA") if key in os.environ)
-    edge = next((path for path in candidates if path.is_file()), None)
-    if edge is None:
-        pytest.fail("Microsoft Edge must be installed to run the Windows contract")
-    return edge
-
-
-def edge_page(platform, executable, profile, target):
-    process = subprocess.Popen([str(executable), f"--user-data-dir={profile}", "--no-first-run",
-                                "--force-renderer-accessibility", f"--app={target}"])
-    try:
-        eventually(lambda: any(n.name == "Nome" and n.role == "textbox" for n in platform.snapshot()), 30)
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        channel="msedge", headless=False,
+        args=["--force-renderer-accessibility", "--disable-features=Translate,msEdgeTranslate"],
+    ) as browser:
+        page = browser.new_page(no_viewport=True)
+        page.goto(target)
+        title = f"Flyboard contract {uuid4().hex}"
+        page.evaluate("(title) => { document.title = title; }", title)
+        page.bring_to_front()
+        eventually(lambda: activate_window(title))
+        eventually(lambda: any(n.name == "Nome" and n.role == "textbox" for n in platform.snapshot()))
         yield platform
-    finally:
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], check=False, capture_output=True)
-        process.wait(timeout=10)
 
 
 @pytest.fixture
-def form(backend, request, tmp_path):
+def form(backend):
     name, app = backend
     if app == "notepad":
         pytest.skip("multi-control HTML form contract applies to Chromium and Edge")
@@ -82,7 +102,7 @@ def form(backend, request, tmp_path):
         return
     desktop = create(name)
     try:
-        yield from edge_page(desktop, request.getfixturevalue("edge_path"), tmp_path / "edge", PAGE.as_uri())
+        yield from edge_page(desktop, PAGE.as_uri())
     finally:
         desktop.close()
 
@@ -105,8 +125,14 @@ def editor(backend, request, tmp_path):
         subprocess.Popen(["notepad.exe", str(document)])
 
         def open_editor():
+            if not activate_window(document.stem):
+                return None
             graph = desktop.snapshot()
-            return graph.focused if any(document.stem in n.name for n in graph) and graph.focused else None
+            field = next((n for n in graph if n.role == "textbox" and "editable" in n.states), None)
+            if field and graph.focused != field:
+                desktop.focus(field)
+                return None
+            return field
 
         assert eventually(open_editor, 30).role == "textbox"
         yield desktop
@@ -121,13 +147,12 @@ def editor(backend, request, tmp_path):
 
 
 @pytest.fixture
-def benchmark_window(backend, request, tmp_path):
+def benchmark_window(backend):
     name, app = backend
     if (name, app) != ("windows", "edge"):
         pytest.skip("the incremental latency target is measured in Windows Edge")
     desktop = create(name)
     try:
-        yield from edge_page(desktop, request.getfixturevalue("edge_path"),
-                             tmp_path / "edge-benchmark", PAGE.as_uri() + "?bench=1")
+        yield from edge_page(desktop, PAGE.as_uri() + "?bench=1")
     finally:
         desktop.close()

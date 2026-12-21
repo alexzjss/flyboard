@@ -51,7 +51,12 @@ def test_scroll_and_layout_events_refresh_descendant_geometry(property_id, event
     client.CreateObject.return_value = api
     uia = Mock()
     bounds = Rect(0, 0, 800, 600)
-    tree = _Tree(SimpleNamespace(window=lambda: (1, bounds)), _Events(), client, uia, OSError, object)
+
+    class Handler:
+        def QueryInterface(self, _):
+            return self
+
+    tree = _Tree(SimpleNamespace(window=lambda: (1, bounds)), _Events(), client, uia, OSError, Handler)
     tree.hwnd, tree.bounds, tree.root = 1, bounds, "1"
     sender = SimpleNamespace(GetCachedPropertyValue=lambda _: (2,))
     tree.entries = {
@@ -76,7 +81,9 @@ def test_scroll_and_layout_events_refresh_descendant_geometry(property_id, event
     else:
         *_, handler, props, _ = api.AddPropertyChangedEventHandlerNativeArray.call_args.args
         assert property_id in props
-        handler.HandlePropertyChangedEvent(sender, property_id, 50)
+        borrowed = SimpleNamespace(vt=3)
+        handler.HandlePropertyChangedEvent(sender, property_id, borrowed)
+        assert borrowed.vt == 0
     after = tree.snapshot()
     assert after.get("3").bbox.center == (20, 115)
     assert before.get("3").bbox.center == (20, 415)
@@ -95,7 +102,8 @@ def test_cancel_between_pixel_set_batches_stops_remaining_input(cancel_after_bat
     desktop._hooks = Mock()
     desktop._win = Mock()
     desktop._win.window.return_value = desktop._hwnd, desktop._bounds
-    node = Node("field", "textbox", "Nome", Rect(0, 0, 100, 30))
+    node = Node("field", "textbox", "Nome", Rect(0, 0, 100, 30), value="",
+                actions=frozenset({"focus"}), states=frozenset({"editable"}))
     desktop.snapshot = Mock(return_value=UIGraph({node.id: node}))
 
     def send(batch):
@@ -108,7 +116,7 @@ def test_cancel_between_pixel_set_batches_stops_remaining_input(cancel_after_bat
     assert desktop._win.send.call_count == cancel_after_batch
 
 
-def test_incremental_snapshot_latency(benchmark_window):
+def test_incremental_snapshot_latency(benchmark_window, eventually):
     desktop = benchmark_window
     graph = desktop.snapshot()
     assert 250 <= len(graph) <= 350
@@ -119,9 +127,13 @@ def test_incremental_snapshot_latency(benchmark_window):
         value = f"Ana {i}"
         desktop.set_value(field, value)
         began = time.perf_counter()
-        after = desktop.snapshot()
+
+        def updated(expected=value):
+            after = desktop.snapshot()
+            return after if after.get(field.id).value == expected else None
+
+        after = eventually(updated, interval=0.001)
         duration = (time.perf_counter() - began) * 1000
-        assert after.get(field.id).value == value
         assert after.get(untouched.id) is untouched  # no full rebuild
         if i >= 5:
             elapsed.append(duration)

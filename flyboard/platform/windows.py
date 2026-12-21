@@ -70,6 +70,7 @@ _CONTROL_TYPES = (
 _RUNTIME, _BOUNDS, _TYPE, _NAME = 30000, 30001, 30003, 30005
 _FOCUSED, _FOCUSABLE, _ENABLED, _AUTOMATION_ID = 30008, 30009, 30010, 30011
 _PASSWORD, _OFFSCREEN = 30019, 30022
+_CLASS, _NATIVE_HWND, _FRAMEWORK = 30012, 30020, 30024
 _VALUE_VALUE, _READONLY, _EXPANDED, _SELECTED, _CHECKED = 30045, 30046, 30070, 30079, 30086
 _LEGACY_DEFAULT_ACTION, _IS_DIALOG = 30100, 30174
 _SCROLL_GEOMETRY = (30053, 30054, 30055, 30056)  # Scroll percentages and view sizes
@@ -85,6 +86,7 @@ _INVOKE_PATTERNS = (_INVOKE, _TOGGLE, _SELECT, _EXPAND, _LEGACY)
 _PROPERTIES = (
     _BOUNDS, _TYPE, _NAME, _FOCUSED, _FOCUSABLE, _ENABLED, _AUTOMATION_ID, _PASSWORD,
     _OFFSCREEN, _READONLY, _EXPANDED, _SELECTED, _CHECKED, _LEGACY_DEFAULT_ACTION, _IS_DIALOG,
+    _CLASS, _NATIVE_HWND, _FRAMEWORK,
     *(prop for _, prop, _ in (*_INVOKE_PATTERNS, _TEXT, _VALUE, _SCROLL)),
 )
 _ELEMENT, _SUBTREE = 1, 7
@@ -157,6 +159,7 @@ class _Win32:
         self._bind(self.user, "GetForegroundWindow", wt.HWND)
         self._bind(self.user, "GetCursorPos", wt.BOOL, ct.POINTER(wt.POINT))
         self._bind(self.user, "GetWindowRect", wt.BOOL, wt.HWND, ct.POINTER(wt.RECT))
+        self._bind(self.user, "GetWindowLongW", wt.LONG, wt.HWND, ct.c_int)
         self._bind(self.user, "GetSystemMetrics", ct.c_int, ct.c_int)
         self._bind(self.user, "SendInput", wt.UINT, wt.UINT, ct.POINTER(_Input), ct.c_int)
         self._bind(self.user, "VkKeyScanW", ct.c_short, wt.WCHAR)
@@ -187,6 +190,9 @@ class _Win32:
             raise ActionUnavailable("point outside the virtual desktop")
         return _mouse(0xC001, ((x - left) * 65536 + width - 1) // width,
                       ((y - top) * 65536 + height - 1) // height)
+
+    def multiline_edit(self, hwnd: int) -> bool:
+        return bool(self.user.GetWindowLongW(hwnd, -16) & 0x4)  # GWL_STYLE, ES_MULTILINE
 
 
 class _Hooks:
@@ -362,6 +368,8 @@ class _Tree:
             _com_interfaces_ = (uia.IUIAutomationPropertyChangedEventHandler,)
 
             def HandlePropertyChangedEvent(self, sender, prop, value):
+                # The callback's by-value VARIANT borrows its payload from UIA.
+                value.vt = 0
                 mark(sender, subtree=prop == _OFFSCREEN or prop in _SCROLL_GEOMETRY)
                 return 0
 
@@ -379,8 +387,10 @@ class _Tree:
                 mark(sender, subtree=event_id == _LAYOUT_INVALIDATED)
                 return 0
 
-        self.structure, self.property, self.focus = Structure(), Property(), Focus()
-        self.automation = Automation()
+        self.structure = Structure().QueryInterface(uia.IUIAutomationStructureChangedEventHandler)
+        self.property = Property().QueryInterface(uia.IUIAutomationPropertyChangedEventHandler)
+        self.focus = Focus().QueryInterface(uia.IUIAutomationFocusChangedEventHandler)
+        self.automation = Automation().QueryInterface(uia.IUIAutomationEventHandler)
         self.api.AddFocusChangedEventHandler(self.event_cache, self.focus)
 
     def _cache(self, scope):
@@ -447,6 +457,9 @@ class _Tree:
                             value = document.GetText(-1)
             except (self.com_error, AttributeError):
                 pass
+        if ("editable" in states and kind == 50004 and prop(_FRAMEWORK) == "Win32" and prop(_CLASS) == "Edit"
+                and isinstance(hwnd := prop(_NATIVE_HWND), int) and hwnd and self.win.multiline_edit(hwnd)):
+            states.add("multiline")
         raw = element.CachedBoundingRectangle
         left, top = self.bounds[:2]
         bbox = Rect(raw.left - left, raw.top - top, raw.right - left, raw.bottom - top)

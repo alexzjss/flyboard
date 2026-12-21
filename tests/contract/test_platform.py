@@ -1,6 +1,7 @@
 import ctypes
 import io
 
+import pytest
 from PIL import Image
 
 from flyboard.core.io import ScriptedIO
@@ -46,6 +47,19 @@ def test_exact_unicode_at_caret_does_not_touch_clipboard(editor, eventually):
     outcome = Kernel(editor, ScriptedIO(), cancel=getattr(editor, "cancel", None)).dictate("!")
     assert outcome.ok and outcome.layer == "direct" and not outcome.attempts and outcome.traces[0].verified
     assert editor.snapshot().focused.value == EXACT + "!"
+
+
+def test_notepad_multiline_dictation_at_caret(backend, request):
+    if backend != ("windows", "notepad"):
+        pytest.skip("native multiline dictation is checked in Notepad")
+    desktop = request.getfixturevalue("editor")
+    text = EXACT + "\nSegunda linha\n\nÚltima linha"
+    before = desktop.snapshot().focused
+    assert "multiline" in before.states
+    outcome = Kernel(desktop, ScriptedIO(), cancel=getattr(desktop, "cancel", None)).dictate(text)
+    assert outcome.ok and outcome.traces[0].verified, outcome.traces
+    after = desktop.snapshot().get(before.id)
+    assert after.value.replace("\r\n", "\n") == text
 
 
 def test_screenshot_and_click_share_window_coordinates(form, eventually):
