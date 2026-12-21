@@ -126,12 +126,11 @@ def visual_scene(rng, lang, name, directory, platform, *, absent=None, embedded=
                      'font:16px system-ui}small{margin-left:2em}body{margin:0}</style>'
                      f'<header>{heading}<small>{tools}</small></header>')
     for index, (cell, (color, shape)) in enumerate(zip(cells, options, strict=False)):
-        cell_w, cell_h = width // columns, height // rows
+        top = 48 if embedded else 0
+        cell_w, cell_h = width // columns, (height - top) // rows
         size = rng.randrange(24 if embedded else 30, min(cell_w, cell_h, 128 if embedded else 112))
         x = (cell % columns) * cell_w + rng.randrange(cell_w - size)
-        y = (cell // columns) * cell_h + rng.randrange(cell_h - size)
-        if embedded:
-            y = 48 + y * (height - 48 - size) // (height - size)
+        y = top + (cell // columns) * cell_h + rng.randrange(cell_h - size)
         parts.append(f'<i id="shape{index}" style="left:{x}px;top:{y}px;width:{size}px;height:{size}px;'
                      f'background:{color[2]};border-radius:{shape[2]};{shape[3]}"></i>')
     selected = count if absent else rng.randrange(count)

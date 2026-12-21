@@ -4,6 +4,7 @@ import json
 import math
 import os
 import random
+import re
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -619,6 +620,20 @@ def test_l2v1_visual_only_splits(tmp_path):
                 x, y = (target[key] * dim // 1000 for key, dim in zip(("x", "y"), row["size"]))
                 left, top, right, bottom = row["bbox"]
                 assert left <= x < right and top <= y < bottom
+
+
+def test_embedded_visual_board_shapes_do_not_overlap(tmp_path):
+    generate(tmp_path, count=0, calibration_count=0, test_count=400, curriculum="l2v1")
+    rows = [json.loads(line) for line in (tmp_path / "test.jsonl").read_text().splitlines()]
+    for row in rows:
+        if row["mode"] != "visual_board":
+            continue
+        boxes = [tuple(map(int, match)) for match in re.findall(
+            r"left:(\d+)px;top:(\d+)px;width:(\d+)px;height:(\d+)px;", row["html"])]
+        assert len(boxes) >= 3
+        for i, (x, y, w, h) in enumerate(boxes):
+            for xx, yy, ww, hh in boxes[i + 1:]:
+                assert x + w <= xx or xx + ww <= x or y + h <= yy or yy + hh <= y
 
 
 def test_native_grammar_200_samples(tmp_path):
