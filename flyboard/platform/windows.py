@@ -1,4 +1,4 @@
-"""Windows backend on UI Automation. DESIGN STUB: implemented in ticket B1 on a Windows machine.
+"""Windows backend on UI Automation.
 
 Contract (see docs/ARCHITECTURE.md §4.1 for the reasoning):
 
@@ -19,9 +19,9 @@ Contract (see docs/ARCHITECTURE.md §4.1 for the reasoning):
   Newlines are text, never Return shortcuts. The clipboard is never touched.
   `press`, `click`, `scroll` -> `SendInput`.
   Bboxes and clicks are in physical pixels relative to the foreground window.
-* Kill switch: WH_KEYBOARD_LL / WH_MOUSE_LL hooks; events without LLKHF_INJECTED / LLMHF_INJECTED
-  are physical input and cancel the `CancelToken`. Never runs elevated; UIPI failures surface as
-  `ActionUnavailable`.
+* Kill switch: a physical stop key always cancels; physical pointer movement cancels only while
+  armed. WH_KEYBOARD_LL / WH_MOUSE_LL ignore injected events. Never runs elevated; UIPI failures
+  surface as `ActionUnavailable`.
 """
 from __future__ import annotations
 
@@ -41,6 +41,7 @@ from queue import Queue
 from types import MappingProxyType
 from urllib.parse import urlsplit
 
+from flyboard import config
 from flyboard.core.graph import Node, Rect, UIGraph
 from flyboard.core.safety import CancelToken
 from flyboard.platform.base import ActionUnavailable
@@ -97,10 +98,11 @@ _KEYS = {
     "cmd": 0x5B, "meta": 0x5B, "enter": 0x0D, "return": 0x0D, "esc": 0x1B,
     "escape": 0x1B, "tab": 0x09, "backspace": 0x08, "delete": 0x2E, "insert": 0x2D,
     "space": 0x20, "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,
-    "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22,
+    "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22, "pause": 0x13,
     **{f"f{i}": 0x6F + i for i in range(1, 25)},
 }
 _MOUSE_BUTTONS = {"left": (2, 4), "right": (8, 16), "middle": (32, 64)}
+_MOUSE_STOP_PX = 4
 
 
 class _Mouse(ct.Structure):
@@ -153,6 +155,7 @@ class _Win32:
         self._bind(self.user, "SetProcessDpiAwarenessContext", wt.BOOL, wt.HANDLE)
         self._bind(self.user, "SetThreadDpiAwarenessContext", wt.HANDLE, wt.HANDLE)
         self._bind(self.user, "GetForegroundWindow", wt.HWND)
+        self._bind(self.user, "GetCursorPos", wt.BOOL, ct.POINTER(wt.POINT))
         self._bind(self.user, "GetWindowRect", wt.BOOL, wt.HWND, ct.POINTER(wt.RECT))
         self._bind(self.user, "GetSystemMetrics", ct.c_int, ct.c_int)
         self._bind(self.user, "SendInput", wt.UINT, wt.UINT, ct.POINTER(_Input), ct.c_int)
@@ -174,6 +177,10 @@ class _Win32:
         if batch and self.user.SendInput(len(batch), (_Input * len(batch))(*batch), ct.sizeof(_Input)) != len(batch):
             raise ActionUnavailable("SendInput was blocked or incomplete (possibly UIPI)")
 
+    def cursor(self) -> tuple[int, int] | None:
+        point = wt.POINT()
+        return (point.x, point.y) if self.user.GetCursorPos(ct.byref(point)) else None
+
     def move(self, x: int, y: int) -> _Input:
         left, top, width, height = (self.user.GetSystemMetrics(i) for i in (76, 77, 78, 79))
         if not (left <= x < left + width and top <= y < top + height):
@@ -186,10 +193,37 @@ class _Hooks:
     def __init__(self, win: _Win32, cancel: CancelToken, stop_key: int) -> None:
         self.win, self.cancel, self.stop_key = win, cancel, stop_key
         self.last_cancel = None
+        self._lock = threading.Lock()
+        self._armed = False
+        self._anchor = None
         self.ready = Future()
         self.thread = threading.Thread(target=self._run, name="Flyboard input hooks", daemon=True)
         self.thread.start()
         self.thread_id = self.ready.result()
+
+    def arm(self, active: bool) -> None:
+        with self._lock:
+            self._anchor = self.win.cursor() if active else None
+            self._armed = active
+
+    def _stop(self, source: str, tick: int) -> None:
+        self.cancel.cancel()
+        self.last_cancel = source, (self.win.kernel.GetTickCount() - tick) & 0xFFFFFFFF
+
+    def _keyboard(self, vk: int, flags: int, tick: int) -> None:
+        if vk == self.stop_key and not flags & 0x10:
+            self._stop("keyboard", tick)
+
+    def _mouse(self, x: int, y: int, flags: int, tick: int) -> None:
+        with self._lock:
+            if not self._armed:
+                return
+            if flags & 1 or self._anchor is None:
+                self._anchor = (x, y)
+                return
+            previous_x, previous_y = self._anchor
+            if max(abs(x - previous_x), abs(y - previous_y)) >= _MOUSE_STOP_PX:
+                self._stop("mouse", tick)
 
     def _run(self) -> None:
         try:
@@ -214,24 +248,18 @@ class _Hooks:
         win._bind(kernel, "GetModuleHandleW", wt.HMODULE, wt.LPCWSTR)
         win._bind(kernel, "GetTickCount", wt.DWORD)
 
-        def stop(source, tick):
-            self.cancel.cancel()
-            self.last_cancel = source, (kernel.GetTickCount() - tick) & 0xFFFFFFFF
-
         @callback
         def keyboard(code, message, address):
             if code == 0 and message in (0x100, 0x104):
                 vk, _, flags, tick = ct.cast(address, ct.POINTER(wt.DWORD * 4)).contents
-                if vk == self.stop_key and not flags & 0x10:
-                    stop("keyboard", tick)
+                self._keyboard(vk, flags, tick)
             return user.CallNextHookEx(None, code, message, address)
 
         @callback
         def mouse(code, message, address):
             if code == 0 and message == 0x200:
-                _, _, _, flags, tick = ct.cast(address, ct.POINTER(wt.DWORD * 5)).contents
-                if not flags & 1:
-                    stop("mouse", tick)
+                x, y, _, flags, tick = ct.cast(address, ct.POINTER(wt.DWORD * 5)).contents
+                self._mouse(ct.c_int32(x).value, ct.c_int32(y).value, flags, tick)
             return user.CallNextHookEx(None, code, message, address)
 
         msg = wt.MSG()
@@ -589,15 +617,14 @@ class _Tree:
 class UIAPlatform:
     name = "windows"
 
-    def __init__(self, *, cancel: CancelToken | None = None, stop_key: str = "f12") -> None:
+    def __init__(self, *, cancel: CancelToken | None = None) -> None:
         if sys.platform != "win32":
             raise RuntimeError("UIAPlatform requires Windows")
+        stop_key = _KEYS[config.STOP]
         try:
             import comtypes
         except ImportError as exc:
-            raise RuntimeError("UIAPlatform requires comtypes: python -m pip install comtypes") from exc
-        if stop_key.lower() not in _KEYS:
-            raise ValueError(f"unknown stop key {stop_key!r}")
+            raise RuntimeError("UIAPlatform requires the windows extra: python -m pip install 'flyboard[windows]'") from exc
         self.cancel = cancel or CancelToken()
         self._win, self._events = _Win32(), _Events()
         self._previous_dpi = self._win.user.SetThreadDpiAwarenessContext(-4)
@@ -610,7 +637,7 @@ class UIAPlatform:
         self._worker.start()
         try:
             self._ready.result()
-            self._hooks = _Hooks(self._win, self.cancel, _KEYS[stop_key.lower()])
+            self._hooks = _Hooks(self._win, self.cancel, stop_key)
         except Exception:
             self._requests.put(None)
             self._worker.join()
@@ -741,6 +768,9 @@ class UIAPlatform:
     def scroll(self, x: int, y: int, dy: int) -> None:
         left, top = self._window()[:2]
         self._send([self._win.move(left + x, top + y), _mouse(0x800, data=-dy)])
+
+    def arm(self, active: bool) -> None:
+        self._hooks.arm(active)
 
     def close(self) -> None:
         if not self._closed:

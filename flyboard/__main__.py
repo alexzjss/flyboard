@@ -13,6 +13,7 @@ from pathlib import Path
 
 from flyboard import platform as platforms
 from flyboard.core.io import ConsoleIO
+from flyboard.core.safety import CancelToken
 from flyboard.dsl import dumps
 from flyboard.journal import Journal
 from flyboard.kernel import Kernel
@@ -34,7 +35,8 @@ def main() -> None:
         args.platform = "browser"
         url = args.url and (Path(args.url).resolve().as_uri() if Path(args.url).exists() else args.url)
         options = {"url": url, "headless": not args.headed}
-    platform = platforms.create(args.platform, **options)
+    cancel = CancelToken()
+    platform = platforms.create(args.platform, cancel=cancel, **options)
     try:
         if args.doctor:
             began = time.perf_counter()
@@ -46,7 +48,7 @@ def main() -> None:
                 print(f"{node.id} {node.role} {node.name!r} {sorted(node.states)}")
             return
         kernel = Kernel(platform, ConsoleIO(), store=SkillStore(args.skills), journal=Journal(args.journal),
-                        cancel=getattr(platform, "cancel", None))
+                        cancel=cancel)
         while True:
             try:
                 line = input("> ").strip()

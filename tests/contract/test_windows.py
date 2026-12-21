@@ -1,21 +1,25 @@
 import statistics
 import sys
+import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
+from flyboard import config
 from flyboard.core.graph import ROLES, Node, Rect, UIGraph
 from flyboard.core.io import ScriptedIO
 from flyboard.core.safety import CancelToken
 from flyboard.dsl import loads_program
 from flyboard.executor import Interpreter
 from flyboard.platform.windows import (
+    _KEYS,
     ROLE_MAP,
     UIAPlatform,
     _Entry,
     _Events,
+    _Hooks,
     _role,
     _Tree,
     _unicode_inputs,
@@ -88,6 +92,7 @@ def test_cancel_between_pixel_set_batches_stops_remaining_input(cancel_after_bat
     desktop._closed = False
     desktop._hwnd, desktop._bounds = 1, Rect(0, 0, 800, 600)
     desktop._events = _Events()
+    desktop._hooks = Mock()
     desktop._win = Mock()
     desktop._win.window.return_value = desktop._hwnd, desktop._bounds
     node = Node("field", "textbox", "Nome", Rect(0, 0, 100, 30))
@@ -125,6 +130,38 @@ def test_incremental_snapshot_latency(benchmark_window):
     assert median <= 10
 
 
+def test_only_armed_physical_pointer_movement_cancels_but_pause_always_does():
+    hooks = _Hooks.__new__(_Hooks)
+    hooks.win = SimpleNamespace(cursor=lambda: (-50, 10), kernel=SimpleNamespace(GetTickCount=lambda: 100))
+    hooks.cancel = CancelToken()
+    hooks.stop_key = _KEYS[config.STOP]
+    hooks._lock = threading.Lock()
+    desktop = UIAPlatform.__new__(UIAPlatform)
+    desktop._hooks = hooks
+
+    assert hooks.stop_key == 0x13  # VK_PAUSE
+    desktop.arm(False)
+    hooks._mouse(-20, 10, 0, 97)
+    hooks._keyboard(0x13, 0x10, 97)
+    assert not hooks.cancel.cancelled
+
+    hooks._keyboard(0x13, 0, 97)
+    assert hooks.cancel.cancelled
+    hooks.cancel.reset()
+    desktop.arm(True)
+    hooks._mouse(-48, 10, 0, 97)
+    hooks._mouse(0, 10, 1, 97)
+    hooks._mouse(1, 10, 0, 97)
+    assert not hooks.cancel.cancelled
+    hooks._mouse(5, 10, 0, 97)
+    assert hooks.cancel.cancelled
+
+    hooks.cancel.reset()
+    desktop.arm(False)
+    hooks._mouse(20, 10, 0, 97)
+    assert not hooks.cancel.cancelled
+
+
 @pytest.mark.windows_desktop
 @pytest.mark.skipif(sys.platform != "win32", reason="physical input hooks require Windows")
 def test_physical_kill_switch(capsys):
@@ -133,10 +170,11 @@ def test_physical_kill_switch(capsys):
     try:
         desktop.snapshot()
         token.reset()
-        desktop.press("f12")
+        desktop.press(config.STOP)
         assert not token._event.wait(0.1), "injected input must not cancel"
-        for source, instruction in (("keyboard", "press F12 without moving the mouse"),
+        for source, instruction in (("keyboard", "press Pause without moving the mouse"),
                                     ("mouse", "move the physical mouse")):
+            desktop.arm(source == "mouse")
             desktop._hooks.last_cancel = None
             token.reset()
             with capsys.disabled():
