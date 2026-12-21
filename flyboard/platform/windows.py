@@ -98,6 +98,7 @@ _LAYOUT_INVALIDATED = 20008
 _TEXT_CHANGED = 20015
 _LIVE_REGION_CHANGED = 20024
 _AUTOMATION_EVENTS = (_TEXT_CHANGED, _LAYOUT_INVALIDATED, _LIVE_REGION_CHANGED)
+_CHROMIUM_INVOKE_RECHECK_SECONDS = 0.6
 _EVENT_E_ALL_SUBSCRIBERS_FAILED = -2147220991
 _WATCHED_PROPERTIES = (*_PROPERTIES, _VALUE_VALUE, *_SCROLL_GEOMETRY)
 
@@ -349,6 +350,7 @@ class _Tree:
         self.hwnd, self.bounds = 0, Rect(0, 0, 0, 0)
         self.entries: dict[str, _Entry] = {}
         self.root = self.focused = self.watched = None
+        self.invoke_rechecks: dict[str, float] = {}
         self.graph = UIGraph(MappingProxyType({}))
         events = self.events
 
@@ -508,6 +510,7 @@ class _Tree:
     def _invalidate(self) -> None:
         watched, self.watched = self.watched, None
         self.entries, self.root, self.focused = {}, None, None
+        self.invoke_rechecks.clear()
         if watched is not None:
             try:
                 self._unwatch(watched)
@@ -583,6 +586,12 @@ class _Tree:
         if hwnd != self.hwnd or bounds != self.bounds or (hwnd and not self.root):
             self._rebuild(hwnd, bounds)
             return self._publish()
+        now = time.perf_counter()
+        for doc_id, deadline in tuple(self.invoke_rechecks.items()):
+            if now >= deadline or doc_id not in self.entries:
+                del self.invoke_rechecks[doc_id]
+                if doc_id in self.entries:
+                    dirty[doc_id] = True
         if not self.root or not (dirty or focus):
             return self.graph
         if focus:
@@ -653,13 +662,30 @@ class _Tree:
                         operation = getattr(pattern, {
                             _INVOKE: "Invoke", _TOGGLE: "Toggle", _SELECT: "Select", _LEGACY: "DoDefaultAction",
                         }[definition])
+                    document = self._chromium_document(node) if definition == _INVOKE else None
                     operation()
+                    if document:
+                        # Chromium can change a document without notifying UIA.
+                        self.invoke_rechecks[document] = time.perf_counter() + _CHROMIUM_INVOKE_RECHECK_SECONDS
                     break
                 else:
                     raise ActionUnavailable("UIA element has no invocation pattern")
         except self.com_error as exc:
             raise ActionUnavailable(f"UIA {action} failed for {node.id}") from exc
         self.events.mark(node.id, focus=action == "focus")
+        return None
+
+    def _chromium_document(self, node: Node) -> str | None:
+        parent = node.parent
+        while parent:
+            entry = self.entries[parent]
+            try:
+                prop = entry.element.GetCachedPropertyValue
+                if prop(_TYPE) == 50030 and prop(_FRAMEWORK) == "Chrome":
+                    return parent
+            except self.com_error:
+                return None
+            parent = entry.node.parent
         return None
 
     def _insert_multiline(self, element, text: str) -> bool:

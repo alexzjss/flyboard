@@ -13,6 +13,7 @@ from flyboard.core.io import ScriptedIO
 from flyboard.core.safety import CancelToken
 from flyboard.dsl import loads_program
 from flyboard.executor import Interpreter
+from flyboard.platform import windows
 from flyboard.platform.windows import (
     _KEYS,
     ROLE_MAP,
@@ -137,6 +138,32 @@ def test_live_region_event_refreshes_new_status_text():
     api.RemoveAutomationEventHandler.assert_any_call(event, root, handler)
 
 
+def test_chromium_invoke_rechecks_document_when_no_status_event_arrives(monkeypatch):
+    tree, api = _mock_tree()
+    button = _mock_element("Enviar", (3,))
+    status = _mock_element("status", (4,))
+    document = _mock_element("document", (2,), (button, status))
+    root = _mock_element("window", (1,), (document,))
+    api.ElementFromHandle.return_value = root
+    before = tree.snapshot()
+    button.GetCachedPropertyValue.side_effect = {30031: True}.get
+    document.GetCachedPropertyValue.side_effect = {30000: (2,), 30003: 50030, 30024: "Chrome"}.get
+    pattern = Mock()
+    tree._typed_pattern = Mock(return_value=pattern)
+    monkeypatch.setattr(windows, "_CHROMIUM_INVOKE_RECHECK_SECONDS", 0)
+
+    tree.act("invoke", before.get("3"))
+    updated = _mock_element("status", (4,), (_mock_element("Enviado", (5,)),))
+    document.BuildUpdatedCache.return_value = _mock_element("document", (2,), (button, updated))
+    assert "5" not in before.nodes
+    after = tree.snapshot()
+    assert after.get("5").name == "Enviado"
+    assert after.get("1") is before.get("1")
+    assert tree.snapshot() is after
+    document.BuildUpdatedCache.assert_called_once_with(tree.subtree_cache)
+    pattern.Invoke.assert_called_once_with()
+
+
 def test_runtime_id_fallback_is_unique_and_stable_through_refresh_and_rebuild():
     tree, api = _mock_tree()
     leaf = _mock_element("leaf", ())
@@ -211,6 +238,11 @@ def test_cancel_between_pixel_set_batches_stops_remaining_input(cancel_after_bat
 
 
 def test_incremental_snapshot_latency(benchmark_window, eventually):
+    """Measure SetValue return to an observable Edge value, including UIA delivery and poll waits.
+
+    This is not just Python tree-build time: the provider can still return the old value
+    after SetValue returns, and the focused textbox requires live Value/TextPattern reads.
+    """
     desktop = benchmark_window
     graph = desktop.snapshot()
     assert 250 <= len(graph) <= 350
