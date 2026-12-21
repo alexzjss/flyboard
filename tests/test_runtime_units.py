@@ -178,7 +178,7 @@ def test_repeated_value_is_not_generalised():
     assert proposal.env == {"v1": "Nome"}
     assert compile_skill("preencha Nome com Nome", proposal.program, proposal.env, FORM) is None
     twice = RuleLayer().propose(Request("preencha Nome com Ana e E-mail com Ana"), FORM)
-    assert compile_skill("preencha Nome com Ana e E-mail com Ana", twice.program, twice.env, FORM)[1] == {"p1": "Ana", "p2": "Ana"}
+    assert compile_skill("preencha Nome com Ana e E-mail com Ana", twice.program, twice.env, FORM) is None
 
 
 def test_skill_slot_does_not_swallow_clauses_or_collapse_spaces():

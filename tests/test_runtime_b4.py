@@ -231,6 +231,23 @@ class Desk:
         self.screen = UIGraph(nodes)
 
 
+def test_policy_holes_with_the_same_value_do_not_compile_a_skill():
+    class Policy:
+        def plan(self, request, graph):
+            return ('set @name = "{second}"\nset @city = "{first}"', 1.0,
+                    {"second": "Same", "first": "Same"})
+
+    desk = Desk(Node("window", "window", "Form"),
+                control("name", "textbox", "Name", "window", "set_value"),
+                control("city", "textbox", "City", "window", "set_value"))
+    kernel = Kernel(desk, ScriptedIO(), policy=Policy())
+    outcome = kernel.command("register name Same and city Same")
+    assert outcome.ok and outcome.layer == "L2"
+    assert all(trace.verified for trace in outcome.traces)
+    assert (desk.screen.get("name").value, desk.screen.get("city").value) == ("Same", "Same")
+    assert not outcome.compiled and not kernel.store.skills
+
+
 def test_scoped_list_selection_does_not_replay_in_another_list():
     window = Node("window", "window", "Demo")
     favorites = control("favorites", "list", "Favorites")
