@@ -375,7 +375,7 @@ def test_l9_replays_l7_and_holds_out_architect_pairs(tmp_path, monkeypatch):
     assert fixed.isdisjoint((row["request"], row.get("html")) for row in rows)
 
 
-def test_l10_copies_values_in_request_order_and_keeps_architect_held_out(tmp_path):
+def test_l10_copies_values_in_request_order_and_keeps_architect_held_out(tmp_path, monkeypatch):
     html = FORM.read_text(encoding="utf-8")
     fixed = {(request, html) for _, request, _, _ in policy_cases()}
     for _, request, expected, _ in l10_cases():
@@ -383,11 +383,17 @@ def test_l10_copies_values_in_request_order_and_keeps_architect_held_out(tmp_pat
     assert slots_for('digite São  Paulo no campo Nome') == (
         "digite {v1} no campo Nome", {"v1": "São  Paulo"})
     assert slots_for('coloque "A" no Nome e clique em "Enviar"')[1] == {"v1": "A"}
-    generate(tmp_path, count=2 * len(L10_MODES), calibration_count=0, test_count=0, curriculum="l10")
+    monkeypatch.setattr(fly_data, "L9_REPLAY_END", 4)
+    monkeypatch.setattr(fly_data, "L9_TARGET_END", 8)
+    monkeypatch.setattr(fly_data, "L9_MIX_END", 10)
+    baseline = tmp_path / "l9"
+    generate(baseline, count=10, calibration_count=0, test_count=0, curriculum="l9")
+    generate(tmp_path, count=10 + 2 * len(L10_MODES), calibration_count=0, test_count=0, curriculum="l10")
     rows = [json.loads(line) for line in (tmp_path / "train.jsonl").read_text().splitlines()]
-    assert fixed.isdisjoint((row["request"], row["html"]) for row in rows)
-    assert tuple(row["mode"] for row in rows) == L10_MODES * 2
-    assert all(row["task"] == "policy" for row in rows)
+    assert fixed.isdisjoint((row["request"], row.get("html")) for row in rows)
+    assert rows[:10] == [json.loads(line) for line in (baseline / "train.jsonl").read_text().splitlines()]
+    assert tuple(row["mode"] for row in rows[10:]) == L10_MODES * 2
+    assert all(row["task"] == "policy" for row in rows[10:])
 
 
 def test_l10_architect_requires_message_and_keeps_checked_consent(server):

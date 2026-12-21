@@ -12,7 +12,7 @@ from pathlib import Path
 
 LLAMA = "b13562"
 NAMES = ("flyboard-Q4_K_M.gguf", "flyboard-Q5_K_M.gguf", "mmproj-flyboard-f16.gguf")
-PROFILES = {"l7": (2560, 640), "l8": (3840, 960), "l9": (3840, 960), "l2v1": (3200, 800)}
+PROFILES = {"l7": (2560, 640), "l8": (3840, 960), "l9": (3840, 960), "l10": (5440, 1360), "l2v1": (3200, 800)}
 VISUAL_ADAPTER = "flyboard-l2v1-lora-f16.gguf"
 
 

@@ -35,6 +35,7 @@ L9_TARGET_MODES = ("multi_fill", "reverse_fill", "check_click", "form_extra",
                    "form_extra", "visual_scene")
 L9_REPLAY_END = 2560
 L9_TARGET_END = L9_REPLAY_END + 1120
+L9_MIX_END = L9_TARGET_END + 160
 VISUAL_MODES = ("visual_board", "visual_control", "visual_control", "visual_board")
 VISUAL_VIEWPORTS = (*VIEWPORTS, (960, 540), (1280, 720), (768, 1024))
 
@@ -227,7 +228,11 @@ def generate(directory: Path, *, count: int, calibration_count: int, test_count:
             with (directory / f"{split}.jsonl").open("w", encoding="utf-8") as stream:
                 for i in range(count_):
                     j = i
-                    if profile == "l9":
+                    if profile == "l10" and i >= L9_MIX_END:
+                        if i == L9_MIX_END:
+                            rng = random.Random(seed + offset + i)
+                        modes, j = L10_MODES, i - L9_MIX_END
+                    elif profile in {"l9", "l10"}:
                         if i == L9_REPLAY_END or i == L9_TARGET_END:
                             rng = random.Random(seed + offset + i)
                         if i < L9_REPLAY_END:
@@ -244,7 +249,7 @@ def generate(directory: Path, *, count: int, calibration_count: int, test_count:
                         page.set_viewport_size({"width": width, "height": height})
                     name = f"{split}-{i:05}"
                     mode = modes[j % len(modes)]
-                    lang = "pt" if profile == "l10" else ("pt", "en")[(j + j // len(modes)) % 2]
+                    lang = "pt" if mode in L10_MODES else ("pt", "en")[(j + j // len(modes)) % 2]
                     row = make_row(BrowserPlatform(page), rng, "train" if split == "train" else "test",
                                    mode, lang, rng.choice(list(SURFACES)), directory, name,
                                    l7=profile != "standard", absent=rng.randrange(5) == 0 if visual else None)
