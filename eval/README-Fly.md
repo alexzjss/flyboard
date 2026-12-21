@@ -41,6 +41,32 @@ Use `--curriculum l9` para repetir os 2.560 exemplos L7 completos, com
 e vizinhos plausíveis. A mistura é embaralhada pelo SFT e treinada desde o Holo
 base, com 960 atualizações FP32. A suíte fixa do Arquiteto fica separada.
 
+### L2v-1 experimental
+
+`python -m train.fly_l7_kaggle --curriculum l2v1` treina uma LoRA visual
+separada a partir do Holo base em Kaggle/T4, em FP32 e sem `torchao`. O currículo
+tem 3.200 capturas (painéis de desenho e controles de interfaces sintéticas),
+com negativos `null` e coordenadas compactas compatíveis com `POINT_GRAMMAR`.
+O runner exporta GGUFs visuais Q4_K_M/Q5_K_M, o projetor F16 e a LoRA F16
+independente; nenhum deles substitui a L9 para texto.
+
+Para calibrar e avaliar o GGUF visual isoladamente, gere os splits retidos com
+`python -m train.fly_data --curriculum l2v1 --output data/l2v1 --count 0 --calibration-count 160 --test-count 400`
+e use `eval.fly_benchmark --data data/l2v1` com o servidor visual. A cena fixa de
+`eval.fly_architect` é uma avaliação separada. O mínimo é 80% de pontos corretos
+e 90% de `null` no sintético, mais 5/5 presentes e 2/2 ausentes na cena fixa.
+
+No llama-server b13562, o experimento de servidor único usa o Holo **base**,
+`--lora texto.gguf,visual.gguf` (um único argumento) e seleciona explicitamente
+o adaptador por requisição: `"lora": [{"id": 0, "scale": 1}]` para texto ou
+`"lora": [{"id": 1, "scale": 1}]` para visão; confirme os IDs em
+`GET /lora-adapters`. Requisições com adaptadores diferentes não compartilham
+batch e a troca pode invalidar o cache do prompt. Não carregue a LoRA visual
+sobre o GGUF L9 já mesclado. O caminho isolado mantém a L9 Q4_K_M na porta 8091
+e executa o GGUF visual com projetor em outra porta (8092 é reservada ao STT).
+Nenhuma dessas opções de visão é ativada por padrão; medições em T4 não
+validam a GTX 1650 Super de 4 GB, sobretudo com STT simultâneo.
+
 ### Fluxo manual
 
 Em Linux, por exemplo, no Kaggle com GPU e Internet ativadas, a partir desta branch do Flyboard:
