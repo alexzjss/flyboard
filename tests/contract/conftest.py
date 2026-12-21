@@ -118,7 +118,7 @@ def editor(backend, request, tmp_path):
         yield desktop
         return
 
-    document = tmp_path / f"flyboard-contract-{tmp_path.name}.txt"
+    document = tmp_path / f"flyboard-contract-{uuid4().hex}.txt"
     document.touch()
     desktop = create(name)
     try:

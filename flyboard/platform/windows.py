@@ -93,6 +93,7 @@ _ELEMENT, _SUBTREE = 1, 7
 _CHILD_ADDED = 0
 _LAYOUT_INVALIDATED = 20008
 _TEXT_CHANGED = 20015
+_EVENT_E_ALL_SUBSCRIBERS_FAILED = -2147220991
 _WATCHED_PROPERTIES = (*_PROPERTIES, _VALUE_VALUE, *_SCROLL_GEOMETRY)
 
 _KEYS = {
@@ -147,7 +148,7 @@ def _role(control_type: int) -> str:
 
 
 def _runtime_id(element) -> str:
-    return "_".join(f"{part & 0xFFFFFFFF:x}" for part in element.GetCachedPropertyValue(_RUNTIME))
+    return "_".join(f"{part & 0xFFFFFFFF:x}" for part in (element.GetCachedPropertyValue(_RUNTIME) or ()))
 
 
 class _Win32:
@@ -351,7 +352,7 @@ class _Tree:
                 node_id = _runtime_id(sender)
             except (com_error, TypeError):
                 node_id = ""
-            events.mark(node_id, subtree=subtree)
+            events.mark(node_id, subtree=subtree or not node_id)
 
         class Structure(com_object):
             _com_interfaces_ = (uia.IUIAutomationStructureChangedEventHandler,)
@@ -466,11 +467,13 @@ class _Tree:
         return Node(node_id, role, prop(_NAME) or "", bbox, parent, value, frozenset(states),
                     frozenset(actions), prop(_AUTOMATION_ID) or "")
 
-    def _read(self, element, parent: str | None, dest: dict[str, _Entry]) -> str:
-        node_id = _runtime_id(element)
+    def _read(self, element, parent: str | None, dest: dict[str, _Entry], fallback: str = "") -> str:
+        node_id = _runtime_id(element) or fallback
+        if not node_id:
+            raise ActionUnavailable("UIA element lost its runtime ID")
         node = self._node(element, node_id, parent)
         children = element.GetCachedChildren()
-        child_ids = tuple(self._read(children.GetElement(i), node_id, dest)
+        child_ids = tuple(self._read(children.GetElement(i), node_id, dest, f"path:{node_id}/{i}")
                           for i in range(children.Length)) if children else ()
         dest[node_id] = _Entry(node, element, child_ids)
         return node_id
@@ -493,18 +496,21 @@ class _Tree:
         for event in (_TEXT_CHANGED, _LAYOUT_INVALIDATED):
             self.api.RemoveAutomationEventHandler(event, element, self.automation)
 
-    def _rebuild(self, hwnd: int, bounds: Rect) -> None:
-        different = hwnd != self.hwnd or self.watched is None
-        if different and self.watched:
+    def _invalidate(self) -> None:
+        watched, self.watched = self.watched, None
+        self.entries, self.root, self.focused = {}, None, None
+        if watched is not None:
             try:
-                self._unwatch(self.watched)
+                self._unwatch(watched)
             except self.com_error:
                 self.api.RemoveAllEventHandlers()
                 self.api.AddFocusChangedEventHandler(self.event_cache, self.focus)
-            self.watched = None
+
+    def _rebuild(self, hwnd: int, bounds: Rect) -> None:
+        different = hwnd != self.hwnd or self.watched is None
+        if different:
+            self._invalidate()
         self.bounds = bounds
-        if different or not hwnd:
-            self.entries, self.root, self.focused = {}, None, None
         if hwnd:
             element = self.api.ElementFromHandle(hwnd)
             if different:
@@ -516,7 +522,7 @@ class _Tree:
                     raise
                 self.watched = element
             entries = {}
-            self.root = self._read(element.BuildUpdatedCache(self.subtree_cache), None, entries)
+            self.root = self._read(element.BuildUpdatedCache(self.subtree_cache), None, entries, f"path:hwnd:{hwnd}")
             self.entries = entries
         self.hwnd = hwnd
 
@@ -524,7 +530,11 @@ class _Tree:
         entry = self.entries[node_id]
         if subtree:
             fresh = {}
-            new_id = self._read(entry.element.BuildUpdatedCache(self.subtree_cache), entry.node.parent, fresh)
+            element = entry.element.BuildUpdatedCache(self.subtree_cache)
+            if node_id.startswith("path:"):
+                new_id = self._read(element, entry.node.parent, fresh, node_id)
+            else:
+                new_id = self._read(element, entry.node.parent, fresh)
             if new_id != node_id:
                 raise ActionUnavailable("UIA element changed identity")
             self._remove(node_id)
@@ -550,6 +560,15 @@ class _Tree:
         return self.graph
 
     def snapshot(self) -> UIGraph:
+        try:
+            return self._snapshot()
+        except self.com_error as exc:
+            if exc.args[:1] != (_EVENT_E_ALL_SUBSCRIBERS_FAILED,):
+                raise
+            self._invalidate()
+        return self._snapshot()
+
+    def _snapshot(self) -> UIGraph:
         hwnd, bounds = self.win.window()
         dirty, focus = self.events.take()
         if hwnd != self.hwnd or bounds != self.bounds or (hwnd and not self.root):
@@ -562,9 +581,10 @@ class _Tree:
                 dirty.setdefault(self.focused.id, False)
             try:
                 focused = _runtime_id(self.api.GetFocusedElementBuildCache(self.event_cache))
-                dirty.setdefault(focused, False)
-            except (self.com_error, TypeError):
-                pass
+                dirty.setdefault(focused, not focused)
+            except self.com_error as exc:
+                if exc.args[:1] == (_EVENT_E_ALL_SUBSCRIBERS_FAILED,):
+                    raise
         rebuild = False
         for node_id, subtree in dirty.items():
             if node_id not in self.entries:
@@ -577,13 +597,18 @@ class _Tree:
                 continue
             try:
                 self._refresh(node_id, subtree)
-            except (self.com_error, ActionUnavailable):
+            except (self.com_error, ActionUnavailable) as exc:
+                if isinstance(exc, self.com_error) and exc.args[:1] == (_EVENT_E_ALL_SUBSCRIBERS_FAILED,):
+                    raise
                 if node_id == self.root:
                     rebuild = True
                 else:
                     try:
                         self._refresh(self.entries[node_id].node.parent, True)
-                    except (self.com_error, ActionUnavailable):
+                    except (self.com_error, ActionUnavailable) as parent_error:
+                        if (isinstance(parent_error, self.com_error)
+                                and parent_error.args[:1] == (_EVENT_E_ALL_SUBSCRIBERS_FAILED,)):
+                            raise
                         rebuild = True
         if rebuild:
             self._rebuild(hwnd, bounds)

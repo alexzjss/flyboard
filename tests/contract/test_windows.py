@@ -92,6 +92,81 @@ def test_scroll_and_layout_events_refresh_descendant_geometry(property_id, event
     api.RemoveAutomationEventHandler.assert_any_call(20008, "root", tree.automation)
 
 
+def _mock_tree(hwnd=17):
+    api = Mock()
+    client = Mock()
+    client.CreateObject.return_value = api
+
+    class Handler:
+        def QueryInterface(self, _):
+            return self
+
+    bounds = Rect(0, 0, 800, 600)
+    tree = _Tree(SimpleNamespace(window=lambda: (hwnd, bounds)), _Events(), client, Mock(), OSError, Handler)
+    tree._node = lambda element, key, parent: Node(key, "group", element.name, parent=parent)
+    return tree, api
+
+
+def _mock_element(name, runtime=None, children=()):
+    element = Mock()
+    element.name = name
+    element.GetCachedPropertyValue.return_value = runtime
+    element.GetCachedChildren.return_value = SimpleNamespace(
+        Length=len(children), GetElement=children.__getitem__,
+    ) if children else None
+    element.BuildUpdatedCache.return_value = element
+    return element
+
+
+def test_runtime_id_fallback_is_unique_and_stable_through_refresh_and_rebuild():
+    tree, api = _mock_tree()
+    leaf = _mock_element("leaf", ())
+    anon = _mock_element("same", children=(leaf,))
+    sibling = _mock_element("same")
+    native = _mock_element("native", (42, 17))
+    root = _mock_element("root", children=(anon, sibling, native))
+    api.ElementFromHandle.return_value = root
+    before = tree.snapshot()
+    root_id, first_id, leaf_id, second_id, native_id = tuple(before.nodes)
+    assert native_id == "2a_11"
+    assert before.get(first_id).parent == root_id and before.get(leaf_id).parent == first_id
+    assert before.get(second_id).parent == root_id
+
+    leaf.name = "refreshed"
+    tree.events.mark(first_id, subtree=True)
+    incremental = tree.snapshot()
+    assert tuple(incremental.nodes) == tuple(before.nodes)
+    assert incremental.get(leaf_id).name == "refreshed"
+
+    sibling.name = "changed"
+    handler = api.AddPropertyChangedEventHandlerNativeArray.call_args.args[3]
+    handler.HandlePropertyChangedEvent(sibling, 30005, SimpleNamespace(vt=0))
+    rebuilt = tree.snapshot()
+    assert tuple(rebuilt.nodes) == tuple(before.nodes)
+    assert rebuilt.get(second_id).name == "changed"
+
+
+def test_navigation_refresh_reacquires_tree_and_watch_on_same_hwnd():
+    tree, api = _mock_tree()
+    old_child = _mock_element("previous page", (2,))
+    old_root = _mock_element("window", (1,), (old_child,))
+    new_root = _mock_element("window", (1,), (_mock_element("next page", (3,)),))
+    api.ElementFromHandle.side_effect = (old_root, new_root)
+    before = tree.snapshot()
+    assert before.get("2").name == "previous page"
+
+    old_child.BuildUpdatedCache.side_effect = OSError(-2147220991, "subscriber disconnected")
+    tree.events.mark("2")
+    after = tree.snapshot()
+
+    assert tuple(after.nodes) == ("1", "3")
+    assert after.get("3").name == "next page"
+    assert tree.snapshot() is after
+    assert api.ElementFromHandle.call_count == 2
+    api.RemoveStructureChangedEventHandler.assert_called_once_with(old_root, tree.structure)
+    assert api.AddStructureChangedEventHandler.call_args.args[0] is new_root
+
+
 @pytest.mark.parametrize("cancel_after_batch", [1, 2])
 def test_cancel_between_pixel_set_batches_stops_remaining_input(cancel_after_batch):
     desktop = UIAPlatform.__new__(UIAPlatform)
