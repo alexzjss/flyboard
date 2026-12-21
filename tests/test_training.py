@@ -39,8 +39,18 @@ def test_metric_denominators():
 
 
 def test_response_budget_without_access_to_expected_action():
-    assert response_budget({"kind": "direct"}, 96) == response_budget({"kind": "absent"}, 96) == 36
+    assert response_budget({"kind": "direct"}, 96) == response_budget({"kind": "absent"}, 96) == 44
     assert response_budget({"kind": "compose", "history": [{"action": "click"}]}, 96) == 80
     assert response_budget({"kind": "literal", "history": [{"action": "click"}]}, 96) == 64
-    assert response_budget({"kind": "compose", "history": [{"action": "type"}]}, 96) == 36
-    assert response_budget({"kind": "trajectory"}, 48) == 48
+    assert response_budget({"kind": "compose", "history": [{"action": "type"}]}, 96) == 44
+    assert response_budget({"kind": "trajectory"}, 48) == 76
+
+
+@pytest.mark.parametrize(("kind", "history", "cap", "native_tokens"), [
+    ("direct", [], 96, 40),
+    ("absent", [], 96, 42),
+    ("literal", [], 64, 42),
+    ("trajectory", [], 64, 72),
+])
+def test_response_budget_fits_native_completion(kind, history, cap, native_tokens):
+    assert response_budget({"kind": kind, "history": history}, cap) >= native_tokens

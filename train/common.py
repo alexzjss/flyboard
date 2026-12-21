@@ -12,6 +12,9 @@ from datagen.actions import native, tool_schema
 
 GROUNDING = {"direct", "functional", "absent"}
 TYPING = {"literal", "compose"}
+# Holo 3.1 native calls, including the end token: click <= 42, drag <= 72.
+CLICK_BUDGET = 44
+TRAJECTORY_BUDGET = 76
 DEFAULTS = {
     "model": "Hcompany/Holo-3.1-0.8B", "device": "auto", "precision": "auto",
     "quantized": False, "mode": "mixed", "steps": 100, "lr": 0.0001, "rank": 8,
@@ -101,13 +104,14 @@ def observation_mode(cfg, index):
 
 def response_budget(row, cap):
     if row["kind"] in GROUNDING:
-        budget = 36
-    elif row["kind"] in TYPING:
+        return CLICK_BUDGET
+    if row["kind"] in TYPING:
         just_focused = row["history"] and row["history"][-1]["action"] == "click"
-        budget = (80 if row["kind"] == "compose" else 64) if just_focused else 36
-    else:
-        budget = 56
-    return min(budget, cap)
+        if just_focused:
+            budget = 80 if row["kind"] == "compose" else 64
+            return max(CLICK_BUDGET, min(budget, cap))
+        return CLICK_BUDGET
+    return TRAJECTORY_BUDGET
 
 
 def encode(processor, row, root, mode, max_edge, device):
