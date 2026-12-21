@@ -334,6 +334,14 @@ def test_l8_curriculum_keeps_architect_request_and_form_pairs_held_out(tmp_path)
     assert slots_for('o nome é "João"') == ("o nome é {v1}", {"v1": "João"})
 
 
+def test_field_first_fill_does_not_bind_quoted_button():
+    request = 'em E-mail coloque "Ana" e em seguida clique em "Enviar"'
+    assert slots_for(request) == ('em E-mail coloque {v1} e em seguida clique em "Enviar"', {"v1": "Ana"})
+    request = 'em E-mail coloque "Ana" e em Nome "B" e clique em "Enviar"'
+    assert slots_for(request) == ('em E-mail coloque {v1} e em Nome {v2} e clique em "Enviar"',
+                                  {"v1": "Ana", "v2": "B"})
+
+
 def test_l9_replays_l7_and_holds_out_architect_pairs(tmp_path, monkeypatch):
     target_count = len(fly_data.L9_TARGET_MODES)
     monkeypatch.setattr(fly_data, "L9_REPLAY_END", 16)
