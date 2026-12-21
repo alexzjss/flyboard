@@ -73,18 +73,26 @@ class VoskSession:
     def __init__(self, recognizer) -> None:
         self._recognizer = recognizer
         self._segments: list[str] = []
+        self._closed: str | None = None
 
     def feed(self, pcm: bytes) -> None:
+        self._closed = None
         if self._recognizer.AcceptWaveform(pcm):
-            self._segments.append(json.loads(self._recognizer.Result())["text"])
+            self._remember(json.loads(self._recognizer.Result())["text"])
 
     def partial(self) -> str:
-        live = json.loads(self._recognizer.PartialResult())["partial"]
-        return " ".join(filter(None, (*self._segments, live)))
+        result = json.loads(self._recognizer.PartialResult())
+        self._remember(result.get("text", ""))
+        return " ".join(filter(None, (*self._segments, result.get("partial", ""))))
 
     def finish(self) -> str:
         tail = json.loads(self._recognizer.FinalResult())["text"]
         return " ".join(filter(None, (*self._segments, tail)))
+
+    def _remember(self, text: str) -> None:
+        if text and text != self._closed:
+            self._segments.append(text)
+            self._closed = text
 
 
 class _NoRedirect(HTTPRedirectHandler):

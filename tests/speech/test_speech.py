@@ -230,6 +230,22 @@ def test_vosk_session_keeps_endpointed_segments_and_live_hypotheses():
     assert session.finish() == "olá bom dia"
 
 
+def test_vosk_partial_can_return_a_closed_segment():
+    recognizer = Mock()
+    recognizer.AcceptWaveform.side_effect = [False, False]
+    recognizer.PartialResult.side_effect = [
+        '{"text": ""}', '{"text": "olá"}', '{"text": "olá"}', '{"partial": "bom"}',
+    ]
+    recognizer.FinalResult.return_value = '{"text": "bom dia"}'
+    session = VoskSession(recognizer)
+    session.feed(b"first")
+    assert session.partial() == ""
+    assert session.partial() == session.partial() == "olá"
+    session.feed(b"second")
+    assert session.partial() == "olá bom"
+    assert session.finish() == "olá bom dia"
+
+
 def test_read_corpus_rejects_unpinned_source(tmp_path, monkeypatch):
     source = tmp_path / "test.parquet"
     source.write_bytes(b"wrong source")
