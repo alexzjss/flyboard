@@ -108,7 +108,10 @@ def main():
         else:
             shutil.unpack_archive(source / "fly-sft.zip", adapter)
         summary = json.loads((source / "fly-run.json").read_text())
-        shutil.copyfile(source / "fly-training.jsonl", output / "fly-training.jsonl")
+        source_log = source / "fly-training.jsonl"
+        output_log = output / source_log.name
+        if not output_log.exists() or not source_log.samefile(output_log):
+            shutil.copyfile(source_log, output_log)
     else:
         summary = train(work, output, adapter)
     export_ggufs(work, output, adapter, summary, start)
