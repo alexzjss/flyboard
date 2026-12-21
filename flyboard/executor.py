@@ -21,6 +21,7 @@ from flyboard.verifier import FAIL, PASS, UNKNOWN, holds, intrinsic, resolve
 # Failure reasons. The first three are repairable; the rest end the request.
 NOT_FOUND, AMBIGUOUS, POSTCONDITION = "not_found", "ambiguous", "postcondition"
 DECLINED, DENIED, CANCELLED, UNAVAILABLE = "declined", "denied", "cancelled", "unavailable"
+SINGLE_LINE = "single_line"  # a line break for a one-line field: it would be dropped, so nothing is written
 REPAIRABLE = frozenset({NOT_FOUND, AMBIGUOUS, POSTCONDITION})
 
 
@@ -98,6 +99,16 @@ class Interpreter:
     def _run(self, program: Program, env, start: int, envelope: Envelope, granted: bool,
              result: RunResult) -> None:
         graph = self.platform.snapshot()
+        for index in range(start, len(program.steps)):  # refuse the whole program before its first step acts
+            step = program.steps[index]
+            if step.op == "set" and step.selector is not None and step.selector.kind != "visual":
+                nodes = resolve(step.selector, graph, env, step.op)
+                if len(nodes) == 1 and self._one_line(step, nodes[0], env):
+                    trace = StepTrace(index, dump_step(step), reason=SINGLE_LINE,
+                                      target=f"{nodes[0].role} {nodes[0].name!r}")
+                    result.traces.append(trace)
+                    result.ok, result.failed, result.reason = False, index, SINGLE_LINE
+                    return
         for index in range(start, len(program.steps)):
             step = program.steps[index]
             trace = StepTrace(index, dump_step(step))
@@ -154,6 +165,9 @@ class Interpreter:
                         "focus" not in node.actions or "invoke" in node.actions):
                     trace.reason = UNAVAILABLE  # a heading takes no text and a button would be pressed: never type at them
                     return graph, False
+        if self._one_line(step, node if step.op == "set" else graph.focused, env):
+            trace.reason = SINGLE_LINE
+            return graph, False
 
         label = node.name if node else render((step.selector.name if step.selector else step.text) or "", env)
         trace.risk = classify(step.op, label, node.role if node else "", graph)
@@ -189,9 +203,30 @@ class Interpreter:
                 return after, False
             if time.perf_counter() >= deadline:
                 trace.reason = POSTCONDITION
-                return after, False
+                return self._restore(step, node, env, after), False
             self.cancel.check()
             time.sleep(0.02)
+
+    def _one_line(self, step: Step, node: Node | None, env) -> bool:
+        """True (and the user is told) when the step would put a line break into a one-line field."""
+        if step.op not in {"set", "type"} or node is None or "editable" not in node.states \
+                or "multiline" in node.states or not set("\r\n") & set(render(step.text or "", env)):
+            return False
+        self.io.notify(f"“{node.name}” aceita uma linha só e o texto tem quebra de linha. Nada foi escrito.")
+        return True
+
+    def _restore(self, step: Step, node: Node | None, env, after: UIGraph) -> UIGraph:
+        """A `set` that did not take: put the previous value back when the field can still be found."""
+        if step.op != "set" or node is None or node.value is None or "password" in node.states:
+            return after
+        now = resolve(step.selector, after, env, step.op) if step.selector.kind != "visual" else []
+        if len(now) != 1 or now[0].value == node.value or "set_value" not in now[0].actions:
+            return after
+        try:
+            self.platform.set_value(now[0], node.value)
+        except ActionUnavailable:
+            return after
+        return self.platform.snapshot()
 
     def _ground(self, description: str, graph: UIGraph) -> tuple[int, int] | None:
         if not self.grounder:

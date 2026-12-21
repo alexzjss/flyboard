@@ -357,3 +357,31 @@ def test_a_model_plan_that_omits_part_of_the_request_asks_first_and_never_become
         def plan(self, request, graph):
             return f'set @{next(n.id for n in graph if n.name == "Nome" and n.actions)} = "{{v1}}"', 0.99, {"v1": ""}
     assert Kernel(page, ScriptedIO(), layers=[ModelLayer(Blank())]).command("limpe Nome").reason == "no_route"
+
+
+def test_doubled_quotes_are_copied_whole_or_not_at_all(page):
+    kernel = Kernel(page, ScriptedIO())
+    outcome = kernel.command('preencha Nome com ""Ana"" e E-mail com "a@b.co"')
+    assert outcome.ok and value(page, "Nome") == '"Ana"' and value(page, "E-mail") == "a@b.co"
+    page.open(PAGE)
+    for odd in ('preencha Nome com ""', 'preencha Nome com "Ana""', 'preencha Nome com """Ana"""'):
+        refused = Kernel(page, ScriptedIO(), store=SkillStore()).command(odd)
+        assert refused.reason == "no_route" and not refused.compiled and value(page, "Nome") == "", odd
+
+
+def test_a_line_break_for_a_one_line_field_is_refused_before_anything_is_written(page):
+    io = ScriptedIO()
+    kernel = Kernel(page, io, store=SkillStore())
+    outcome = kernel.command('preencha Nome com "Ana" e E-mail com "a\nb"')
+    assert not outcome.ok and outcome.reason == "single_line" and not outcome.compiled
+    assert value(page, "Nome") == "" and value(page, "E-mail") == "" and "uma linha só" in io.messages[-1]
+    page.focus(next(n for n in page.snapshot() if n.name == "Nome"))
+    assert kernel.dictate("a\nb").reason == "single_line" and value(page, "Nome") == ""
+
+
+def test_a_set_that_fails_its_postcondition_puts_the_old_value_back(page):
+    kernel = Kernel(page, ScriptedIO())
+    assert kernel.command('preencha Nome com "Ana"').ok
+    run = Interpreter(page, ScriptedIO(), default_within_ms=200).run(
+        loads_program('set textbox "Nome" = "Bia" => exists dialog "Nunca" within 200ms'))
+    assert not run.ok and run.reason == "postcondition" and value(page, "Nome") == "Ana"
