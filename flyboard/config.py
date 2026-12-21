@@ -11,3 +11,7 @@ CONFIRM_YES, CONFIRM_NO, STOP = "f6", "f7", "pause"
 HOST = "127.0.0.1"
 LLAMA_PORT, WHISPER_PORT = 8091, 8092
 LLAMA_URL = f"http://{HOST}:{LLAMA_PORT}"
+
+# Aliases read by the speech package (ticket B2).
+SPEECH_HOTKEYS = {mode: key for key, mode in PUSH_TO_TALK.items()}
+WHISPER_CPP_PORT = WHISPER_PORT

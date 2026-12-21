@@ -12,7 +12,7 @@ dependencies = []
 [project.optional-dependencies]
 runtime = ["playwright>=1.51,<2", "pillow>=10,<14"]
 windows = ["comtypes>=1.4,<2; sys_platform == 'win32'"]
-speech = []
+speech = ["sounddevice>=0.5,<1", "webrtcvad-wheels>=2,<3", "faster-whisper==1.2.1"]
 app = []
 train = [
   "playwright>=1.51,<2", "pillow>=10,<14",

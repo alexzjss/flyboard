@@ -73,6 +73,9 @@ class Kernel:
     def handle(self, utterance: Utterance) -> Outcome | None:
         if not utterance.final:
             return None  # partial hypotheses only pre-warm (ticket B3)
+        if utterance.mode == DICTATION and utterance.spoken_punctuation:
+            self.cancel.reset()
+            return self._dictate(utterance.text, DICTATION, formatted=True)
         return {DICTATION: self.dictate, COMPOSE: self.compose}.get(utterance.mode, self.command)(utterance.text)
 
     # --- dictation: no router, no model ----------------------------------------------------------
@@ -80,10 +83,11 @@ class Kernel:
         self.cancel.reset()
         return self._dictate(text, DICTATION)
 
-    def _dictate(self, text: str, mode: str) -> Outcome:
+    def _dictate(self, text: str, mode: str, *, formatted: bool = False) -> Outcome:
         began = time.perf_counter()
         outcome = Outcome(False, mode, layer="direct")
-        text = format_dictation(text)
+        if not formatted:
+            text = format_dictation(text)
         focused = self.platform.snapshot().focused
         if not text or focused is None or "editable" not in focused.states:
             outcome.reason = "no_field"
