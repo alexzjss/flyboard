@@ -330,16 +330,19 @@ def test_hole_values_are_taken_out_of_the_request_by_position_not_by_replacement
     k, io = kernel('set @{Nome} = "{{v1}}"', {"v1": "Nome"})  # the value spells the label it goes into
     assert k.command('preencha Nome com "Nome"').ok and value(page, "Nome") == "Nome" and not io.prompts
     k, io = kernel('set @{Nome} = "{{v1}}"\nset @{Email} = "{{v2}}"', {"v1": "Ana Maria", "v2": "Maria"})
-    assert k.command('ponha Ana Maria em "Nome" e "Maria" em E-mail').ok and not io.prompts  # a quoted label is a name
+    io.answers = [True]  # a quoted label names the target; coverage still reads it as a value and asks
+    assert k.command('ponha Ana Maria em "Nome" e "Maria" em E-mail').ok and len(io.prompts) == 1
     assert (value(page, "Nome"), value(page, "E-mail")) == ("Ana Maria", "Maria")
-    k, io = kernel('focus @{Nome}', {})  # said bare and quoted: the quoted one is a value, and it is left out
-    assert k.command('preencha Nome com "Nome"').reason == "incomplete"
+    k, io = kernel('focus @{Nome}', {})  # a quoted literal left unwritten is asked about, label or not
+    assert k.command('o valor deve ser "Nome"').reason == "incomplete"
+    k, io = kernel('set @{Nome} = "click here"', {})  # a verb inside the quotes is text, not an action
+    assert k.command('preencha Nome com "click here"').ok and not io.prompts
     # One hole written twice: neither quoted "Próximo" names the button, so the click is asked about.
     k, io = kernel('set @{Nome} = "{{v1}}"\nset @{Email} = "{{v1}}"\ninvoke @{Próximo}', {"v1": "Próximo"})
     assert k.command('ponha "Próximo" em Nome e "Próximo" em E-mail').reason == "declined"
-    assert io.prompts == ["Acionar “Próximo”?"] and value(page, "Nome") == "Ana Maria"
+    assert io.prompts == ["Acionar “Próximo”?"] and value(page, "Nome") == "click here"
     k, _ = kernel('set @{Nome} = "{{v1}}"', {"v1": "Ana"})  # unquoted and said twice: which one is the value?
-    assert k.command("escreva Ana para Ana em Nome").reason == "no_route" and value(page, "Nome") == "Ana Maria"
+    assert k.command("escreva Ana para Ana em Nome").reason == "no_route" and value(page, "Nome") == "click here"
 
     class Policy:
         def plan(self, request, graph):
