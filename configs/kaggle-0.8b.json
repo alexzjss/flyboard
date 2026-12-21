@@ -1,7 +1,7 @@
 {
   "model": "Hcompany/Holo-3.1-0.8B",
   "device": "cuda:0",
-  "precision": "float16",
+  "precision": "float32",
   "steps": 240,
   "grad_accumulation": 4,
   "group_size": 4,
