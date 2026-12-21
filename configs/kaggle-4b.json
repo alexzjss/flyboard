@@ -1,0 +1,11 @@
+{
+  "model": "Hcompany/Holo-3.1-4B",
+  "device": "cuda:0",
+  "precision": "float16",
+  "quantized": true,
+  "steps": 160,
+  "grad_accumulation": 4,
+  "group_size": 4,
+  "max_image_edge": 512,
+  "max_new_tokens": 96
+}
