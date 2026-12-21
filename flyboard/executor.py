@@ -99,16 +99,18 @@ class Interpreter:
     def _run(self, program: Program, env, start: int, envelope: Envelope, granted: bool,
              result: RunResult) -> None:
         graph = self.platform.snapshot()
-        for index in range(start, len(program.steps)):  # refuse the whole program before its first step acts
+        target = graph.focused  # refuse the whole program before its first step acts
+        for index in range(start, len(program.steps)):
             step = program.steps[index]
-            if step.op == "set" and step.selector is not None and step.selector.kind != "visual":
-                nodes = resolve(step.selector, graph, env, step.op)
-                if len(nodes) == 1 and self._one_line(step, nodes[0], env):
-                    trace = StepTrace(index, dump_step(step), reason=SINGLE_LINE,
-                                      target=f"{nodes[0].role} {nodes[0].name!r}")
-                    result.traces.append(trace)
-                    result.ok, result.failed, result.reason = False, index, SINGLE_LINE
-                    return
+            if step.op in {"set", "focus"}:
+                nodes = resolve(step.selector, graph, env, step.op) if step.selector.kind != "visual" else []
+                target = nodes[0] if len(nodes) == 1 else None
+            elif step.op not in {"type", "confirm"}:
+                break  # from here on the screen may differ: left to the check before each step
+            if self._one_line(step, target, env):
+                result.traces.append(StepTrace(index, dump_step(step), reason=SINGLE_LINE))
+                result.ok, result.failed, result.reason = False, index, SINGLE_LINE
+                return
         for index in range(start, len(program.steps)):
             step = program.steps[index]
             trace = StepTrace(index, dump_step(step))
@@ -220,7 +222,9 @@ class Interpreter:
         if step.op != "set" or node is None or node.value is None or "password" in node.states:
             return after
         now = resolve(step.selector, after, env, step.op) if step.selector.kind != "visual" else []
-        if len(now) != 1 or now[0].value == node.value or "set_value" not in now[0].actions:
+        same = len(now) == 1 and (now[0].role, now[0].name, now[0].automation_id) == (
+            node.role, node.name, node.automation_id)  # `focused` may denote another field by now
+        if not same or now[0].value == node.value or "set_value" not in now[0].actions:
             return after
         try:
             self.platform.set_value(now[0], node.value)

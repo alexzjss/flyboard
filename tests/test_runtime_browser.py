@@ -359,12 +359,8 @@ def test_a_model_plan_that_omits_part_of_the_request_asks_first_and_never_become
     assert Kernel(page, ScriptedIO(), layers=[ModelLayer(Blank())]).command("limpe Nome").reason == "no_route"
 
 
-def test_doubled_quotes_are_copied_whole_or_not_at_all(page):
-    kernel = Kernel(page, ScriptedIO())
-    outcome = kernel.command('preencha Nome com ""Ana"" e E-mail com "a@b.co"')
-    assert outcome.ok and value(page, "Nome") == '"Ana"' and value(page, "E-mail") == "a@b.co"
-    page.open(PAGE)
-    for odd in ('preencha Nome com ""', 'preencha Nome com "Ana""', 'preencha Nome com """Ana"""'):
+def test_quotes_that_do_not_delimit_one_literal_make_the_rules_abstain(page):
+    for odd in ('preencha Nome com ""Ana""', 'preencha Nome com ""', 'preencha Nome com "Ana""'):
         refused = Kernel(page, ScriptedIO(), store=SkillStore()).command(odd)
         assert refused.reason == "no_route" and not refused.compiled and value(page, "Nome") == "", odd
 
@@ -375,6 +371,8 @@ def test_a_line_break_for_a_one_line_field_is_refused_before_anything_is_written
     outcome = kernel.command('preencha Nome com "Ana" e E-mail com "a\nb"')
     assert not outcome.ok and outcome.reason == "single_line" and not outcome.compiled
     assert value(page, "Nome") == "" and value(page, "E-mail") == "" and "uma linha só" in io.messages[-1]
+    typed = kernel.interpreter.run(loads_program('set textbox "Nome" = "Ana"\ntype "a\\nb"'))
+    assert typed.reason == "single_line" and value(page, "Nome") == ""
     page.focus(next(n for n in page.snapshot() if n.name == "Nome"))
     assert kernel.dictate("a\nb").reason == "single_line" and value(page, "Nome") == ""
 
