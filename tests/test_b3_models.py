@@ -329,6 +329,12 @@ def test_l8_curriculum_keeps_architect_request_and_form_pairs_held_out(tmp_path)
     for mode in ("multi_fill", "reverse_fill", "check_click", "visual_scene"):
         assert any(row["mode"] == mode for row in rows)
     assert sum(row["task"] == "ground" and row["bbox"] is not None for row in rows) >= 16
+    for row in rows:
+        if row["task"] == "ground":
+            target = json.loads(row["target"])
+            assert row["target"] == json.dumps(target, separators=(",", ":"))
+            if target is not None:
+                assert list(target) == ["x", "y"] and all(0 <= v <= 1000 for v in target.values())
     request = 'em E-mail coloque "Olá 😀" e em Nome "João"'
     assert slots_for(request) == ('em E-mail coloque {v1} e em Nome {v2}', {"v1": "Olá 😀", "v2": "João"})
     assert slots_for('o nome é "João"') == ("o nome é {v1}", {"v1": "João"})

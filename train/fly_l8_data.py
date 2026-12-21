@@ -1,3 +1,4 @@
+import json
 from html import escape
 
 from flyboard.models.prompts import data
@@ -137,6 +138,7 @@ def visual_scene(rng, lang, name, directory, platform):
         box = platform.page.locator(f"#shape{selected}").bounding_box()
         x, y, w, h = (box[key] for key in ("x", "y", "width", "height"))
         bbox = [x, y, x + w, y + h]
-        target = data(x=round((x + w / 2) * 1000 / width), y=round((y + h / 2) * 1000 / height))
+        target = json.dumps({"x": round((x + w / 2) * 1000 / width),
+                             "y": round((y + h / 2) * 1000 / height)}, separators=(",", ":"))
     return {"task": "ground", "request": description, "prompt": data(description=description),
             "target": target, "image": image, "size": [width, height], "bbox": bbox, "html": html}
