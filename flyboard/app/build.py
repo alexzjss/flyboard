@@ -135,12 +135,14 @@ def transcribe_wav(stt, path: Path | str) -> tuple[str, float]:
 # --- demo D1–D4 on the browser backend -------------------------------------------------------------
 
 class _CanvasGrounder:
-    """Stand-in for the Holo grounder: points at the page's canvas."""
+    """Stand-in for the Holo grounder: finds the record button drawn on the page's canvas."""
 
     def __init__(self, platform: Platform) -> None:
         self.platform = platform
 
     def ground(self, description: str, png: bytes, size: tuple[int, int]):
+        if "gravar" not in description.lower():  # the one control it stands in for
+            return None
         canvas = next((n for n in self.platform.snapshot() if n.role == "canvas"), None)
         return (canvas.bbox.left + 30, canvas.bbox.top + 30, 0.9) if canvas else None
 
@@ -197,7 +199,11 @@ def _scenarios(product: Product, io: ScriptedIO, url: str, wav) -> list[dict]:
     def form(name: str, mail: str) -> tuple[list[Outcome], bool, int]:
         platform.open(url)
         before = len(io.prompts)
-        outcomes = [kernel.command(text) for text in (FILL.format(name, mail), NEXT, SEND)]
+        outcomes: list[Outcome] = []
+        for text in (FILL.format(name, mail), NEXT, SEND):
+            outcomes.append(kernel.command(text))
+            if not outcomes[-1].ok:  # never go on to send a form whose earlier request failed
+                break
         return outcomes, _text(platform, "status") == f"Enviado: {name} <{mail}>", len(io.prompts) - before
 
     def summary(outcomes: list[Outcome]) -> dict:
