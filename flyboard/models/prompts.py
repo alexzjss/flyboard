@@ -35,9 +35,11 @@ _WORD = re.compile(r"[^\W_]+")
 _PLAIN = re.compile(r"\b(?:digite|digitar|escreva|type|insert|cole|paste)\s*:\s?", re.IGNORECASE)
 _LITERAL = re.compile(f"(?P<quoted>{_QUOTED.pattern})|(?P<plain>{_PLAIN.pattern})", re.IGNORECASE)
 _VALUE_PREFIX = re.compile(
-    r'\b(?:com|with|digite|digitar|escreva|type|write|insert|cole|coloque|paste)\s*:?\s*$',
+    r'\b(?:com|with|digite|digitar|escreva|type|write|insert|cole|coloque|paste|put)\s*:?\s*$',
     re.IGNORECASE,
 )
+_PLACE_FIELD = re.compile(r'(?:^|\be\s+)em\s+[^"“«\n]+?\s*$', re.IGNORECASE)
+_PLACE_VALUE = re.compile(r'\bem\s+[^"“«\n]+?\s+coloque\s*$', re.IGNORECASE)
 
 
 def slots_for(request: str) -> tuple[str, dict[str, str]]:
@@ -51,11 +53,14 @@ def slots_for(request: str) -> tuple[str, dict[str, str]]:
 
     parts = []
     end = 0
+    place_value = False
     for match in _LITERAL.finditer(request):
-        parts.append(request[end:match.start()])
+        prefix = request[end:match.start()]
+        parts.append(prefix)
         end = match.end()
         if match["quoted"]:
-            is_value = _VALUE_PREFIX.search(request, 0, match.start())
+            is_value = _VALUE_PREFIX.search(prefix) or (place_value and _PLACE_FIELD.search(prefix))
+            place_value = bool(_PLACE_VALUE.search(prefix) or (place_value and is_value))
             parts.append(slot(match[0][1:-1]) if is_value else match[0])
         else:
             parts.append(match[0])

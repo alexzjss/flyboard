@@ -17,12 +17,16 @@ from flyboard.dsl import loads_program
 from flyboard.executor import Interpreter
 from flyboard.models.prompts import data, policy_prompt, policy_tree, slots_for
 from flyboard.platform.browser import BrowserPlatform
+from train.fly_l8_data import FORM_MODES, form, visual_scene
 
 UNICODE = ('Coração “aspas” — 東京 😀', 'Cafe\u0301 {rótulo} \\x\n  São Paulo ', 'João: "Bonjour" — مرحبا')
 MODES = ("direct", "literal", "submit", "trajectory", "functional", "absent", "ground", "compose")
 L7_TRAIN_MODES = ("direct", "literal", "ground", "trajectory", "submit", "ground",
                   "functional", "trajectory", "literal", "ground", "absent", "compose",
                   "trajectory", "literal", "ground", "compose")
+L8_TRAIN_MODES = ("multi_fill", "visual_scene", "check_click", "ground", "reverse_fill", "visual_scene",
+                  "literal", "multi_fill", "visual_scene", "trajectory", "check_click", "ground",
+                  "absent", "reverse_fill", "visual_scene", "compose")
 
 
 def q(text: str) -> str:
@@ -89,6 +93,10 @@ def _policy(rng, graph, mode, lang, label, function, stage, *, l7=False):
             request += " Depois aplique com Control+Enter." if pt else " Then apply with Control+Enter."
             program += f'\nkey "Control+Enter" => state {ref("message")} disabled'
             goal["values"]["#status"] = literal
+    return policy_row(graph, request, program, goal)
+
+
+def policy_row(graph, request, program, goal):
     masked, slots = slots_for(request)
     tree = policy_tree(masked, graph, tuple(slots.values()))
     if tree is None:
@@ -101,12 +109,25 @@ def goal_holds(page, goal: dict, *, values_only: bool = False) -> bool:
     for selector, value in goal.get("values", {}).items():
         if page.locator(selector).evaluate("(element) => element.value") != value:
             return False
+    if not values_only and goal.get("checked") and not page.locator(goal["checked"]).is_checked():
+        return False
     return values_only or not goal.get("activated") or (
         page.locator(goal["activated"]).get_attribute("data-activated") == "true")
 
 
 def make_row(platform, rng, split, mode, lang, surface, directory, name, *, l7=False):
     page = platform.page
+    if mode == "visual_scene":
+        return visual_scene(rng, lang, name, directory, platform)
+    if mode in FORM_MODES:
+        html, request, steps, goal = form(rng, mode, lang, _l7_literal)
+        page.set_content(html)
+        graph = platform.snapshot()
+        ids = {node.automation_id: node.id for node in graph}
+        program = "\n".join(f"{op} @{ids[field]}" + (
+            f" = {arg}" if op == "set" else f" {arg}" if arg else "") for op, field, arg in steps)
+        row = policy_row(graph, request, program, goal)
+        return verified_policy(platform, row, html, name)
     render_mode = {"submit": "literal", "ground": "direct"}.get(mode, mode)
     html, _, _, label, function, stage = render(rng, split, lang, surface, render_mode)
     page.set_content(html)
@@ -146,11 +167,16 @@ def make_row(platform, rng, split, mode, lang, surface, directory, name, *, l7=F
                     'image': png.as_posix(), 'size': [width, height], 'bbox': None if absent else [x, y, x + w, y + h]}
 
     row = _policy(rng, platform.snapshot(), mode, lang, label, function, stage, l7=l7)
+    return verified_policy(platform, row, html, name)
+
+
+def verified_policy(platform, row, html, name):
     _, slots = slots_for(row["request"])
     if row["steps"]:
         result = Interpreter(platform, ScriptedIO([True] * 4), default_within_ms=250).run(
             loads_program(row["target"]), slots)
-        if not (result.ok and all(trace.verified for trace in result.traces) and goal_holds(page, row["goal"])):
+        if not (result.ok and all(trace.verified for trace in result.traces)
+                and goal_holds(platform.page, row["goal"])):
             raise RuntimeError(f"Fly oracle failed for {name}: {result.reason}, {row['target']}")
     return dict(row, html=html)
 
@@ -164,8 +190,8 @@ def generate(directory: Path, *, count: int, calibration_count: int, test_count:
                                       ("test", test_count, 1_000_003)):
             if count_ == 0:
                 continue
-            l7 = split == "train" and curriculum == "l7"
-            modes = L7_TRAIN_MODES if l7 else MODES
+            profile = curriculum if split == "train" else "standard"
+            modes = {"l7": L7_TRAIN_MODES, "l8": L8_TRAIN_MODES}.get(profile, MODES)
             rng = random.Random(seed + offset)
             with (directory / f"{split}.jsonl").open("w", encoding="utf-8") as stream:
                 for i in range(count_):
@@ -175,7 +201,7 @@ def generate(directory: Path, *, count: int, calibration_count: int, test_count:
                     mode = modes[i % len(modes)]
                     lang = ("pt", "en")[(i + i // len(modes)) % 2]
                     row = make_row(BrowserPlatform(page), rng, "train" if split == "train" else "test",
-                                   mode, lang, rng.choice(list(SURFACES)), directory, name, l7=l7)
+                                   mode, lang, rng.choice(list(SURFACES)), directory, name, l7=profile != "standard")
                     stream.write(json.dumps(dict(row, split=split, id=name, mode=mode, language=lang,
                                                  viewport=[width, height]), ensure_ascii=False) + "\n")
                     page.close()
@@ -190,7 +216,7 @@ def main():
     parser.add_argument("--test-count", type=int, default=320)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--browser-path")
-    parser.add_argument("--curriculum", choices=("standard", "l7"), default="standard")
+    parser.add_argument("--curriculum", choices=("standard", "l7", "l8"), default="standard")
     args = parser.parse_args()
     generate(args.output, count=args.count, calibration_count=args.calibration_count,
              test_count=args.test_count, seed=args.seed, browser_path=args.browser_path, curriculum=args.curriculum)

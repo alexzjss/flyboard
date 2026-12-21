@@ -12,6 +12,7 @@ from pathlib import Path
 
 LLAMA = "b13562"
 NAMES = ("flyboard-Q4_K_M.gguf", "flyboard-Q5_K_M.gguf", "mmproj-flyboard-f16.gguf")
+PROFILES = {"l7": (2560, 640), "l8": (3840, 960)}
 
 
 def run(*args, **kwargs):
@@ -22,15 +23,16 @@ def module(name, *args):
     run(sys.executable, "-m", name, *args)
 
 
-def train(work, output, adapter):
+def train(work, output, adapter, curriculum):
     import torch
 
     assert torch.cuda.is_available() and "T4" in torch.cuda.get_device_name(0)
     print(torch.__version__, torch.cuda.get_device_name(0), torch.cuda.device_count(), flush=True)
     data = work / "fly-data"
     module("playwright", "install", "--with-deps", "chromium")
-    module("train.fly_data", "--output", data, "--seed", "42", "--curriculum", "l7",
-           "--count", "2560", "--calibration-count", "0", "--test-count", "0")
+    count, steps = PROFILES[curriculum]
+    module("train.fly_data", "--output", data, "--seed", "42", "--curriculum", curriculum,
+           "--count", count, "--calibration-count", "0", "--test-count", "0")
     rows = [json.loads(line) for line in (data / "train.jsonl").read_text().splitlines()]
     counts = {mode: sum(row["mode"] == mode for row in rows) for mode in sorted({r["mode"] for r in rows})}
     counts["ground_present"] = sum(row.get("bbox") is not None for row in rows)
@@ -38,7 +40,7 @@ def train(work, output, adapter):
     began = time.monotonic()
     with (output / "fly-training.jsonl").open("w", encoding="utf-8") as stream:
         command = [sys.executable, "-m", "train.fly_sft", "--config", "configs/kaggle-0.8b.json",
-                   "--steps", "640", "--data", str(data / "train.jsonl"), "--output", str(adapter)]
+                   "--steps", str(steps), "--data", str(data / "train.jsonl"), "--output", str(adapter)]
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as process:
             for line in process.stdout:
                 print(line, end="", flush=True)
@@ -94,6 +96,7 @@ def export_ggufs(work, output, adapter, summary, start):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--curriculum", choices=PROFILES, default="l7")
     parser.add_argument("--resume-export", type=Path, help="Output directory from a completed training run")
     args = parser.parse_args()
     start = time.monotonic()
@@ -116,7 +119,7 @@ def main():
             if not output_log.exists() or not source_log.samefile(output_log):
                 shutil.copyfile(source_log, output_log)
         else:
-            summary = train(scratch, output, adapter)
+            summary = train(scratch, output, adapter, args.curriculum)
         export_ggufs(scratch, output, adapter, summary, start)
 
 

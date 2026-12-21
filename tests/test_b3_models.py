@@ -14,6 +14,7 @@ from PIL import Image
 
 from eval.fly_architect import (
     FORM,
+    VISUAL_CASES,
     evaluate_policy,
     evaluate_visual,
     policy_cases,
@@ -316,6 +317,20 @@ def test_l7_curriculum_emphasizes_verified_literal_and_visual_cases(tmp_path):
     assert any(len(value) > 100 and ',' in value and '"' in value and '😀' in value for value in values)
     assert all("(JSON):" not in row["request"] for row in train)
     assert tuple(row["mode"] for row in test) == fly_data.MODES
+
+
+def test_l8_curriculum_keeps_architect_request_and_form_pairs_held_out(tmp_path):
+    generate(tmp_path, count=64, calibration_count=0, test_count=0, curriculum="l8")
+    rows = [json.loads(line) for line in (tmp_path / "train.jsonl").read_text(encoding="utf-8").splitlines()]
+    html = FORM.read_text(encoding="utf-8")
+    fixed = {(request, html) for _, request, _, _ in policy_cases()}
+    fixed.update((request, html) for request, _ in VISUAL_CASES)
+    assert fixed.isdisjoint((row["request"], row.get("html")) for row in rows)
+    for mode in ("multi_fill", "reverse_fill", "check_click", "visual_scene"):
+        assert any(row["mode"] == mode for row in rows)
+    assert sum(row["task"] == "ground" and row["bbox"] is not None for row in rows) >= 16
+    request = 'em E-mail coloque "Olá 😀" e em Nome "João"'
+    assert slots_for(request) == ('em E-mail coloque {v1} e em Nome {v2}', {"v1": "Olá 😀", "v2": "João"})
 
 
 def test_architect_suite_distinguishes_completion_missed_steps_and_wrong_targets(server):
