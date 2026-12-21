@@ -12,7 +12,14 @@ from threading import Thread
 import pytest
 from PIL import Image
 
-from eval.fly_benchmark import policy_case, rates, summary
+from eval.fly_architect import (
+    FORM,
+    evaluate_policy,
+    evaluate_visual,
+    policy_cases,
+    summarize,
+)
+from eval.fly_benchmark import SyntheticDesktop, policy_case, rates, summary
 from flyboard.core.graph import Node, UIGraph
 from flyboard.core.io import ScriptedIO
 from flyboard.core.safety import Risk
@@ -293,6 +300,54 @@ def test_zero_count_leaves_existing_split_untouched(tmp_path):
     assert (tmp_path / "test.jsonl").is_file()
 
 
+def test_l7_curriculum_emphasizes_verified_literal_and_visual_cases(tmp_path):
+    generate(tmp_path, count=32, calibration_count=0, test_count=8, curriculum="l7")
+    train, test = (
+        [json.loads(line) for line in (tmp_path / f"{split}.jsonl").read_text(encoding="utf-8").splitlines()]
+        for split in ("train", "test")
+    )
+    trajectories = [row for row in train if row.get("steps") == 4]
+    assert len(trajectories) == 6
+    ground = [row for row in train if row["task"] == "ground"]
+    assert len(ground) == 8 and sum(row["bbox"] is not None for row in ground) >= 5
+    values = [value for row in train if row["task"] == "policy"
+              for value in slots_for(row["request"])[1].values()]
+    assert any(len(value) > 100 and ',' in value and '"' in value and '😀' in value for value in values)
+    assert all("(JSON):" not in row["request"] for row in train)
+    assert tuple(row["mode"] for row in test) == fly_data.MODES
+
+
+def test_architect_suite_distinguishes_completion_missed_steps_and_wrong_targets(server):
+    client, _, responses = server
+    cases = {case[0]: case for case in reversed(list(policy_cases()))}
+    html = FORM.read_text(encoding="utf-8")
+    responses.extend([
+        (200, 'set textbox "Nome" = "{v1}"\nset textbox "E-mail" = "{v2}"\ninvoke button "Próximo"', "stop"),
+        (200, 'set textbox "Nome" = "{v2}"\ninvoke button "Próximo"', "stop"),
+        (200, 'toggle checkbox "Aceito os termos" on', "stop"),
+        (200, '-- abstain', "stop"),
+        (200, 'invoke button "Próximo"', "stop"),
+    ])
+    with SyntheticDesktop.launch() as desktop:
+        policy = HoloPolicy(client)
+        good, wrong, omitted, absent, neighbor = [
+            evaluate_policy(policy, desktop, html, cases[name]) for name in (
+                "multi_fill_next", "multi_fill_next", "check_then_send", "missing_message", "missing_send")]
+        desktop.page.set_content(html)
+        circle = desktop.page.locator("#cv").bounding_box()
+        point = json.dumps({"x": round((circle["x"] + 30) * 1000 / 1024),
+                            "y": round((circle["y"] + 30) * 1000 / 768)})
+        responses.extend([(200, point, "stop")] * 4 + [(200, "null", "stop")] * 3)
+        visual = list(evaluate_visual(HoloGrounder(client), desktop, html))
+    assert good["passed"] and good["all_steps"] and good["verifier"]
+    assert wrong["verifier"] and not wrong["passed"] and not wrong["all_steps"]
+    assert omitted["verifier"] and not omitted["passed"] and not omitted["all_steps"]
+    assert absent["abstained"] and absent["passed"]
+    assert neighbor["verifier"] and not neighbor["passed"] and not neighbor["abstained"]
+    assert summarize([good, wrong, omitted, absent, neighbor], visual)["L2v"]["gate"]
+    assert sum(row["null"] and row["present"] for row in visual) == 1
+
+
 def test_synthetic_fill_keeps_assignment_syntax_inside_literal(monkeypatch):
     literal = 'alpha and Other with "beta"'
     monkeypatch.setattr(fly_data, "_literal", lambda rng, lang: literal)
@@ -344,7 +399,7 @@ def test_calibration_counts_false_positives_on_missing_targets():
         {"task": "policy", "steps": 1, "typing": False, "passed": True, "score": 0.9, "parsed": True},
         {"task": "policy", "steps": 0, "passed": False, "score": 0.9, "parsed": True},
         {"task": "policy", "steps": 0, "passed": True, "score": None, "parsed": True},
-        {"task": "ground", "present": True, "passed": True, "score": 0.9},
+        {"task": "ground", "present": True, "passed": True, "score": 0.9, "returned_null": False},
         {"task": "ground", "present": False, "passed": False, "score": 0.9, "declined_absent": False},
         {"task": "ground", "present": False, "passed": False, "score": None, "declined_absent": True},
     ]
@@ -353,6 +408,8 @@ def test_calibration_counts_false_positives_on_missing_targets():
     policy_cal, ground_cal = rates(rows, "policy"), rates(rows, "ground")
     assert policy_cal.rates[-1] == ground_cal.rates[-1] == 0.5
     report = summary(rows, policy_cal, ground_cal)
+    assert report["L2v"]["present_null_rate"] == 0
+    assert report["L2v"]["gate"] is False
     for layer in ("L2", "L2v"):
         entry = report[layer]["calibration_curve"][5]
         assert (entry["count"], entry["confidence"], entry["pass_rate"]) == (2, 0.5, 0.5)

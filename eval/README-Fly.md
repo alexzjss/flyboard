@@ -26,7 +26,15 @@ O JSON de entrada da política tem teto de 1536 bytes UTF-8, deixando espaço pa
 template e até 192 tokens de saída em um contexto de 2048. A L2 não envia captura; a L2v recebe uma imagem redimensionada
 com as coordenadas em 0–1000 e converte o resultado para pixels do grafo.
 
-## Treino (L6) e GGUF
+## Treino e GGUF
+
+Para reproduzir a L7, rode `python -m train.fly_l7_kaggle` a partir do repo num
+notebook privado do Kaggle com T4 e Internet. O runner remove o `torchao`, treina
+em FP32 com o currículo `l7` e exporta Q4_K_M, Q5_K_M e projetor F16 para
+`/kaggle/working`. Para retomar só a exportação, use `--resume-export DIRETÓRIO`
+com o adaptador, `fly-run.json` e `fly-training.jsonl` do treino concluído.
+
+### Fluxo manual
 
 Em Linux, por exemplo, no Kaggle com GPU e Internet ativadas, a partir desta branch do Flyboard:
 
@@ -51,7 +59,7 @@ python -m export.gguf --adapter runs/fly-sft --output runs/fly-gguf --llama-cpp 
 
 ## Precisa do Alex
 
-Pré-requisitos: Python, Git e driver NVIDIA; colocar os arquivos exportados da L6 em
+Pré-requisitos: Python, Git e driver NVIDIA; colocar os arquivos exportados da rodada a medir em
 `runs/fly-gguf` na raiz do Flyboard: `flyboard-Q4_K_M.gguf`, `flyboard-Q5_K_M.gguf` e
 `mmproj-flyboard-f16.gguf`. Rodar no PowerShell, na raiz da branch do B3:
 
@@ -107,22 +115,38 @@ confiança zero. O benchmark mede as propostas diretamente no executor, sem filt
 do roteador. O Writer só devolve um rascunho, sem confiança ou execução automática; o kernel
 pede aprovação explícita antes de inserir.
 
-O [perfil de calibração L6](../configs/holo-fly-l6-q4_k_m-calibration.json) contém as taxas
-de L2 e L2v ajustadas em 160 exemplos. O arquivo é de uso explícito na montagem do B6:
+Os perfis de [L6](../configs/holo-fly-l6-q4_k_m-calibration.json) e
+[L7](../configs/holo-fly-l7-q4_k_m-calibration.json) contêm as taxas de L2 e L2v
+ajustadas em 160 exemplos. O arquivo é de uso explícito na montagem do B6:
 
 ```python
-from flyboard.models import HoloGrounder, HoloPolicy, load_calibrations
+from flyboard.models import HoloPolicy, load_calibrations
 
-policy_cal, ground_cal = load_calibrations("configs/holo-fly-l6-q4_k_m-calibration.json")
+policy_cal, _ = load_calibrations("configs/holo-fly-l7-q4_k_m-calibration.json")
 policy = HoloPolicy(client, calibration=policy_cal)
-grounder = HoloGrounder(client, calibration=ground_cal)
 ```
+
+A L7 não passou no gate visual: mantenha L2v desligada no produto.
 
 Use somente com os GGUFs Q4_K_M e projetor F16 identificados pelos SHA-256 no arquivo;
 o loader lê as taxas, mas não verifica quais pesos estão no servidor. Recalibre para outros
 pesos ou quantizações. A L2v ficou superconfiante na faixa alta do teste L6 (66,7% de
 confiança média versus 42,9% de acerto, 7 respostas); não trate esse perfil como validação
 fora desse conjunto sintético.
+
+### Regressões fixas da revisão L6
+
+Com o mesmo llama-server, rode `python -m eval.fly_architect --output runs/architect.json`
+para avaliar as formas de preenchimento, alvos ausentes e passos omitidos no formulário
+`tests/pages/form.html`. O relatório separa a passagem do verificador, a presença
+dos passos pedidos e o objetivo no DOM. Um alvo ausente só passa com abstenção ou
+`not_found`, sem alterar o formulário. Esse teste não aplica o filtro de confiança
+nem a seleção de alvos do B6.
+
+Para visão, a suíte pontua acertos dentro do círculo e respostas `null` em alvos
+presentes e ausentes. A meta é ≥ 80% de acerto em presentes e ≥ 90% de `null` em
+ausentes. As cinco descrições presentes compartilham a mesma cena: esta é uma
+regressão fixa, não evidência suficiente por si só para religar L2v no produto.
 
 Para validar a gramática com o amostrador nativo (sem treinar): instale `llama-cpp-python` e
 aponte `FLYBOARD_GRAMMAR_GGUF` ao GGUF

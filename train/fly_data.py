@@ -20,6 +20,9 @@ from flyboard.platform.browser import BrowserPlatform
 
 UNICODE = ('Coração “aspas” — 東京 😀', 'Cafe\u0301 {rótulo} \\x\n  São Paulo ', 'João: "Bonjour" — مرحبا')
 MODES = ("direct", "literal", "submit", "trajectory", "functional", "absent", "ground", "compose")
+L7_TRAIN_MODES = ("direct", "literal", "ground", "trajectory", "submit", "ground",
+                  "functional", "trajectory", "literal", "ground", "absent", "compose",
+                  "trajectory", "literal", "ground", "compose")
 
 
 def q(text: str) -> str:
@@ -30,7 +33,19 @@ def _literal(rng, lang: str) -> str:
     return rng.choice(UNICODE) if rng.randrange(2) else typing_task(rng, lang, False)[1]
 
 
-def _policy(rng, graph, mode, lang, label, function, stage):
+def _l7_literal(rng, lang, *, multiline):
+    fragment = rng.choice(UNICODE)
+    if not multiline:
+        fragment = fragment.replace("\n", " ")
+    if rng.randrange(3):
+        fragment += ', ' + ('revisão "final" 😀' if lang == "pt" else 'review "final" 😀')
+    if rng.randrange(2):
+        fragment = "; ".join(
+            f"{rng.randrange(100, 10000)}: {fragment}" for _ in range(rng.randrange(3, 8)))
+    return fragment
+
+
+def _policy(rng, graph, mode, lang, label, function, stage, *, l7=False):
     pt = lang == "pt"
 
     def ref(automation_id):
@@ -45,8 +60,11 @@ def _policy(rng, graph, mode, lang, label, function, stage):
     elif mode == "trajectory":
         project, rename, field, *_ = stage
         literal = f'{rng.choice(("Aurora", "Maple", "Órbita", "東"))} {rng.randrange(100, 10000)}'
-        request = (f'Abra {project}, escolha {rename}, preencha {field} com {q(literal)} e aplique com Control+Enter.'
-                   if pt else f'Open {project}, choose {rename}, fill {field} with {q(literal)} and apply with Control+Enter.')
+        if l7:
+            literal = _l7_literal(rng, lang, multiline=False)
+        quoted = f'«{literal}»' if l7 else q(literal)
+        request = (f'Abra {project}, escolha {rename}, preencha {field} com {quoted} e aplique com Control+Enter.'
+                   if pt else f'Open {project}, choose {rename}, fill {field} with {quoted} and apply with Control+Enter.')
         textbox = f"textbox {q(field)}"
         menuitem = f"menuitem {q(rename)}"
         program = (f'invoke {ref("menu")} => exists {menuitem}\n'
@@ -55,8 +73,10 @@ def _policy(rng, graph, mode, lang, label, function, stage):
         goal = {"values": {"#name": literal, "#status": literal}}
     else:
         field = "Mensagem" if pt else "Message"
-        literal = _literal(rng, lang)
+        literal = _l7_literal(rng, lang, multiline=True) if l7 else _literal(rng, lang)
         method = rng.choice(("set", "type")) if mode == "literal" else "type"
+        if l7 and '"' in literal and "”" in literal:
+            method = "type"
         if method == "set":
             quoted = f'"{literal}"' if '"' not in literal else f'“{literal}”'
             request = f"Preencha {field} com {quoted}" if pt else f"Fill {field} with {quoted}"
@@ -85,7 +105,7 @@ def goal_holds(page, goal: dict, *, values_only: bool = False) -> bool:
         page.locator(goal["activated"]).get_attribute("data-activated") == "true")
 
 
-def make_row(platform, rng, split, mode, lang, surface, directory, name):
+def make_row(platform, rng, split, mode, lang, surface, directory, name, *, l7=False):
     page = platform.page
     render_mode = {"submit": "literal", "ground": "direct"}.get(mode, mode)
     html, _, _, label, function, stage = render(rng, split, lang, surface, render_mode)
@@ -119,13 +139,13 @@ def make_row(platform, rng, split, mode, lang, surface, directory, name):
         png = Path("images") / f"{name}.png"
         (directory / png).write_bytes(platform.screenshot())
         x, y, w, h = (box[key] for key in ("x", "y", "width", "height"))
-        absent = rng.randrange(4) == 0
+        absent = rng.randrange(8 if l7 else 4) == 0
         description = ("controle Compartimento Z-999" if lang == "pt" else "Z-999 compartment control") if absent else label
         target = "null" if absent else f'{{"x":{round((x + w/2) * 1000 / width)},"y":{round((y + h/2) * 1000 / height)}}}'
         return {'task': "ground", 'request': description, 'prompt': data(description=description), 'target': target,
                     'image': png.as_posix(), 'size': [width, height], 'bbox': None if absent else [x, y, x + w, y + h]}
 
-    row = _policy(rng, platform.snapshot(), mode, lang, label, function, stage)
+    row = _policy(rng, platform.snapshot(), mode, lang, label, function, stage, l7=l7)
     _, slots = slots_for(row["request"])
     if row["steps"]:
         result = Interpreter(platform, ScriptedIO([True] * 4), default_within_ms=250).run(
@@ -136,7 +156,7 @@ def make_row(platform, rng, split, mode, lang, surface, directory, name):
 
 
 def generate(directory: Path, *, count: int, calibration_count: int, test_count: int,
-             seed: int = 42, browser_path: str | None = None) -> None:
+             seed: int = 42, browser_path: str | None = None, curriculum: str = "standard") -> None:
     (directory / "images").mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=browser_path or os.environ.get("FLYBOARD_BROWSER"))
@@ -144,16 +164,18 @@ def generate(directory: Path, *, count: int, calibration_count: int, test_count:
                                       ("test", test_count, 1_000_003)):
             if count_ == 0:
                 continue
+            l7 = split == "train" and curriculum == "l7"
+            modes = L7_TRAIN_MODES if l7 else MODES
             rng = random.Random(seed + offset)
             with (directory / f"{split}.jsonl").open("w", encoding="utf-8") as stream:
                 for i in range(count_):
                     width, height = rng.choice(VIEWPORTS)
                     page = browser.new_page(viewport={"width": width, "height": height})
                     name = f"{split}-{i:05}"
-                    mode = MODES[i % len(MODES)]
-                    lang = ("pt", "en")[(i + i // len(MODES)) % 2]
+                    mode = modes[i % len(modes)]
+                    lang = ("pt", "en")[(i + i // len(modes)) % 2]
                     row = make_row(BrowserPlatform(page), rng, "train" if split == "train" else "test",
-                                   mode, lang, rng.choice(list(SURFACES)), directory, name)
+                                   mode, lang, rng.choice(list(SURFACES)), directory, name, l7=l7)
                     stream.write(json.dumps(dict(row, split=split, id=name, mode=mode, language=lang,
                                                  viewport=[width, height]), ensure_ascii=False) + "\n")
                     page.close()
@@ -168,9 +190,10 @@ def main():
     parser.add_argument("--test-count", type=int, default=320)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--browser-path")
+    parser.add_argument("--curriculum", choices=("standard", "l7"), default="standard")
     args = parser.parse_args()
     generate(args.output, count=args.count, calibration_count=args.calibration_count,
-             test_count=args.test_count, seed=args.seed, browser_path=args.browser_path)
+             test_count=args.test_count, seed=args.seed, browser_path=args.browser_path, curriculum=args.curriculum)
     print(f"Fly data: {args.count} treino, {args.calibration_count} calibração, {args.test_count} teste.")
 
 

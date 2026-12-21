@@ -90,6 +90,7 @@ def ground_case(grounder, root, row):
     box = row["bbox"]
     passed = bool(point and box and box[0] <= point[0] < box[2] and box[1] <= point[1] < box[3])
     return {"latency_ms": latency, "score": completion.score if point else None, "passed": passed,
+                "returned_null": absent,
                 "declined_absent": absent and box is None}
 
 
@@ -135,11 +136,17 @@ def pass_rate(rows, key="passed"):
     return statistics.mean(row[key] for row in rows) if rows else None
 
 
+def visual_gate(hit, decline):
+    return hit is not None and decline is not None and hit >= 0.8 and decline >= 0.9
+
+
 def summary(rows, policy_cal, ground_cal):
     policy = [r for r in rows if r["task"] == "policy"]
     ground = [r for r in rows if r["task"] == "ground"]
     writer = [r for r in rows if r["task"] == "writer"]
     present = [r for r in ground if r["present"]]
+    point_rate = pass_rate(present)
+    absent_decline_rate = pass_rate([r for r in ground if not r["present"]], "declined_absent")
     actionable = [r for r in policy if r["steps"]]
     typing = [r for r in actionable if r["typing"]]
     for cases, calibration in ((policy, policy_cal), (ground, ground_cal)):
@@ -158,8 +165,10 @@ def summary(rows, policy_cal, ground_cal):
                "absent_correct_rate": pass_rate([r for r in policy if not r["steps"]]),
                "calibration_curve": curve(policy, "confidence"), "raw_score_curve": curve(policy, "score")},
         "L2v": {"samples": len(ground), "p50_ms": timing(ground), "present_samples": len(present),
-                "point_in_target_rate": pass_rate(present),
-                "absent_decline_rate": pass_rate([r for r in ground if not r["present"]], "declined_absent"),
+                "point_in_target_rate": point_rate,
+                "present_null_rate": pass_rate(present, "returned_null"),
+                "absent_decline_rate": absent_decline_rate,
+                "gate": visual_gate(point_rate, absent_decline_rate),
                 "calibration_curve": curve(ground, "confidence"), "raw_score_curve": curve(ground, "score")},
         "writer": {"samples": len(writer), "p50_ms": timing(writer), "rubric_pass_rate": pass_rate(writer)},
     }
