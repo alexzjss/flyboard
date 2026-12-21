@@ -1,0 +1,8 @@
+{
+  "model": "Holo-3.1-0.8B Fly L6 SFT Q4_K_M",
+  "model_sha256": "1b7804d01e5ec183e35c628366f56a8beadf752e58a4f7d8a70f00f4025f9cc1",
+  "mmproj_sha256": "ff706db120cb1445da2db2761ed700d5d4e9c3d69ab7b967742badf389a56645",
+  "samples": 160,
+  "L2_rates": [0, null, null, null, 0, null, null, null, 1, 0.9880952380952381],
+  "L2v_rates": [null, null, null, null, 0, 0.6666666666666666, null, null, null, null]
+}
