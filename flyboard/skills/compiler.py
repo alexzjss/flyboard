@@ -37,10 +37,12 @@ def generalise(utterance: str, env: Mapping[str, str], literal: frozenset[str] =
     """Trigger template, hole rewrite map, and bindings under the new parameter names.
 
     Values present verbatim in the utterance become parameters `p1..pn` in order of appearance;
-    the rest, and every hole in `literal`, are inlined as literals.
+    the rest (absent, repeated, or in `literal`) are inlined as literals.
     """
     spans: list[tuple[int, int, str]] = []
-    for key in sorted(set(env) - literal, key=lambda k: -len(env[k])):
+    # A value that occurs more than once (e.g. it equals a field label) cannot be located safely.
+    keys = [key for key in set(env) - literal if env[key] and utterance.count(env[key]) == 1]
+    for key in sorted(keys, key=lambda k: (-len(env[k]), k)):
         start = 0
         while env[key] and (at := utterance.find(env[key], start)) >= 0:
             end = at + len(env[key])
@@ -89,7 +91,7 @@ def compile_skill(utterance: str, program: Program, env: Mapping[str, str], grap
     the user approved at run time, which becomes an explicit `confirm` step.
     Returns None when the result would not pass the static checker.
     """
-    utterance = " ".join(utterance.split()).rstrip(".!")
+    utterance = utterance.strip()
     # A hole that names a target stays literal: "clique em {x}" must not become a catch-all skill.
     targets = frozenset(name for step in program.steps for sel in (step.selector, *(c.selector for c in step.expect))
                         if sel for name in _selector_holes(sel))
