@@ -171,7 +171,7 @@ class LocalSpeech:
                             )
                     if partial is None and buffer.ms >= next_partial:
                         pcm = buffer.voiced()
-                        if pcm and pcm != last_audio:
+                        if pcm and not _is_silent_extension(pcm, last_audio):
                             partial_audio, partial_duration = pcm, buffer.ms
                             partial = worker.submit(self.engine.transcribe, pcm)
                         next_partial = buffer.ms + self.partial_ms

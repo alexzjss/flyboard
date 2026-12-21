@@ -220,6 +220,10 @@ def main() -> None:
         help=f"whisper-server port (default: {WHISPER_CPP_PORT}; 0 selects a free port)",
     )
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument(
+        "--compute-type", choices=("int8_float16", "float16"),
+        help="CUDA faster-whisper precision (default: int8_float16)",
+    )
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--realtime", action="store_true")
     parser.add_argument("--gpu-index", type=int, help="Sample device VRAM via nvidia-smi")
@@ -227,6 +231,11 @@ def main() -> None:
     args = parser.parse_args()
     if args.vosk and args.device != "cpu":
         parser.error("Vosk is CPU only")
+    if args.compute_type and (args.device != "cuda" or args.cpp_server or args.vosk):
+        parser.error("--compute-type is only for faster-whisper on CUDA")
+    compute_type = None
+    if not (args.cpp_server or args.vosk):
+        compute_type = args.compute_type or ("int8" if args.device == "cpu" else "int8_float16")
     with (args.corpus / "manifest.tsv").open(encoding="utf-8", newline="") as file:
         rows = list(csv.DictReader(file, delimiter="\t"))
     if len(rows) != 50:
@@ -240,7 +249,9 @@ def main() -> None:
         elif args.vosk:
             yield Vosk(args.model)
         else:
-            yield FasterWhisper(args.model, device=args.device, threads=args.threads)
+            yield FasterWhisper(
+                args.model, device=args.device, threads=args.threads, compute_type=compute_type,
+            )
 
     def run():
         with engine() as stt:
@@ -258,6 +269,7 @@ def main() -> None:
         "engine": "whisper.cpp" if args.cpp_server else "vosk" if args.vosk else "faster-whisper",
         "corpus": args.corpus.name,
         "model": args.model.name, "device": args.device, "threads": args.threads,
+        **({"compute_type": compute_type} if compute_type else {}),
         "replay": (
             "realtime WAV (native Vosk stream)" if args.vosk and args.realtime
             else "realtime WAV with partials" if args.realtime

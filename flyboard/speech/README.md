@@ -83,6 +83,10 @@ e ativa `suppress_nst`; a supressão sozinha não explica a regressão. Na repet
 rajada no CORAA, nas condições abaixo, o small caiu de 124,94% para 47,24% WER, e o
 turbo de 506,18% para 118,76%. O turbo ainda repetiu texto: só duas gravações somaram
 372 das 538 edições. Isso não descarta efeitos do áudio ou do VAD nas demais frases.
+Ao omitir `audio_ctx` nessas duas gravações (turbo Q8_0, mesmo WAV cortado pelo VAD,
+quatro threads na mesma VM), as edições caíram de 166 para 6 e de 206 para 4. Isso
+confirma que o contexto reduzido contribuiu para as repetições nesses casos. Não
+generalizamos esse teste dirigido: não há WER de corpus inteiro com contexto completo.
 
 ### Comparativo em CPU
 
@@ -107,6 +111,14 @@ mesma ordem: **WER / soltura simulada → final p50 / p95 / finais ausentes (de 
 Versões: faster-whisper 1.2.1 / CTranslate2 4.9.4 e whisper.cpp 1.8.2. O
 [Distil-Whisper large-v3](https://huggingface.co/distil-whisper/distil-large-v3) é
 destinado ao inglês; não entra como candidato para PT-BR.
+
+Na gravação FLEURS “Pense na rota de esqui como uma rota de caminhada.”, o
+faster-whisper small transcreveu “eles que” em vez de “de esqui” nas quatro
+combinações de INT8/FP32 e beam 1/5. O turbo INT8 com beam 1 acertou a frase.
+Teste direto do WAV, sem VAD, com idioma `pt`, temperatura 0, sem timestamps,
+na mesma VM e com quatro threads; não é uma estimativa de WER.
+O diagnóstico completo com whisper.cpp small Q8_0 em CPU no mesmo WAV também
+produziu “eles que”. A recomendação de small prioriza latência, não ditado exato.
 
 **CPU:** o padrão recomendado é **whisper.cpp small Q8_0**, com a correção acima:
 em comparação com o faster-whisper small, teve menos finais ausentes e menor p50 em
@@ -144,6 +156,53 @@ O teste WAV com modelo real é habilitado por `FLYBOARD_TEST_TURBO` (pasta do mo
 `FLYBOARD_B2_CORPUS` e `FLYBOARD_B2_MODEL`, opcionalmente `FLYBOARD_B2_CPP_SERVER`
 e `FLYBOARD_B2_DEVICE=cuda`, e execute
 `python -m pytest tests/speech -m slow -k target_latency`.
+
+## Rodada CUDA em Linux (T4)
+
+Na VM de benchmark, depois de confirmar que o driver NVIDIA e o toolkit CUDA 12
+estão instalados (`nvidia-smi` e `nvcc`), rode na raiz do checkout. Os caminhos abaixo
+reusam os modelos, corpora e a instalação de fala da rodada CPU. Use GPU 0, sem
+outras cargas, ou registre explicitamente se o Holo estava rodando com a carga da
+demo. Não trate VRAM/latência da T4 como medição da 1650 Super.
+
+```bash
+PY="$HOME/.flyboard-b2/bin/python"
+WHISPER="$HOME/repos/whisper.cpp-b2"
+OUT="$HOME/flyboard-b2-cuda"
+mkdir -p "$OUT"
+nvidia-smi -i 0 | tee "$OUT/hardware.txt"
+nvcc --version | tee -a "$OUT/hardware.txt"
+"$PY" -m pip install "nvidia-cublas-cu12" "nvidia-cudnn-cu12>=9,<10"
+CUDA_LIBS=$("$PY" -c 'from pathlib import Path; import nvidia.cublas, nvidia.cudnn; print(":".join(str(Path(pkg.__path__[0]) / "lib") for pkg in (nvidia.cublas, nvidia.cudnn)))')
+export LD_LIBRARY_PATH="$CUDA_LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export CUDA_VISIBLE_DEVICES=0
+cmake -S "$WHISPER" -B "$WHISPER/build-cuda" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 -DCMAKE_BUILD_TYPE=Release
+cmake --build "$WHISPER/build-cuda" --config Release -j 4 --target whisper-server
+CPP="$WHISPER/build-cuda/bin/whisper-server"
+
+run_cuda() {
+    local name=$1 corpus=$2
+    shift 2
+    "$PY" -m flyboard.speech.benchmark "$HOME/$corpus" --device cuda --gpu-index 0 \
+        --realtime --threads 4 --details "$@" > "$OUT/$name-$corpus.json" \
+        2> "$OUT/$name-$corpus.log" || printf 'Falha: %s %s (consulte o log)\n' "$name" "$corpus" >&2
+}
+for corpus in flyboard-b2-corpus flyboard-b2-read; do
+    for precision in int8_float16 float16; do
+        run_cuda "fw-turbo-$precision" "$corpus" --model "$HOME/flyboard-b2-models/fw-turbo" --compute-type "$precision"
+    done
+    run_cuda fw-small-int8_float16 "$corpus" --model "$HOME/flyboard-b2-models/fw-small" --compute-type int8_float16
+    for model in small large-v3-turbo; do
+        run_cuda "cpp-$model-q8_0" "$corpus" --cpp-server "$CPP" \
+            --model "$HOME/flyboard-b2-cpp-models/ggml-$model-q8_0.bin"
+    done
+done
+```
+
+Confira nos logs que o whisper.cpp carregou o backend CUDA (não contabilize eventual
+fallback para CPU como GPU). Em cada JSON registre WER, finais ausentes, p50/p95,
+VRAM basal, pico total e pico incremental. O baseline precisa ser medido antes
+de carregar o STT; para a decisão no PC do Alex, deixe o Holo carregado.
 
 ## Precisa do Alex
 
@@ -208,6 +267,9 @@ foreach ($corpus in @(".b2\corpus", ".b2\read")) {
         if ($device -eq "cuda") { $VRAM = @("--gpu-index", "0") }
         foreach ($model in @("fw-small", "fw-base", "fw-tiny", "fw-turbo")) {
             & $PY -m flyboard.speech.benchmark $corpus --model ".b2\$model" --device $device --realtime @VRAM
+        }
+        if ($device -eq "cuda") {
+            & $PY -m flyboard.speech.benchmark $corpus --model .b2\fw-turbo --device cuda --compute-type float16 --realtime @VRAM
         }
         foreach ($model in @("ggml-small-q8_0.bin", "ggml-large-v3-turbo-q8_0.bin")) {
             & $PY -m flyboard.speech.benchmark $corpus --model ".b2\$model" --cpp-server $CPP --device $device --realtime @VRAM

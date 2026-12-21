@@ -27,6 +27,7 @@ from flyboard.speech.benchmark import (
     word_errors,
     words,
 )
+from flyboard.speech.benchmark import main as benchmark_main
 from flyboard.speech.capture import LocalSpeech, Press, PushToTalk, Release
 from flyboard.speech.engines import (
     FRAME_BYTES,
@@ -76,8 +77,9 @@ def test_final_reuses_decode_when_only_digital_silence_was_added():
     events = [Press(DICTATION), voiced, bytes(FRAME_BYTES), Release(perf_counter())]
     engine = Mock()
     engine.transcribe.return_value = "Olá!"
-    final, = LocalSpeech(engine, events=events, vad=FakeVAD(), partial_ms=20).utterances()
-    assert final.final and final.text == "Olá!"
+    results = LocalSpeech(engine, events=events, vad=FakeVAD(), partial_ms=20).utterances()
+    final, = [result for result in results if result.final]
+    assert final.text == "Olá!"
     engine.transcribe.assert_called_once_with(voiced)
 
 
@@ -276,6 +278,20 @@ def test_benchmark_reports_p95_details_and_counts_missing_in_wer(monkeypatch):
     assert result["samples"][-1] == {
         "wav": row["wav"], "reference": "casa", "hypothesis": "", "word_errors": 1, "stt_ms": None,
     }
+
+
+def test_benchmark_selects_faster_whisper_cuda_compute_type(monkeypatch, tmp_path, capsys):
+    (tmp_path / "manifest.tsv").write_text("wav\ttext\n" + "clip.wav\tolá\n" * 50, encoding="utf-8")
+    engine = Mock()
+    monkeypatch.setattr("flyboard.speech.benchmark.FasterWhisper", engine)
+    monkeypatch.setattr("flyboard.speech.benchmark.measure", Mock(return_value={}))
+    model = tmp_path / "turbo"
+    monkeypatch.setattr(sys, "argv", [
+        "benchmark", str(tmp_path), "--model", str(model), "--device", "cuda", "--compute-type", "float16",
+    ])
+    benchmark_main()
+    engine.assert_called_once_with(model, device="cuda", threads=4, compute_type="float16")
+    assert '"compute_type": "float16"' in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(("baseline", "peak", "requires_cpu"), [

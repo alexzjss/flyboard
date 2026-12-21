@@ -31,14 +31,17 @@ class Transcriber(Protocol):
 
 
 class FasterWhisper:
-    def __init__(self, model: str | Path, *, device: str = "cpu", threads: int = 4) -> None:
+    def __init__(
+        self, model: str | Path, *, device: str = "cpu", threads: int = 4,
+        compute_type: str | None = None,
+    ) -> None:
         import numpy
         from faster_whisper import WhisperModel
 
         self._numpy = numpy
         self._model = WhisperModel(
             str(model), device=device, cpu_threads=threads, local_files_only=True,
-            compute_type="int8" if device == "cpu" else "int8_float16",
+            compute_type=compute_type or ("int8" if device == "cpu" else "int8_float16"),
         )
 
     def transcribe(self, pcm: bytes) -> str:
