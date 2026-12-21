@@ -141,7 +141,10 @@ def _wait_for_cpp_port(port: int | None = None, *, timeout: float = 5.0) -> int:
 
 
 @contextmanager
-def cpp_server(binary: Path, model: Path, device: str, threads: int, port: int | None = None):
+def cpp_server(
+    binary: Path, model: Path, device: str, threads: int, port: int | None = None, *,
+    full_audio_ctx: bool = False,
+):
     port = _wait_for_cpp_port(port)
     command = [
         str(binary.resolve()), "-m", str(model.resolve()), "-t", str(threads),
@@ -160,7 +163,7 @@ def cpp_server(binary: Path, model: Path, device: str, threads: int, port: int |
                 sleep(0.1)
         else:
             raise RuntimeError("whisper-server did not start")
-        yield WhisperCpp(port)
+        yield WhisperCpp(port, full_audio_ctx=full_audio_ctx)
     finally:
         if process.poll() is None:
             process.terminate()
@@ -251,6 +254,9 @@ def main() -> None:
         "--cpp-port", "--port", dest="port", type=int,
         help=f"whisper-server port (prefers {WHISPER_CPP_PORT} by default; 0 selects a free port)",
     )
+    parser.add_argument(
+        "--full-audio-ctx", action="store_true", help="Use the full whisper.cpp encoder context",
+    )
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument(
         "--compute-type", choices=("int8_float16", "float16"),
@@ -261,6 +267,8 @@ def main() -> None:
     parser.add_argument("--gpu-index", type=int, help="Sample device VRAM via nvidia-smi")
     parser.add_argument("--details", action="store_true", help="Include per-clip hypotheses and timings")
     args = parser.parse_args()
+    if args.full_audio_ctx and not args.cpp_server:
+        parser.error("--full-audio-ctx requires --cpp-server")
     if args.vosk and args.device != "cpu":
         parser.error("Vosk is CPU only")
     if args.compute_type and (args.device != "cuda" or args.cpp_server or args.vosk):
@@ -276,7 +284,10 @@ def main() -> None:
     @contextmanager
     def engine():
         if args.cpp_server:
-            with cpp_server(args.cpp_server, args.model, args.device, args.threads, args.port) as cpp:
+            with cpp_server(
+                args.cpp_server, args.model, args.device, args.threads, args.port,
+                full_audio_ctx=args.full_audio_ctx,
+            ) as cpp:
                 yield cpp
         elif args.vosk:
             yield Vosk(args.model)
@@ -302,6 +313,7 @@ def main() -> None:
         "corpus": args.corpus.name,
         "model": args.model.name, "device": args.device, "threads": args.threads,
         **({"compute_type": compute_type} if compute_type else {}),
+        **({"audio_ctx": "full" if args.full_audio_ctx else "reduced"} if args.cpp_server else {}),
         "replay": (
             "realtime WAV (native Vosk stream)" if args.vosk and args.realtime
             else "realtime WAV with partials" if args.realtime

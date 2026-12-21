@@ -22,12 +22,15 @@ def main() -> None:
         help=f"Use local whisper-server (default port: {WHISPER_CPP_PORT})",
     )
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--full-audio-ctx", action="store_true", help="Use the full whisper.cpp encoder context")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--spoken-punctuation", action="store_true")
     args = parser.parse_args()
+    if args.full_audio_ctx and args.cpp_port is None:
+        parser.error("--full-audio-ctx requires --cpp-port")
     engine = (
         FasterWhisper(args.model, device=args.device, threads=args.threads)
-        if args.model else WhisperCpp(args.cpp_port)
+        if args.model else WhisperCpp(args.cpp_port, full_audio_ctx=args.full_audio_ctx)
     )
     speech = LocalSpeech(
         engine, events=replay(read_pcm(args.wav), realtime=True),

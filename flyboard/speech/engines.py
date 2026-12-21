@@ -106,18 +106,20 @@ class _NoRedirect(HTTPRedirectHandler):
 class WhisperCpp:
     """Client for a persistent whisper-server bound to local IPv4 loopback."""
 
-    def __init__(self, port: int = WHISPER_CPP_PORT) -> None:
+    def __init__(self, port: int = WHISPER_CPP_PORT, *, full_audio_ctx: bool = False) -> None:
         self._url = f"http://127.0.0.1:{int(port)}/inference"
         self._http = build_opener(ProxyHandler({}), _NoRedirect())
+        self._full_audio_ctx = full_audio_ctx
 
     def transcribe(self, pcm: bytes) -> str:
         boundary = "flyboard-whisper"
         fields = {
             "language": "pt", "temperature": "0", "temperature_inc": "0", "best_of": "1",
             "beam_size": "1", "no_context": "true", "no_timestamps": "true", "suppress_nst": "true",
-            "audio_ctx": str(min(1500, max(512, ceil(len(pcm) / FRAME_BYTES) + 50))),
             "response_format": "json",
         }
+        if not self._full_audio_ctx:
+            fields["audio_ctx"] = str(min(1500, max(512, ceil(len(pcm) / FRAME_BYTES) + 50)))
         parts = [
             f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
             .encode("ascii")
