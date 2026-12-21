@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Download the local model artifacts used by the runtime, with SHA-256 verification.
 
-The default set is intentionally made of single files so the check is exact and the second run is
-a no-op. The GGUF files are the community static quant of the public Holo 3.1 0.8B checkpoint;
-project-specific fine-tunes can replace the URL/hash in ``MODELS`` without changing the fetcher.
+Every artifact is a single file, so the check is exact and the second run is a no-op. The default
+set is what the app runs: the Flyboard L9 GGUF and projector (v0.1.0 release assets) and the
+faster-whisper small STT model. ``--all`` adds the base Holo 3.1 quant and whisper.cpp model.
 """
 from __future__ import annotations
 
@@ -26,9 +26,58 @@ class ModelFile:
     sha256: str
     size: int
     description: str
+    default: bool = True
 
 
 MODELS = (
+    ModelFile(
+        key="flyboard-l9",
+        url="https://github.com/alexzjss/flyboard/releases/download/v0.1.0/flyboard-l9-Q4_K_M.gguf",
+        path="flyboard/flyboard-l9-Q4_K_M.gguf",
+        sha256="ed00156d16981b9752d2012c5c87f85d3d677adac72f532e60bf251481c76986",
+        size=534_707_136,
+        description="Flyboard L9 (Holo 3.1 0.8B fine-tune), Q4_K_M GGUF",
+    ),
+    ModelFile(
+        key="flyboard-mmproj",
+        url="https://github.com/alexzjss/flyboard/releases/download/v0.1.0/flyboard-l9-mmproj-f16.gguf",
+        path="flyboard/flyboard-l9-mmproj-f16.gguf",
+        sha256="ff706db120cb1445da2db2761ed700d5d4e9c3d69ab7b967742badf389a56645",
+        size=204_986_560,
+        description="Flyboard vision projector, F16 GGUF",
+    ),
+    ModelFile(
+        key="fw-small-config",
+        url="https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/config.json",
+        path="stt/faster-whisper-small/config.json",
+        sha256="b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828",
+        size=2370,
+        description="faster-whisper small (STT), config.json",
+    ),
+    ModelFile(
+        key="fw-small-model",
+        url="https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/model.bin",
+        path="stt/faster-whisper-small/model.bin",
+        sha256="3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671",
+        size=483_546_902,
+        description="faster-whisper small (STT), model.bin",
+    ),
+    ModelFile(
+        key="fw-small-tokenizer",
+        url="https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/tokenizer.json",
+        path="stt/faster-whisper-small/tokenizer.json",
+        sha256="fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
+        size=2_203_239,
+        description="faster-whisper small (STT), tokenizer.json",
+    ),
+    ModelFile(
+        key="fw-small-vocabulary",
+        url="https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/vocabulary.txt",
+        path="stt/faster-whisper-small/vocabulary.txt",
+        sha256="34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
+        size=459_861,
+        description="faster-whisper small (STT), vocabulary.txt",
+    ),
     ModelFile(
         key="holo-q4km",
         url=("https://huggingface.co/mradermacher/Holo-3.1-0.8B-GGUF/resolve/"
@@ -37,6 +86,7 @@ MODELS = (
         sha256="b591d94d48d425170057668d35531db1f5556384f41b172009656b58b110df15",
         size=672_330_784,
         description="Holo 3.1 0.8B language model, Q4_K_M GGUF",
+        default=False,
     ),
     ModelFile(
         key="holo-mmproj",
@@ -46,6 +96,7 @@ MODELS = (
         sha256="e1df4bc8a7b5f560c22ecdd1d0f3ba78ade62fb37c965b4020b805df1a5231c7",
         size=204_987_776,
         description="Holo 3.1 vision projector, F16 GGUF",
+        default=False,
     ),
     ModelFile(
         key="whisper-small",
@@ -55,6 +106,7 @@ MODELS = (
         sha256="1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
         size=487_601_967,
         description="Whisper small multilingual model for whisper.cpp",
+        default=False,
     ),
 )
 
@@ -103,10 +155,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--only", action="append", choices=[spec.key for spec in MODELS],
         help="fetch one artifact; repeatable")
+    parser.add_argument("--all", action="store_true", help="also fetch the optional base/whisper.cpp artifacts")
     parser.add_argument("--list", action="store_true", help="list artifacts and exit")
     args = parser.parse_args(argv)
 
-    selected = [spec for spec in MODELS if args.only is None or spec.key in args.only]
+    if args.only:
+        selected = [spec for spec in MODELS if spec.key in args.only]
+    else:
+        selected = [spec for spec in MODELS if spec.default or args.all]
     if args.list:
         for spec in selected:
             print(f"{spec.key:14} {spec.size / 1_000_000:8.0f} MB  {spec.path}  {spec.description}")
