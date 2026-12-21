@@ -96,6 +96,8 @@ _TEXT_START, _TEXT_END = 0, 1
 _CHILD_ADDED = 0
 _LAYOUT_INVALIDATED = 20008
 _TEXT_CHANGED = 20015
+_LIVE_REGION_CHANGED = 20024
+_AUTOMATION_EVENTS = (_TEXT_CHANGED, _LAYOUT_INVALIDATED, _LIVE_REGION_CHANGED)
 _EVENT_E_ALL_SUBSCRIBERS_FAILED = -2147220991
 _WATCHED_PROPERTIES = (*_PROPERTIES, _VALUE_VALUE, *_SCROLL_GEOMETRY)
 
@@ -388,7 +390,7 @@ class _Tree:
             _com_interfaces_ = (uia.IUIAutomationEventHandler,)
 
             def HandleAutomationEvent(self, sender, event_id):
-                mark(sender, subtree=event_id == _LAYOUT_INVALIDATED)
+                mark(sender, subtree=event_id in {_LAYOUT_INVALIDATED, _LIVE_REGION_CHANGED})
                 return 0
 
         self.structure = Structure().QueryInterface(uia.IUIAutomationStructureChangedEventHandler)
@@ -494,13 +496,13 @@ class _Tree:
         props = (ct.c_int * len(_WATCHED_PROPERTIES))(*_WATCHED_PROPERTIES)
         self.api.AddPropertyChangedEventHandlerNativeArray(
             element, _SUBTREE, self.event_cache, self.property, props, len(props))
-        for event in (_TEXT_CHANGED, _LAYOUT_INVALIDATED):
+        for event in _AUTOMATION_EVENTS:
             self.api.AddAutomationEventHandler(event, element, _SUBTREE, self.event_cache, self.automation)
 
     def _unwatch(self, element) -> None:
         self.api.RemoveStructureChangedEventHandler(element, self.structure)
         self.api.RemovePropertyChangedEventHandler(element, self.property)
-        for event in (_TEXT_CHANGED, _LAYOUT_INVALIDATED):
+        for event in _AUTOMATION_EVENTS:
             self.api.RemoveAutomationEventHandler(event, element, self.automation)
 
     def _invalidate(self) -> None:

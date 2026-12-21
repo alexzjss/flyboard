@@ -118,6 +118,25 @@ def _mock_element(name, runtime=None, children=()):
     return element
 
 
+def test_live_region_event_refreshes_new_status_text():
+    tree, api = _mock_tree()
+    status = _mock_element("status", (2,))
+    root = _mock_element("window", (1,), (status,))
+    api.ElementFromHandle.return_value = root
+    before = tree.snapshot()
+    updated = _mock_element("status", (2,), (_mock_element("Enviado", (3,)),))
+    status.BuildUpdatedCache.return_value = updated
+    event = 20024
+    handler = next(call.args[-1] for call in api.AddAutomationEventHandler.call_args_list
+                   if call.args[0] == event)
+    handler.HandleAutomationEvent(status, event)
+    after = tree.snapshot()
+    assert after.get("3").name == "Enviado"
+    assert after.get("1") is before.get("1")
+    tree._unwatch(root)
+    api.RemoveAutomationEventHandler.assert_any_call(event, root, handler)
+
+
 def test_runtime_id_fallback_is_unique_and_stable_through_refresh_and_rebuild():
     tree, api = _mock_tree()
     leaf = _mock_element("leaf", ())
