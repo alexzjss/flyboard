@@ -7,7 +7,7 @@ def test_demo_d1_to_d4_runs_without_model_servers_and_labels_every_part():
     assert [row["cenario"][:2] for row in rows] == ["D1", "D2", "D3", "D4"]
     assert all(row["ok"] for row in rows), rows
     assert rows[0]["texto"].endswith("😀") and DOUBLE in rows[0]["pecas"]
-    assert rows[1]["confirmacoes"] == 1 and rows[2]["camada"] == "L0"
+    assert rows[1]["confirmacoes"] == 1 and rows[2]["camada"] == "L0/L0/L0"
     assert rows[3]["camada"] == "L2v" and DOUBLE in rows[3]["pecas"] and ABSENT not in rows[3]["pecas"]
 
 

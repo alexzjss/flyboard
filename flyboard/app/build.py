@@ -22,13 +22,16 @@ from flyboard.core.safety import CancelToken
 from flyboard.journal import Journal
 from flyboard.kernel import Kernel, Outcome
 from flyboard.platform import Platform, create
-from flyboard.skills import SkillStore
+from flyboard.router.model import ModelLayer, VisualLayer
+from flyboard.router.rules import RuleLayer
+from flyboard.skills import SkillLayer, SkillStore
 from flyboard.speech import format_dictation
 
 REAL, DOUBLE, ABSENT = "real", "dublê", "ausente"
 PAGE = Path(__file__).resolve().parents[2] / "tests" / "pages" / "form.html"
 DICTATION_TEXT = "Coração, ação e “aspas” — café, 東京 😀"
-FILL = "preencha Nome com {} e E-mail com {} e clique em Próximo"
+FILL = 'preencha Nome com "{}" e E-mail com "{}"'  # quoted values: the form both L1 and the Holo slots read
+NEXT = "clique em Próximo"
 SEND = "marque Aceito os termos e clique em Enviar"
 
 
@@ -55,15 +58,22 @@ def _llama_up(port: int) -> bool:
         conn.close()
 
 
-def _models(port: int) -> dict[str, object]:
+def _models(port: int, calibration: Path | str | None, visual: bool) -> dict[str, object]:
+    """Without a calibration file the adapters report confidence 0 for unseen scores, so they abstain."""
     try:
-        from flyboard.models import HoloGrounder, HoloPolicy, HoloWriter, LlamaClient
+        from flyboard.models import HoloGrounder, HoloPolicy, HoloWriter, LlamaClient, load_calibrations
     except ImportError:
         return {}
     if not _llama_up(port):
         return {}
     client = LlamaClient(f"http://{config.HOST}:{port}")
-    return {"policy": HoloPolicy(client), "grounder": HoloGrounder(client), "writer": HoloWriter(client)}
+    parts: dict[str, object] = {"writer": HoloWriter(client)}
+    if calibration:
+        policy, grounder = load_calibrations(calibration)
+        parts["policy"] = HoloPolicy(client, policy)
+        if visual:
+            parts["grounder"] = HoloGrounder(client, grounder)
+    return parts
 
 
 def _stt(model: str | Path | None, device: str):
@@ -79,20 +89,33 @@ def _stt(model: str | Path | None, device: str):
 def build(io: UserIO, *, platform: str = "auto", platform_options: dict | None = None,
           skills: Path | str | None = None, journal: Path | str | None = None,
           llama_port: int = config.LLAMA_PORT, stt_model: Path | str | None = None,
-          stt_device: str = "cpu", cancel: CancelToken | None = None,
+          stt_device: str = "cpu", calibration: Path | str | None = None, visual: bool = False,
+          rules: bool = True, paraphrase: bool = False, cancel: CancelToken | None = None,
           doubles: Callable[[Platform], dict[str, object]] | None = None) -> Product:
-    """Assemble the product. `doubles(platform)` may supply stand-ins for absent model parts."""
+    """Assemble the product. `doubles(platform)` may supply stand-ins for absent model parts.
+
+    Gates for the current checkpoint (Holo L6), both off until a checkpoint passes its bar:
+    `visual` turns on the model grounder (L2v); `paraphrase` lets L2 act on a control the request
+    did not name. `rules=False` drops L1, to measure L2 alone.
+    """
     cancel = cancel or CancelToken()
     desktop = create(platform, cancel=cancel, **(platform_options or {}))
     try:
-        parts = _models(llama_port)
+        parts = _models(llama_port, calibration, visual)
         origin = {name: REAL if name in parts else ABSENT for name in ("policy", "grounder", "writer")}
         for name, part in (doubles(desktop) if doubles else {}).items():
             if name not in parts:
                 parts[name], origin[name] = part, DOUBLE
         stt = _stt(stt_model, stt_device)
         origin["stt"] = REAL if stt else ABSENT
-        kernel = Kernel(desktop, io, store=SkillStore(skills), journal=Journal(journal), cancel=cancel, **parts)
+        store = SkillStore(skills)
+        layers: list = [SkillLayer(store)] + ([RuleLayer()] if rules else [])
+        if "policy" in parts:
+            layers.append(ModelLayer(parts["policy"], named_targets=not paraphrase))
+        if "grounder" in parts:
+            layers.append(VisualLayer())
+        kernel = Kernel(desktop, io, store=store, journal=Journal(journal), cancel=cancel, layers=layers,
+                        grounder=parts.get("grounder"), writer=parts.get("writer"))
     except BaseException:
         desktop.close()
         raise
@@ -133,7 +156,8 @@ def _row(scenario: str, outcome: Outcome, ok: bool, parts: str, **extra) -> dict
 
 
 def demo(*, url: str | None = None, wav: Path | str | None = None, stt_model: Path | str | None = None,
-         llama_port: int = config.LLAMA_PORT, headless: bool = True) -> list[dict]:
+         llama_port: int = config.LLAMA_PORT, headless: bool = True, calibration: Path | str | None = None,
+         visual: bool = False, rules: bool = True, paraphrase: bool = False) -> list[dict]:
     if url is None:
         if not PAGE.exists():  # the page lives in the repository's tests, not in the wheel
             raise SystemExit(f"página da demo não encontrada em {PAGE}; rode do repositório ou passe --url")
@@ -145,7 +169,8 @@ def demo(*, url: str | None = None, wav: Path | str | None = None, stt_model: Pa
     with TemporaryDirectory() as skills:
         product = build(io, platform="browser", platform_options={"url": url, "headless": headless},
                         skills=skills, llama_port=llama_port, stt_model=stt_model,
-                        doubles=lambda platform: {"grounder": _CanvasGrounder(platform)})
+                        calibration=calibration, visual=visual, rules=rules, paraphrase=paraphrase,
+                        doubles=lambda platform: {} if visual else {"grounder": _CanvasGrounder(platform)})
         try:
             return _scenarios(product, io, url, wav)
         finally:
@@ -169,26 +194,30 @@ def _scenarios(product: Product, io: ScriptedIO, url: str, wav) -> list[dict]:
                      f"STT {stt}" + (f" ({stt_ms:.0f} ms)" if stt_ms is not None else ""),
                      stt_ms=None if stt_ms is None else round(stt_ms, 1), texto=typed))
 
-    # D2: multi-step form, confirmation before sending.
-    platform.open(url)
-    first = kernel.command(FILL.format("João Ávila", "joao@exemplo.com.br"))
-    before = len(io.prompts)
-    send = kernel.command(SEND)
-    sent = _text(platform, "status") == "Enviado: João Ávila <joao@exemplo.com.br>"
-    verified = all(t.verified for o in (first, send) for t in o.traces if t.method)
-    d2 = _row("D2 formulário", first, first.ok and send.ok and sent and verified and len(io.prompts) == before + 1,
-              "sem modelo (L1)" if first.layer == "L1" else f"política {product.origin['policy']}",
-              ms_envio=round(send.ms, 1), confirmacoes=len(io.prompts) - before)
-    rows.append(d2)
+    def form(name: str, mail: str) -> tuple[list[Outcome], bool, int]:
+        platform.open(url)
+        before = len(io.prompts)
+        outcomes = [kernel.command(text) for text in (FILL.format(name, mail), NEXT, SEND)]
+        return outcomes, _text(platform, "status") == f"Enviado: {name} <{mail}>", len(io.prompts) - before
 
-    # D3: same request again -> compiled skill, no model call.
-    platform.open(url)
-    second = kernel.command(FILL.format("Zoë Müller", "zoe@exemplo.de"))
-    replay = kernel.command(SEND)
-    sent = _text(platform, "status") == "Enviado: Zoë Müller <zoe@exemplo.de>"
-    rows.append(_row("D3 repetição", second, second.ok and replay.ok and sent and second.layer == "L0",
-                     "skill compilada", ms_primeira=round(first.ms, 1),
-                     ganho=round(first.ms / second.ms, 1) if second.ms else None))
+    def summary(outcomes: list[Outcome]) -> dict:
+        return {"camada": "/".join(o.layer or "L4" for o in outcomes), "ms": round(sum(o.ms for o in outcomes), 1),
+                "motivo": next((o.reason for o in outcomes if not o.ok), "")}
+
+    # D2: multi-step form, confirmation before sending.
+    first, sent, asked = form("João Ávila", "joao@exemplo.com.br")
+    verified = all(t.verified for o in first for t in o.traces if t.method)
+    modelled = any("L2" in o.layer for o in first)
+    rows.append({**_row("D2 formulário", first[0], all(o.ok for o in first) and sent and verified and asked == 1,
+                        f"política {product.origin['policy']}" if modelled else "regras (L1), sem modelo",
+                        confirmacoes=asked), **summary(first)})
+
+    # D3: same requests again -> compiled skills, no model call.
+    second, sent, _ = form("Zoë Müller", "zoe@exemplo.de")
+    replayed = all(o.layer == "L0" for o in second)
+    gain = sum(o.ms for o in first) / max(sum(o.ms for o in second), 1e-9)
+    rows.append({**_row("D3 repetição", second[0], all(o.ok for o in second) and sent and replayed,
+                        f"skills compiladas ({gain:.1f}× mais rápido que o D2)", ganho=round(gain, 1)), **summary(second)})
 
     # D4: a control that exists only as pixels.
     platform.open(url)
@@ -213,10 +242,15 @@ def main() -> None:
     parser.add_argument("--stt-model", help="Pasta do modelo faster-whisper (CTranslate2).")
     parser.add_argument("--llama-port", type=int, default=config.LLAMA_PORT)
     parser.add_argument("--headed", action="store_true")
+    parser.add_argument("--calibration", help="Calibração do Holo (JSON do B3); sem ela a L2 real não entra.")
+    parser.add_argument("--visual", action="store_true", help="Usa o Holo como localizador visual (L2v) no D4.")
+    parser.add_argument("--no-rules", action="store_true", help="Desliga a L1, para medir a L2 sozinha.")
+    parser.add_argument("--paraphrase", action="store_true", help="Deixa a L2 agir em controle não nomeado no pedido.")
     parser.add_argument("--json", help="Grava o relatório em JSON.")
     args = parser.parse_args()
     rows = demo(url=args.url, wav=args.wav, stt_model=args.stt_model, llama_port=args.llama_port,
-                headless=not args.headed)
+                headless=not args.headed, calibration=args.calibration, visual=args.visual,
+                rules=not args.no_rules, paraphrase=args.paraphrase)
     print(report(rows))
     if args.json:
         Path(args.json).write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
