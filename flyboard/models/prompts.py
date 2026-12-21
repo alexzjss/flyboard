@@ -14,6 +14,10 @@ from flyboard.router.rules import similarity
 MAX_IMAGE_EDGE = 640
 MAX_SLOTS = 8
 MAX_POLICY_BYTES = 1536
+_CONTENT_STOP_WORDS = frozenset({
+    "the", "and", "for", "with", "from", "that", "this", "field", "focus", "containing",
+    "dos", "das", "com", "para", "que", "uma", "pelo", "pela", "campo", "foque", "contendo",
+})
 POLICY_SYSTEM = (
     "Write only a Fly program of 1–4 steps, one per line, or -- abstain. "
     "Use invoke, focus, set, type, toggle, scroll, key or wait. "
@@ -82,6 +86,7 @@ def policy_tree(masked_request: str, graph: UIGraph) -> str | None:
 
     query = norm(masked_request)
     words = set(re.findall(r"[^\W_]+", query))
+    content_words = {word for word in words - _CONTENT_STOP_WORDS if len(word) >= 3}
     overhead = len(data(ui_graph=""))
 
     def line_cost(line: str) -> int:
@@ -92,7 +97,7 @@ def policy_tree(masked_request: str, graph: UIGraph) -> str | None:
         name = norm(node.name)
         matched = bool(name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", query))
         value_words = set(re.findall(r"[^\W_]+", norm(node.value or "")))
-        content_match = any(len(word) >= 3 and word in value_words for word in words)
+        content_match = not content_words.isdisjoint(value_words)
         score = max((similarity(word, name) for word in words), default=0.0)
         return matched, content_match, "focused" in node.states, score, bool(node.actions)
 
