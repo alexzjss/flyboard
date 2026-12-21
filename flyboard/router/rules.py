@@ -81,7 +81,7 @@ class RuleLayer:
             quoted.append(next(group for group in match.groups() if group is not None))
             return f"\x00{len(quoted) - 1}\x00"
 
-        text = _QUOTED.sub(protect, request.text.strip()).rstrip(".!")
+        text = _QUOTED.sub(protect, request.text.strip())
         steps: list[Step] = []
         env: dict[str, str] = {}
         confidence = 1.0
@@ -96,7 +96,7 @@ class RuleLayer:
 
         def target(query: str, need: str) -> Selector | None:
             nonlocal confidence
-            ranked = rank(restore(query.strip()), graph, need)
+            ranked = rank(restore(query.strip().rstrip(".!")), graph, need)
             if not ranked or ranked[0][0] < self.min_score:
                 return None
             best = ranked[0][0]
@@ -140,11 +140,12 @@ class RuleLayer:
     @staticmethod
     def _pairs(text: str) -> list[tuple[str, str]]:
         pairs: list[tuple[str, str]] = []
-        for piece in re.split(r"\s*,\s*(?:e\s+|and\s+)?|\s+(?:e|and)\s+", text):
-            if match := _PAIR.fullmatch(piece):
+        parts = re.split(r"(\s*,\s*(?:e\s+|and\s+)?|\s+(?:e|and)\s+)", text)
+        for index in range(0, len(parts), 2):
+            if match := _PAIR.fullmatch(parts[index]):
                 pairs.append((match["t"], match["v"]))
-            elif pairs:  # the separator was part of the previous value
-                pairs[-1] = (pairs[-1][0], pairs[-1][1] + ", " + piece)
+            elif pairs:  # the separator was part of the previous value: put it back untouched
+                pairs[-1] = (pairs[-1][0], pairs[-1][1] + parts[index - 1] + parts[index])
             else:
                 return []
         return pairs
