@@ -82,14 +82,11 @@ def uncovered(request: str, program: Program, env: Mapping[str, str], graph: UIG
             node = graph.get(sel.ref) if sel.kind == "ref" else None
             targets.add(norm(node.name if node else render(sel.name or "", env)))
     written = {render(step.text, env) for step in program.steps if step.text is not None}
-    bare = norm(_QUOTED.sub(" ", request))
     for match in _QUOTED.finditer(request):
         value = next(group for group in match.groups() if group is not None)
-        # A quoted label names a target (`ponha Ana em "Nome"`) unless the label is also said bare.
-        label = norm(value) in targets and not re.search(rf"(?<!\w){re.escape(norm(value))}(?!\w)", bare)
-        if value not in written and not label:
+        if value not in written:  # every quoted literal is a value here: a quoted label costs a question
             missing.append(f'"{value}"')
-    spoken = norm(_outside(request, env.values()) or _QUOTED.sub(" ", request))
+    spoken = norm(_QUOTED.sub(" ", _outside(request, env.values()) or request))
     labels = {norm(node.name): node.name for node in graph if node.actions and len(node.name.strip()) > 1}
     for key in sorted(labels, key=len, reverse=True):  # longest first: "Nome completo" before "Nome"
         said = re.compile(rf"(?<!\w){re.escape(key)}(?!\w)")
