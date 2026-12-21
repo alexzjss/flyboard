@@ -400,6 +400,17 @@ def test_compact_slots_fold_field_labels_without_changing_values():
     )
 
 
+def test_compact_slots_prefer_editable_label_over_action_verb():
+    graph = UIGraph({
+        "n1": Node("n1", "textbox", "Marca", actions=frozenset({"set_value"})),
+        "n2": Node("n2", "checkbox", "Marque", actions=frozenset({"toggle"})),
+    })
+    assert slots_for('Marca: "Toyota", Marque: "Seguro"', graph) == (
+        'Marca: {v1}, Marque: "Seguro"', {"v1": "Toyota"},
+    )
+    assert slots_for('Marca: "Toyota"') == ('Marca: "Toyota"', {})
+
+
 def test_bare_value_uses_first_separator_and_preserves_following_action():
     assert slots_for("preencha Nome com Ana com acento") == (
         "preencha Nome com {v1}", {"v1": "Ana com acento"})

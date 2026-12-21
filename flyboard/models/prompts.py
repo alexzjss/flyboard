@@ -66,10 +66,10 @@ def slots_for(request: str, graph: UIGraph | None = None) -> tuple[str, dict[str
 
     def compact_field(prefix: str) -> bool:
         match = _COMPACT_FIELD.fullmatch(prefix)
-        if not match or _COLON_ACTION.match(match["label"]):
+        if not match:
             return False
         if graph is None:
-            return True
+            return not _COLON_ACTION.match(match["label"])
         label = _fold(match["label"]).replace("-", "")
         return any("set_value" in node.actions and _fold(node.name).replace("-", "") == label for node in graph)
 
