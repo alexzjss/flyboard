@@ -7,6 +7,7 @@ import io
 import json
 import math
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from flyboard.core.graph import UIGraph
@@ -108,6 +109,25 @@ class Calibration:
         if not self.rates:
             return 0.0
         return self.rates[min(int(score * len(self.rates)), len(self.rates) - 1)] or 0.0
+
+
+def load_calibrations(path: str | Path) -> tuple[Calibration, Calibration]:
+    """Load L2 and L2v bins from a calibration file or a Fly benchmark report."""
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(payload, dict):
+        payload = payload.get("calibration", payload)
+    if not isinstance(payload, dict):
+        raise TypeError("expected a calibration object")
+
+    def load(key: str) -> Calibration:
+        rates = payload.get(key)
+        if not isinstance(rates, list) or any(
+            rate is not None and type(rate) not in {int, float} for rate in rates
+        ):
+            raise ValueError(f"expected a list of calibration rates for {key}")
+        return Calibration(tuple(rates))
+
+    return load("L2_rates"), load("L2v_rates")
 
 
 def _bound(program: Program, slots: dict[str, str]) -> dict[str, str] | None:

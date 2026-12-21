@@ -11,9 +11,16 @@ com dois-pontos (`digite: Coração 😀`). Em comandos de preenchimento que a L
 reconhece, use aspas curvas para delimitar texto com aspas ASCII ou quebras de linha reais.
 Não há decodificação de escapes: `\n` no pedido significa os
 dois caracteres literais. A L2 mascara os valores antes de enviar o pedido e os copia localmente.
-A L1 tem sua própria gramática: por exemplo, reconhece aspas simples, mas não `«…»` na base
-do PR #9. Não use `«…»` em comandos de preenchimento da L1: o conteúdo pode ser interpretado como
-várias atribuições.
+Diferenças entre `slots_for` (L2) e a gramática da L1 na base do PR #9:
+
+- `Fill Message with 'Hello'` e `Fill Message with Hello`: a L1 extrai `Hello`; a L2 não
+  cria lacuna. Para ambas reconhecerem o valor, use `"Hello"` ou `“Hello”`.
+- `Fill Message with «alpha and Other with "beta"»`: a L2 lê um único literal, mas a L1
+  pode interpretar duas atribuições se os dois campos existirem. Use aspas curvas `“…”`
+  para proteger o literal com aspas ASCII.
+- `digite: Coração 😀` e `Focus Message and write "Hello"`: a L2 extrai a cauda explícita
+  ou o valor entre aspas; a L1 não reconhece esses comandos.
+
 Quando o grafo não cabe, a L2 prioriza rótulos citados, foco e similaridade da L1, sem alterar IDs.
 O JSON de entrada da política tem teto de 1536 bytes UTF-8, deixando espaço para o sistema, o
 template e até 192 tokens de saída em um contexto de 2048. A L2 não envia captura; a L2v recebe uma imagem redimensionada
@@ -50,8 +57,11 @@ Pré-requisitos: Python, Git e driver NVIDIA; colocar os arquivos exportados da 
 
 ```powershell
 py -3 -m venv .venv
-$extras = if (Select-String -Path pyproject.toml -Pattern '^\s*runtime\s*=' -Quiet) { '.[runtime]' } else { '.' }
-& .\.venv\Scripts\python.exe -m pip install -e $extras
+if (Select-String -Path pyproject.toml -Pattern '^\s*runtime\s*=' -Quiet) {
+    & .\.venv\Scripts\python.exe -m pip install -e '.[runtime]'
+} else {
+    & .\.venv\Scripts\python.exe -m pip install -e .
+}
 & .\.venv\Scripts\python.exe -m playwright install chromium
 & .\.venv\Scripts\python.exe -m train.fly_data --output data/fly --count 0 --seed 42
 $release = 'https://github.com/ggml-org/llama.cpp/releases/download/b13562'
@@ -94,8 +104,25 @@ Confiança é ajustada por faixas da média geométrica das probabilidades pré-
 em `calibration.jsonl`, com curvas avaliadas em `test.jsonl`. Antes de ajustar, esse escore
 é só um sinal bruto: a política o limita abaixo do limiar de edição da L2 e a localização recebe
 confiança zero. O benchmark mede as propostas diretamente no executor, sem filtrar pela confiança
-do roteador. Use `Calibration(tuple(...))` com `L2_rates` e `L2v_rates` do relatório ao construir
-`HoloPolicy` e `HoloGrounder`, respectivamente.
+do roteador. O Writer só devolve um rascunho, sem confiança ou execução automática; o kernel
+pede aprovação explícita antes de inserir.
+
+O [perfil de calibração L6](../configs/holo-fly-l6-q4_k_m-calibration.json) contém as taxas
+de L2 e L2v ajustadas em 160 exemplos. O arquivo é de uso explícito na montagem do B6:
+
+```python
+from flyboard.models import HoloGrounder, HoloPolicy, load_calibrations
+
+policy_cal, ground_cal = load_calibrations("configs/holo-fly-l6-q4_k_m-calibration.json")
+policy = HoloPolicy(client, calibration=policy_cal)
+grounder = HoloGrounder(client, calibration=ground_cal)
+```
+
+Use somente com os GGUFs Q4_K_M e projetor F16 identificados pelos SHA-256 no arquivo;
+o loader lê as taxas, mas não verifica quais pesos estão no servidor. Recalibre para outros
+pesos ou quantizações. A L2v ficou superconfiante na faixa alta do teste L6 (66,7% de
+confiança média versus 42,9% de acerto, 7 respostas); não trate esse perfil como validação
+fora desse conjunto sintético.
 
 Para validar a gramática com o amostrador nativo (sem treinar): instale `llama-cpp-python` e
 aponte `FLYBOARD_GRAMMAR_GGUF` ao GGUF

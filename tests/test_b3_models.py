@@ -6,6 +6,7 @@ import os
 import random
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Thread
 
 import pytest
@@ -14,6 +15,7 @@ from PIL import Image
 from eval.fly_benchmark import policy_case, rates, summary
 from flyboard.core.graph import Node, UIGraph
 from flyboard.core.io import ScriptedIO
+from flyboard.core.safety import Risk
 from flyboard.dsl import loads_program
 from flyboard.kernel import Kernel
 from flyboard.models import (
@@ -22,12 +24,13 @@ from flyboard.models import (
     HoloPolicy,
     HoloWriter,
     LlamaClient,
+    load_calibrations,
 )
 from flyboard.models.grammar import POINT_GRAMMAR, fly_grammar
 from flyboard.models.prompts import MAX_POLICY_BYTES, slots_for
 from flyboard.platform.browser import BrowserPlatform
 from flyboard.router import RuleLayer
-from flyboard.router.base import Request
+from flyboard.router.base import RISK_SHIFT, THRESHOLDS, Request
 from flyboard.skills import SkillStore
 from train import fly_data
 from train.fly_data import generate
@@ -225,6 +228,39 @@ def test_grounder_and_writer_handle_their_own_contracts_and_errors(server):
     assert writer.write("escreva", "") is None
     with pytest.raises(ValueError):
         LlamaClient("https://example.org")
+
+
+def test_uncalibrated_model_confidence_stays_below_edit_and_commit_floors(server):
+    client, _, responses = server
+    responses.extend([(200, 'set @n1 = "{v1}"\ninvoke button "Enviar"', "stop"),
+                      (200, '{"x":500,"y":500}', "stop")])
+    graph = UIGraph({"n1": Node("n1", "textbox", "Nome", actions=frozenset({"set_value"}))})
+    plan = HoloPolicy(client).plan('Preencha Nome com "Ana" e envie', graph)
+    assert plan
+    png = io.BytesIO()
+    Image.new("RGB", (10, 10)).save(png, format="PNG")
+    point = HoloGrounder(client).ground("Enviar", png.getvalue(), (10, 10))
+    assert point == (5, 5, 0.0)
+    for layer, confidence in (("L2", plan[1]), ("L2v", point[2])):
+        assert 0 <= confidence < THRESHOLDS[layer] + RISK_SHIFT[Risk.EDIT]
+        assert confidence < THRESHOLDS[layer] + RISK_SHIFT[Risk.COMMIT]
+
+
+def test_load_l6_calibration_file_and_benchmark_report(tmp_path):
+    path = Path(__file__).resolve().parents[1] / "configs" / "holo-fly-l6-q4_k_m-calibration.json"
+    policy, grounder = load_calibrations(path)
+    assert policy.estimate(0.95) == pytest.approx(0.9880952380952381)
+    assert grounder.estimate(0.55) == pytest.approx(2 / 3)
+    assert grounder.estimate(0.95) == 0
+    report = tmp_path / "report.json"
+    report.write_text(json.dumps({"calibration": json.loads(path.read_text(encoding="utf-8"))}), encoding="utf-8")
+    assert load_calibrations(report) == (policy, grounder)
+    report.write_text('{"L2_rates": [true], "L2v_rates": []}', encoding="utf-8")
+    with pytest.raises(ValueError, match="L2_rates"):
+        load_calibrations(report)
+    report.write_text("[]", encoding="utf-8")
+    with pytest.raises(TypeError, match="calibration object"):
+        load_calibrations(report)
 
 
 def test_oracle_and_benchmark_calibration_on_synthetic_splits(server, tmp_path):
