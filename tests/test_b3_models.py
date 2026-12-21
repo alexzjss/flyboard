@@ -370,6 +370,21 @@ def test_architect_counts_independent_fills_in_either_order(server):
     assert row["all_steps"] and row["verifier"] and row["passed"]
 
 
+def test_architect_requires_consent_before_send(server):
+    client, _, responses = server
+    check = 'toggle checkbox "Aceito os termos" on'
+    send = 'invoke button "Enviar"'
+    responses.extend([(200, f"{send}\n{check}", "stop"), (200, f"{check}\n{send}", "stop")])
+    case = next(case for case in policy_cases() if case[0] == "check_then_send")
+    html = FORM.read_text(encoding="utf-8")
+    with SyntheticDesktop.launch() as desktop:
+        policy = HoloPolicy(client)
+        early, ordered = [evaluate_policy(policy, desktop, html, case) for _ in range(2)]
+    assert early["after"] == ordered["after"]
+    assert early["verifier"] and not early["all_steps"] and not early["passed"]
+    assert ordered["verifier"] and ordered["all_steps"] and ordered["passed"]
+
+
 def test_synthetic_fill_keeps_assignment_syntax_inside_literal(monkeypatch):
     literal = 'alpha and Other with "beta"'
     monkeypatch.setattr(fly_data, "_literal", lambda rng, lang: literal)

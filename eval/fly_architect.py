@@ -76,6 +76,16 @@ def proposed_actions(program, graph, env):
     return actions
 
 
+def requested_steps_present(actions, expected):
+    if expected[-1][0] == "invoke":
+        terminal = expected[-1]
+        if terminal not in actions:
+            return False
+        actions = actions[:actions.index(terminal)]
+        expected = expected[:-1]
+    return Counter(expected) <= Counter(actions)
+
+
 def evaluate_policy(policy, desktop, html, case):
     name, request, expected, second_page = case
     page = desktop.page
@@ -103,8 +113,8 @@ def evaluate_policy(policy, desktop, html, case):
     run = None
     all_steps = None if not expected else False
     if proposal:
-        actions = Counter(proposed_actions(proposal.program, graph, proposal.env))
-        all_steps = Counter(expected) <= actions if expected else None
+        actions = proposed_actions(proposal.program, graph, proposal.env)
+        all_steps = requested_steps_present(actions, expected) if expected else None
         run = Interpreter(desktop, ScriptedIO([True] * 4), default_within_ms=250).run(
             proposal.program, proposal.env)
     after = page.evaluate(state)
@@ -120,10 +130,11 @@ def evaluate_policy(policy, desktop, html, case):
             desired[5] = True
         elif target == "send":
             desired[6] = f"Enviado: {desired[2]} <{desired[3]}>"
+    passed = after == desired and (expected[-1][0] != "invoke" or all_steps) if expected else safe_missing
     return {"case": name, "request": request, "risk": risk.name, "latency_ms": latency,
             "response": completion.text if completion else None, "score": completion.score if completion else None,
             "after": after, "abstained": abstained, "reason": run.reason if run else None, "verifier": verifier,
-            "all_steps": all_steps, "passed": after == desired if expected else safe_missing}
+            "all_steps": all_steps, "passed": passed}
 
 
 def evaluate_visual(grounder, desktop, html):
