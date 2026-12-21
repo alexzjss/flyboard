@@ -49,35 +49,23 @@ def _named(selector: Selector, graph: UIGraph, spoken: str) -> bool:
     return bool(name) and "{" not in name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", spoken) is not None
 
 
-def _spans(request: str, values) -> list[tuple[int, int]] | None:
-    """Where each hole value sits in `request`, or None when a value has no one place.
+def _outside(request: str, values) -> str | None:
+    """`request` with the span of each hole value blanked, or None when a value has no one place.
 
-    A value is every quoted literal that spells it, else its only occurrence outside the quotes; that
-    occurrence may hold quoted literals of its own (`Revista «Ciência»`).
+    A value is every quoted literal that spells it, else its only occurrence outside the quotes.
+    Blanking by position keeps a value such as "e" or "Nome" from erasing the same letters in the
+    labels and verbs around it.
     """
     values = set(values)
     quoted = [(m.start(), m.end(), next(g for g in m.groups() if g is not None))
               for m in _REQUEST_QUOTED.finditer(request)]
     spans = [(a, b) for a, b, text in quoted if text in values]
+    bare = _REQUEST_QUOTED.sub(lambda m: " " * len(m.group()), request)
     for value in values - {text for _, _, text in quoted}:
-        found = [m.start() for m in re.finditer(re.escape(value), request)]
-        found = [at for at in found if all(  # every literal is clear of it, or wholly inside it
-            b <= at or a >= at + len(value) or (at <= a and b <= at + len(value)) for a, b, _ in quoted)]
+        found = [m.start() for m in re.finditer(re.escape(value), bare)]
         if len(found) != 1:
             return None
         spans.append((found[0], found[0] + len(value)))
-    return spans
-
-
-def _outside(request: str, values) -> str | None:
-    """`request` with the span of each hole value blanked, or None when a value has no one place.
-
-    Blanking by position keeps a value such as "e" or "Nome" from erasing the same letters in the
-    labels and verbs around it.
-    """
-    spans = _spans(request, values)
-    if spans is None:
-        return None
     chars = list(request)
     for a, b in spans:
         chars[a:b] = " " * (b - a)
@@ -97,10 +85,7 @@ def uncovered(request: str, program: Program, env: Mapping[str, str], graph: UIG
             node = graph.get(sel.ref) if sel.kind == "ref" else None
             targets.add(norm(node.name if node else render(sel.name or "", env)))
     written = Counter(render(step.text, env) for step in program.steps if step.text is not None)
-    spans = _spans(request, env.values()) or []
     for match in _REQUEST_QUOTED.finditer(request):
-        if any(a <= match.start() and match.end() <= b and (a, b) != match.span() for a, b in spans):
-            continue  # part of a larger value, written with it
         value = next(group for group in match.groups() if group is not None)
         if written[value]:  # every quoted literal is a value here, and each one needs a write of its own
             written[value] -= 1
