@@ -1,0 +1,214 @@
+"""The interpreter: the only code path that acts on the machine.
+
+Every layer of the router emits a Fly program; this runs it step by step:
+resolve -> authorise -> act (semantic first, pixels last) -> settle -> verify.
+"""
+from __future__ import annotations
+
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from flyboard.core.graph import Node, UIGraph
+from flyboard.core.io import UserIO
+from flyboard.core.safety import Cancelled, CancelToken, Envelope, Risk, classify
+from flyboard.dsl.ast import Program, Step, render
+from flyboard.dsl.parser import dump_step
+from flyboard.platform.base import ActionUnavailable, Platform
+from flyboard.verifier import FAIL, PASS, UNKNOWN, holds, intrinsic, resolve
+
+# Failure reasons. The first three are repairable; the rest end the request.
+NOT_FOUND, AMBIGUOUS, POSTCONDITION = "not_found", "ambiguous", "postcondition"
+DECLINED, DENIED, CANCELLED, UNAVAILABLE = "declined", "denied", "cancelled", "unavailable"
+REPAIRABLE = frozenset({NOT_FOUND, AMBIGUOUS, POSTCONDITION})
+
+
+_VERBS = {"invoke": "acionar", "key": "pressionar", "set": "preencher", "type": "digitar",
+          "toggle": "alternar", "open": "abrir"}
+
+
+class Grounder(Protocol):
+    def ground(self, description: str, png: bytes, size: tuple[int, int]) -> tuple[int, int, float] | None:
+        """Locate `description` on a screenshot: (x, y, confidence) in graph pixels, or None."""
+        ...
+
+
+@dataclass
+class StepTrace:
+    index: int
+    source: str            # the step as Fly text, parameters not expanded
+    ok: bool = False
+    reason: str = ""
+    risk: Risk = Risk.OBSERVE
+    method: str = ""       # semantic | input | pixel | none
+    target: str = ""       # role and name of the resolved node
+    verified: bool = False  # False when a post-condition was UNKNOWN (accepted but unproven)
+    confirmed: str = ""    # prompt the user approved at run time (not via a `confirm` step)
+    ms: float = 0.0
+
+
+@dataclass
+class RunResult:
+    ok: bool
+    traces: list[StepTrace] = field(default_factory=list)
+    failed: int | None = None
+    reason: str = ""
+
+    @property
+    def ms(self) -> float:
+        return sum(trace.ms for trace in self.traces)
+
+
+class Interpreter:
+    def __init__(self, platform: Platform, io: UserIO, cancel: CancelToken | None = None,
+                 grounder: Grounder | None = None, *, default_within_ms: int = 1500,
+                 quiet_ms: int = 30, ground_threshold: float = 0.5) -> None:
+        self.platform, self.io, self.grounder = platform, io, grounder
+        self.cancel = cancel or CancelToken()
+        self.default_within_ms, self.quiet_ms = default_within_ms, quiet_ms
+        self.ground_threshold = ground_threshold
+
+    def run(self, program: Program, env: Mapping[str, str] | None = None, *, start: int = 0,
+            envelope: Envelope | None = None, granted: bool = False) -> RunResult:
+        """Run steps from `start`. Stops at the first failure; nothing is retried here.
+
+        `granted` carries a confirmation the user already gave for the step at `start`.
+        """
+        env, envelope = env or {}, envelope or Envelope()
+        result = RunResult(ok=True)
+        graph = self.platform.snapshot()
+        for index in range(start, len(program.steps)):
+            step = program.steps[index]
+            trace = StepTrace(index, dump_step(step))
+            result.traces.append(trace)
+            began = time.perf_counter()
+            try:
+                graph, granted = self._step(step, env, envelope, granted, graph, trace)
+            except Cancelled:
+                trace.reason = CANCELLED
+            except ActionUnavailable:
+                trace.reason = UNAVAILABLE
+            trace.ms = (time.perf_counter() - began) * 1000
+            if not trace.ok:
+                result.ok, result.failed, result.reason = False, index, trace.reason
+                break
+        return result
+
+    def _step(self, step: Step, env, envelope: Envelope, granted: bool, graph: UIGraph,
+              trace: StepTrace) -> tuple[UIGraph, bool]:
+        self.cancel.check()
+        if step.op == "confirm":
+            trace.ok = self.io.confirm(render(step.text, env))
+            trace.reason = "" if trace.ok else DECLINED
+            return graph, trace.ok
+
+        node, point = None, None
+        if step.selector is not None:
+            if step.selector.kind == "visual":
+                point = self._ground(render(step.selector.name or "", env), graph)
+                if point is None:
+                    trace.reason = NOT_FOUND
+                    return graph, False
+            else:
+                nodes = resolve(step.selector, graph, env, step.op)
+                if len(nodes) != 1:  # the previous step may still be rendering: settle once, look again
+                    self.platform.wait_settled(self.quiet_ms, self.default_within_ms)
+                    graph = self.platform.snapshot()
+                    nodes = resolve(step.selector, graph, env, step.op)
+                if len(nodes) != 1:
+                    trace.reason = AMBIGUOUS if nodes else NOT_FOUND
+                    return graph, False
+                node = nodes[0]
+                trace.target = f"{node.role} {node.name!r}"
+
+        label = node.name if node else render((step.selector.name if step.selector else step.text) or "", env)
+        trace.risk = classify(step.op, label, node.role if node else "", graph)
+        if trace.risk > envelope.ceiling:
+            trace.reason = DENIED
+            return graph, False
+        if trace.risk > envelope.max_risk and not granted:
+            prompt = self._prompt(step, node, env)
+            if not self.io.confirm(prompt):
+                trace.reason = DECLINED
+                return graph, False
+            trace.confirmed = prompt
+
+        self.cancel.check()
+        trace.method = self._act(step, node, point, env, graph)
+
+        conditions = step.expect or intrinsic(step)
+        deadline = time.perf_counter() + (step.within_ms or self.default_within_ms) / 1000
+        eager = True  # first look right after acting: a proven post-condition needs no quiet window
+        while True:
+            if not eager:
+                self.platform.wait_settled(self.quiet_ms, max(1, int((deadline - time.perf_counter()) * 1000)))
+            after = self.platform.snapshot()
+            verdicts = [holds(cond, graph, after, env) for cond in conditions]
+            if eager:
+                eager = False
+                if verdicts and all(verdict == PASS for verdict in verdicts):
+                    trace.ok = trace.verified = True
+                    return after, False
+                continue
+            if FAIL not in verdicts:
+                trace.ok, trace.verified = True, UNKNOWN not in verdicts
+                return after, False
+            if time.perf_counter() >= deadline:
+                trace.reason = POSTCONDITION
+                return after, False
+            self.cancel.check()
+            time.sleep(0.02)
+
+    def _ground(self, description: str, graph: UIGraph) -> tuple[int, int] | None:
+        if not self.grounder:
+            return None
+        found = self.grounder.ground(description, self.platform.screenshot(), graph.size)
+        if not found or found[2] < self.ground_threshold:
+            return None
+        return found[0], found[1]
+
+    @staticmethod
+    def _prompt(step: Step, node: Node | None, env) -> str:
+        what = (node.name if node else "") or render(
+            (step.selector.name if step.selector else step.text) or "", env)
+        return f"Confirmar: {_VERBS.get(step.op, step.op)} “{what}”?"
+
+    def _act(self, step: Step, node: Node | None, point, env, graph: UIGraph) -> str:
+        p, op = self.platform, step.op
+        text = render(step.text, env) if step.text is not None else ""
+        if op == "wait":
+            return "none"
+        if op == "open":
+            p.open(text)
+            return "semantic"
+        if op == "type":
+            p.insert_text(text)
+            return "input"
+        if op == "key":
+            p.press(text)
+            return "input"
+        x, y = point or node.bbox.center
+        if op == "scroll":
+            p.scroll(x, y, 240 if step.arg == "down" else -240)
+            return "input"
+        if op == "toggle" and node and ("checked" in node.states) == (step.arg == "on"):
+            return "none"
+        if node is not None:
+            try:
+                if op in {"invoke", "toggle"} and "invoke" in node.actions:
+                    p.invoke(node)
+                    return "semantic"
+                if op == "focus" and "focus" in node.actions:
+                    p.focus(node)
+                    return "semantic"
+                if op == "set" and "set_value" in node.actions:
+                    p.set_value(node, text)
+                    return "semantic"
+            except ActionUnavailable:
+                pass
+        p.click(x, y)
+        if op == "set":
+            p.press("ctrl+a")
+            p.insert_text(text)
+        return "pixel"

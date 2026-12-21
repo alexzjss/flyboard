@@ -1,0 +1,196 @@
+"""The kernel wires the modules into the three request paths: dictation, command, composition."""
+from __future__ import annotations
+
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from flyboard.core.io import UserIO
+from flyboard.core.safety import CancelToken, Envelope, Risk
+from flyboard.dsl import Program, Selector, Step, substitute
+from flyboard.executor import REPAIRABLE, Grounder, Interpreter, RunResult, StepTrace
+from flyboard.journal import Journal
+from flyboard.platform.base import Platform
+from flyboard.router import (
+    Attempt,
+    Layer,
+    ModelLayer,
+    PolicyModel,
+    Proposal,
+    Request,
+    Router,
+    RuleLayer,
+    VisualLayer,
+)
+from flyboard.skills import SkillLayer, SkillStore, compile_skill, patch, rebind
+from flyboard.speech import COMMAND, COMPOSE, DICTATION, Utterance, format_dictation
+
+
+class Writer(Protocol):
+    def write(self, request: str, context: str) -> str | None:
+        """Draft text for a composition request. `context` is the focused field's current value."""
+        ...
+
+
+@dataclass
+class Outcome:
+    ok: bool
+    mode: str
+    layer: str = ""           # direct | L0 | L1 | L2 | L2v | "" (nobody could do it: L4)
+    reason: str = ""
+    ms: float = 0.0           # request received -> last step verified
+    route_ms: float = 0.0
+    skill: str = ""           # skill replayed or compiled
+    compiled: bool = False
+    repaired: bool = False
+    attempts: list[Attempt] = field(default_factory=list)
+    traces: list[StepTrace] = field(default_factory=list)
+
+
+class Kernel:
+    def __init__(self, platform: Platform, io: UserIO, *, store: SkillStore | None = None,
+                 policy: PolicyModel | None = None, grounder: Grounder | None = None,
+                 writer: Writer | None = None, journal: Journal | None = None,
+                 cancel: CancelToken | None = None, layers: Sequence[Layer] | None = None,
+                 envelope: Envelope | None = None) -> None:
+        self.platform, self.io, self.writer = platform, io, writer
+        self.store = store if store is not None else SkillStore()
+        self.journal = journal or Journal()
+        self.cancel = cancel or CancelToken()
+        self.envelope = envelope or Envelope()
+        self.interpreter = Interpreter(platform, io, self.cancel, grounder)
+        if layers is None:
+            layers = [SkillLayer(self.store), RuleLayer()]
+            if policy:
+                layers.append(ModelLayer(policy))
+            if grounder:
+                layers.append(VisualLayer())
+        self.router = Router(layers)
+
+    def handle(self, utterance: Utterance) -> Outcome | None:
+        if not utterance.final:
+            return None  # partial hypotheses only pre-warm (ticket B3)
+        return {DICTATION: self.dictate, COMPOSE: self.compose}.get(utterance.mode, self.command)(utterance.text)
+
+    # --- dictation: no router, no model ----------------------------------------------------------
+    def dictate(self, text: str, mode: str = DICTATION) -> Outcome:
+        began = time.perf_counter()
+        self.cancel.reset()
+        outcome = Outcome(False, mode, layer="direct")
+        text = format_dictation(text)
+        focused = self.platform.snapshot().focused
+        if not text or focused is None or "editable" not in focused.states:
+            outcome.reason = "no_field"
+            self.io.notify("Nenhum campo de texto em foco.")
+        else:
+            run = self.interpreter.run(Program((Step("type", text="{text}"),)), {"text": text},
+                                       envelope=self.envelope)
+            outcome.ok, outcome.reason, outcome.traces = run.ok, run.reason, run.traces
+        return self._finish(outcome, began, text, {"text": text})
+
+    # --- composition: a model drafts, the human approves, dictation inserts -------------------------
+    def compose(self, text: str) -> Outcome:
+        began = time.perf_counter()
+        focused = self.platform.snapshot().focused
+        draft = self.writer.write(text, (focused.value if focused else None) or "") if self.writer else None
+        if not draft or not self.io.confirm(f"Inserir este rascunho?\n{draft}"):
+            return self._finish(Outcome(False, COMPOSE, reason="declined" if draft else "no_writer"), began, text)
+        outcome = self.dictate(draft, COMPOSE)
+        outcome.ms = (time.perf_counter() - began) * 1000
+        return outcome
+
+    # --- command: route -> run -> (compile | repair | escalate) --------------------------------------
+    def command(self, text: str) -> Outcome:
+        began = time.perf_counter()
+        self.cancel.reset()
+        outcome = Outcome(False, COMMAND)
+        request, skip = Request(text), set()
+        proposal = None
+        while True:
+            graph = self.platform.snapshot()
+            routed = time.perf_counter()
+            decision = self.router.route(request, graph, skip)
+            outcome.route_ms += (time.perf_counter() - routed) * 1000
+            outcome.attempts += decision.attempts
+            proposal = decision.proposal
+            if proposal is None:
+                outcome.layer, outcome.reason = "", outcome.reason or "no_route"
+                self.io.notify(f"Não sei fazer isso ainda: “{text}”.")
+                break
+            outcome.layer = proposal.layer
+            run = self.interpreter.run(proposal.program, proposal.env, envelope=self.envelope)
+            outcome.traces += run.traces
+            outcome.ok, outcome.reason = run.ok, run.reason
+            if run.ok:
+                self._learn(text, proposal, graph, run, outcome)
+                break
+            if proposal.skill:
+                if run.reason in REPAIRABLE and self._repair(proposal, run, outcome):
+                    break
+                self.store.record(proposal.skill, ok=False)
+            # Another layer may retry from scratch only while nothing has been changed yet.
+            touched = any(t.ok and t.risk >= Risk.EDIT for t in run.traces)
+            if run.reason not in REPAIRABLE or touched:
+                if touched:
+                    self.io.notify(f"Parei no passo {run.failed + 1}: {run.traces[-1].source}")
+                break
+            skip.add(proposal.layer)
+        return self._finish(outcome, began, text, proposal.env if proposal else None)
+
+    def _learn(self, text: str, proposal: Proposal, graph, run: RunResult, outcome: Outcome) -> None:
+        if proposal.skill:
+            self.store.record(proposal.skill, ok=True)
+            outcome.skill = proposal.skill.name
+            return
+        confirmed = {t.index: t.confirmed for t in run.traces if t.confirmed}
+        compiled = compile_skill(text, proposal.program, proposal.env, graph, confirmed)
+        if compiled:
+            skill = self.store.add(compiled[0])
+            outcome.skill, outcome.compiled = skill.name, True
+
+    def _repair(self, proposal: Proposal, run: RunResult, outcome: Outcome) -> bool:
+        """Self-healing: re-derive the broken step from its intent, finish the run, patch the skill."""
+        skill, index = proposal.skill, run.failed
+        step = skill.steps[index]
+        if not step.intent:
+            return False
+        graph = self.platform.snapshot()
+        intent = substitute(step.intent, proposal.env).replace("{{", "{").replace("}}", "}")
+        decision = self.router.route(Request(intent), graph, skip={"L0"})
+        outcome.attempts += decision.attempts
+        if decision.proposal is None:
+            return False
+        fix = decision.proposal
+        # The user already approved this step if a `confirm` ran right before it.
+        granted = index > 0 and skill.steps[index - 1].op == "confirm"
+        patched = self.interpreter.run(fix.program, fix.env, envelope=self.envelope, granted=granted)
+        outcome.traces += patched.traces
+        if not patched.ok:
+            outcome.reason = patched.reason
+            return False
+        rest = self.interpreter.run(skill.program, proposal.env, start=index + 1, envelope=self.envelope)
+        outcome.traces += rest.traces
+        outcome.ok, outcome.reason = rest.ok, rest.reason
+        if not rest.ok:
+            return False
+        # Express the fix in the skill's own parameters: same value -> same parameter, else literal.
+        by_value = {value: "{" + name + "}" for name, value in proposal.env.items()}
+        mapping = {hole: by_value.get(value, value.replace("{", "{{").replace("}", "}}"))
+                   for hole, value in fix.env.items()}
+        steps = rebind(fix.program.steps, mapping, graph)
+        new = patch(skill, index, steps) if steps else None
+        if new:
+            self.store.add(new)
+            outcome.repaired = True
+        self.store.record(skill, ok=True)
+        outcome.skill, outcome.layer = skill.name, f"L0+{fix.layer}"
+        return True
+
+    def _finish(self, outcome: Outcome, began: float, text: str, env=None) -> Outcome:
+        outcome.ms = (time.perf_counter() - began) * 1000
+        self.journal.write(outcome, text, env)
+        return outcome
+
+
+__all__ = ["Kernel", "Outcome", "Selector", "Writer"]

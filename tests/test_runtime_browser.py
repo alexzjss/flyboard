@@ -1,0 +1,172 @@
+"""End-to-end on the browser fake desktop: the four demo scenarios, with scripted model doubles."""
+from pathlib import Path
+
+import pytest
+
+from flyboard.core.io import ScriptedIO
+from flyboard.core.safety import Envelope, Risk
+from flyboard.dsl import loads_program
+from flyboard.executor import Interpreter
+from flyboard.kernel import Kernel
+from flyboard.perception import Observer, serialize
+from flyboard.platform.browser import BrowserPlatform
+from flyboard.skills import SkillStore
+from flyboard.speech import COMPOSE, DICTATION, Utterance
+
+PAGE = (Path(__file__).parent / "pages" / "form.html").resolve().as_uri()
+TRICKY = "Coração, AÇÃO & “aspas” — naïve façade; 東京 😀\tTab {chaves} C:\\dir\nsegunda linha"
+FILL = "preencha Nome com {}, E-mail com {} e clique em Próximo"
+
+
+@pytest.fixture(scope="module")
+def desktop():
+    platform = BrowserPlatform.launch(url=PAGE)
+    yield platform
+    platform.close()
+
+
+@pytest.fixture
+def page(desktop):
+    desktop.open(PAGE)
+    return desktop
+
+
+def value(platform, name):
+    return next(n.value for n in platform.snapshot() if n.name == name and n.role == "textbox")
+
+
+def status(platform):
+    return next((n.name or n.value or "" for n in platform.snapshot() if n.role == "status"), "")
+
+
+def test_snapshot_ids_are_stable_and_delta_is_small(page):
+    observer = Observer(page)
+    first = observer.observe()
+    assert first.delta is None and {"Nome", "E-mail", "Próximo"} <= {n.name for n in first.graph}
+    assert "Enviar" not in {n.name for n in first.graph}  # hidden step is not in the graph
+    Interpreter(page, ScriptedIO()).run(loads_program('set textbox "Nome" = "Ana"'))
+    second = observer.observe()
+    assert not second.delta.added and not second.delta.removed and len(second.delta.changed) <= 2
+    assert "textbox 'Nome' ='Ana'" in serialize(second.graph)
+
+
+def test_dictation_inserts_exact_unicode_without_any_model(page):
+    kernel = Kernel(page, ScriptedIO())
+    assert kernel.dictate("x").reason == "no_field"  # nothing focused: never type into the void
+    Interpreter(page, ScriptedIO()).run(loads_program('focus textbox "Nome"\ninvoke button "Próximo"\nfocus textbox "Mensagem"'))
+    outcome = kernel.handle(Utterance(TRICKY, DICTATION))
+    assert outcome.ok and outcome.layer == "direct" and not outcome.attempts
+    assert value(page, "Mensagem") == TRICKY
+    assert outcome.traces[0].verified
+
+
+def test_composition_needs_approval_of_the_draft(page):
+    class Writer:
+        def write(self, request, context):
+            return "Olá, Sr. José! Segue a proposta."
+
+    Interpreter(page, ScriptedIO()).run(loads_program('focus textbox "Nome"'))
+    io = ScriptedIO([False, True])
+    kernel = Kernel(page, io, writer=Writer())
+    assert kernel.handle(Utterance("escreva uma saudação", COMPOSE)).reason == "declined"
+    assert value(page, "Nome") in ("", None)
+    assert kernel.handle(Utterance("escreva uma saudação", COMPOSE)).ok
+    assert value(page, "Nome") == "Olá, Sr. José! Segue a proposta."
+    assert "Segue a proposta" in io.prompts[0]
+
+
+def test_multi_step_form_with_confirmation_then_skill_replay(page, tmp_path):
+    io = ScriptedIO([True, True, False])
+    kernel = Kernel(page, io, store=SkillStore(tmp_path))
+
+    first = kernel.command(FILL.format("João Ávila", "joao@exemplo.com.br"))
+    assert first.ok and first.layer == "L1" and first.compiled
+    assert all(t.method == "semantic" for t in first.traces)
+
+    send = kernel.command("marque Aceito os termos e clique em Enviar")
+    assert send.ok and send.compiled and len(io.prompts) == 1 and "Enviar" in io.prompts[0]
+    assert status(page) == "Enviado: João Ávila <joao@exemplo.com.br>"
+
+    page.open(PAGE)
+    second = kernel.command(FILL.format("Zoë Müller", "zoe@exemplo.de"))
+    assert second.ok and second.layer == "L0" and second.skill == first.skill and not second.compiled
+    replay = kernel.command("marque Aceito os termos e clique em Enviar")
+    assert replay.ok and replay.layer == "L0" and len(io.prompts) == 2  # the skill carries the confirm
+    assert status(page) == "Enviado: Zoë Müller <zoe@exemplo.de>"
+    assert second.route_ms < 50
+
+    page.open(PAGE)
+    kernel.command(FILL.format("A", "a@b.c"))
+    declined = kernel.command("marque Aceito os termos e clique em Enviar")
+    assert not declined.ok and declined.reason == "declined" and status(page) == ""
+
+    reloaded = SkillStore(tmp_path)
+    assert set(reloaded.skills) == set(kernel.store.skills) and len(reloaded.skills) == 2
+
+
+def test_skill_repairs_itself_when_the_ui_changes(page, tmp_path):
+    kernel = Kernel(page, ScriptedIO(), store=SkillStore(tmp_path))
+    first = kernel.command(FILL.format("Ana", "ana@exemplo.com"))
+    assert first.compiled
+    page.open(PAGE + "?v=2")  # the "E-mail" field is now labelled "Seu e-mail"
+    healed = kernel.command(FILL.format("Bia", "bia@exemplo.com"))
+    assert healed.ok and healed.repaired and healed.layer == "L0+L1"
+    assert kernel.store.skills[first.skill].version == 2
+    page.open(PAGE + "?v=2")
+    again = kernel.command(FILL.format("Caio", "caio@exemplo.com"))
+    assert again.ok and again.layer == "L0" and not again.repaired
+
+
+def test_visual_only_control_goes_through_the_grounder(page):
+    class Grounder:
+        calls = 0
+
+        def ground(self, description, png, size):
+            assert png[:4] == b"\x89PNG" and "gravar" in description
+            Grounder.calls += 1
+            canvas = next(n for n in page.snapshot() if n.role == "canvas")
+            return canvas.bbox.left + 30, canvas.bbox.top + 30, 0.9
+
+    assert Kernel(page, ScriptedIO()).command("clique em gravar").reason == "no_route"
+    outcome = Kernel(page, ScriptedIO(), grounder=Grounder()).command("clique em gravar")
+    assert outcome.ok and outcome.layer == "L2v" and outcome.traces[-1].method == "pixel"
+    assert status(page) == "Gravando" and Grounder.calls == 1
+    assert "{" not in outcome.skill and Kernel(page, ScriptedIO()).store.match("clique em outra coisa", page.snapshot()) is None
+
+
+def test_policy_model_layer_and_prompt_injection_envelope(page):
+    class Policy:
+        def plan(self, request, graph):
+            node = next(n for n in graph if n.name == "Próximo")
+            return f"invoke @{node.id}", 0.9
+
+    outcome = Kernel(page, ScriptedIO(), policy=Policy()).command("vai para a próxima etapa")
+    assert outcome.ok and outcome.layer == "L2" and outcome.compiled
+    # A model that was talked into sending: the gate asks the human, whatever the model claims.
+    class Hijacked:
+        def plan(self, request, graph):
+            return 'invoke button "Enviar"', 1.0
+
+    io = ScriptedIO([False])
+    blocked = Kernel(page, io, policy=Hijacked()).command("resuma esta página")
+    assert not blocked.ok and blocked.reason == "declined" and status(page) == ""
+    locked = Interpreter(page, ScriptedIO([True])).run(
+        loads_program('invoke button "Enviar"'), envelope=Envelope(ceiling=Risk.EDIT))
+    assert locked.reason == "denied"
+
+
+def test_kill_switch_stops_before_the_next_action(page):
+    kernel = Kernel(page, ScriptedIO())
+
+    original = page.set_value
+
+    def cancel_after(node, text):
+        original(node, text)
+        kernel.cancel.cancel()
+
+    page.set_value = cancel_after
+    try:
+        run = kernel.interpreter.run(loads_program('set textbox "Nome" = "A"\nset textbox "E-mail" = "B"'))
+    finally:
+        del page.set_value
+    assert run.reason == "cancelled" and value(page, "E-mail") in ("", None)

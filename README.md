@@ -74,3 +74,17 @@ A exportação funde o adaptador com o checkpoint original sem quantização e g
 | MacBook Air M1 / outros Apple Silicon | Use o mesmo GGUF com build Metal e comece no 0.8B. Para testar MLX, exporte com `--merge-only` e tente `python -m mlx_vlm.convert --hf-path runs/gguf/merged-hf --mlx-path runs/mlx -q` numa versão de [mlx-vlm](https://github.com/Blaizzy/mlx-vlm) com Qwen3.5 visual. Meça separadamente; o suporte da conversão e a memória disponível variam. |
 
 Não há medição de desempenho nesses computadores neste repositório. Para montar o produto, a próxima etapa é conectar captura + UIA/AX, OCR ou imagem como fallback, e STT local em português (por exemplo, whisper.cpp). Para baixa latência, o executor futuro deve inserir o bloco de texto em uma operação, por colagem controlada ou num lote de eventos Unicode do `SendInput` no Windows, sem digitar tecla por tecla. Deve validar a janela e o foco antes de inserir, permitir interrupção imediata e pedir confirmação antes de ações externas como enviar uma mensagem. O pipeline oferece um modelo para testar esse desenho, não esses controles de runtime.
+
+## Runtime (esqueleto)
+
+O pacote `flyboard/` é o runtime: grafo de UI, linguagem Fly, router em camadas, executor com
+pós-condições, compilador de skills e abstração de plataforma. Hoje só o backend de navegador
+(Chromium via Playwright) foi executado; o backend Windows UIA é um desenho ainda não implementado.
+
+```bash
+pip install -e ".[test]" && playwright install chromium
+pytest tests/test_runtime_units.py tests/test_runtime_browser.py
+python -m flyboard --url tests/pages/form.html --headed
+```
+
+Arquitetura em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); plano até 30/12 em [docs/PLAN.md](docs/PLAN.md).

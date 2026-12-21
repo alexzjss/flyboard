@@ -1,0 +1,86 @@
+"""Reversibility classes, the authorisation gate and the kill switch."""
+from __future__ import annotations
+
+import re
+import threading
+import unicodedata
+from dataclasses import dataclass
+from enum import IntEnum
+
+from flyboard.core.graph import UIGraph
+
+
+class Risk(IntEnum):
+    OBSERVE = 0   # read, wait
+    NAVIGATE = 1  # focus, scroll, open, expand: nothing to undo
+    EDIT = 2      # local, undoable change
+    COMMIT = 3    # leaves the machine or cannot be undone: send, delete, pay, publish
+
+
+# Matched against accent-folded word stems of the target's name.
+COMMIT_STEMS = re.compile(
+    r"\b(?:envi|mand|exclu|delet|apag|remov|pag|compr|public|post|confirm|finaliz|conclu|submet"
+    r"|transfer|assin|format|desinstal|send|submit|delete|remove|pay|buy|purchas|publish|checkout"
+    r"|sign|uninstall|erase|discard|descart)\w*", re.IGNORECASE)
+NAVIGATE_ROLES = frozenset({"tab", "menu", "menuitem", "link", "heading", "listitem", "combobox"})
+
+
+def _fold(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
+
+
+def classify(op: str, label: str = "", role: str = "", graph: UIGraph | None = None) -> Risk:
+    """Risk of one primitive step. `label` is the resolved target's name (for `key`, the chord).
+
+    Unknown is EDIT, never less; anything not understood is COMMIT.
+    """
+    if op in {"wait", "confirm"}:
+        return Risk.OBSERVE
+    if op in {"focus", "scroll", "open"}:
+        return Risk.NAVIGATE
+    if op in {"set", "type", "toggle"}:
+        return Risk.EDIT
+    if op == "key":
+        if re.search(r"\b(?:enter|return|delete)\b", label, re.IGNORECASE):
+            focused = graph.focused if graph else None
+            plain_newline = (label.lower() in {"enter", "return"} and focused is not None
+                             and "multiline" in focused.states)
+            return Risk.EDIT if plain_newline else Risk.COMMIT
+        return Risk.EDIT
+    if op == "invoke":
+        if COMMIT_STEMS.search(_fold(label)):
+            return Risk.COMMIT
+        return Risk.NAVIGATE if role in NAVIGATE_ROLES else Risk.EDIT
+    return Risk.COMMIT
+
+
+@dataclass
+class Envelope:
+    """What one user request authorises. Derived from the utterance by the runtime, never by a model."""
+    max_risk: Risk = Risk.EDIT   # above this, each step needs explicit confirmation
+    ceiling: Risk = Risk.COMMIT  # above this, refused even with confirmation
+
+
+class Cancelled(Exception):
+    pass
+
+
+class CancelToken:
+    """Kill switch. Set from any thread (global hotkey, physical mouse move); checked before each act."""
+
+    def __init__(self) -> None:
+        self._event = threading.Event()
+
+    def cancel(self) -> None:
+        self._event.set()
+
+    def reset(self) -> None:
+        self._event.clear()
+
+    @property
+    def cancelled(self) -> bool:
+        return self._event.is_set()
+
+    def check(self) -> None:
+        if self._event.is_set():
+            raise Cancelled
