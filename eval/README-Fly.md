@@ -66,11 +66,14 @@ python -m export.gguf --adapter runs/fly-sft --output runs/fly-gguf --llama-cpp 
 
 ## Precisa do Alex
 
-Pré-requisitos: Python, Git e driver NVIDIA; colocar os arquivos exportados da rodada a medir em
-`runs/fly-gguf` na raiz do Flyboard: `flyboard-Q4_K_M.gguf`, `flyboard-Q5_K_M.gguf` e
-`mmproj-flyboard-f16.gguf`. Rodar no PowerShell, na raiz da branch do B3:
+Pré-requisitos: Python, Git, driver NVIDIA e acesso ao
+[dataset privado L9](https://www.kaggle.com/datasets/alexdejesussantana/flyboard-l9-gguf).
+A L9 Q4_K_M é o padrão para L2; Q5_K_M é apenas comparação. Rodar no PowerShell,
+na raiz da branch do B3, com a CLI Kaggle autenticada:
 
 ```powershell
+kaggle datasets download -d alexdejesussantana/flyboard-l9-gguf -p runs/fly-gguf --unzip
+if ($LASTEXITCODE -ne 0) { throw "download da L9 falhou" }
 py -3 -m venv .venv
 if (Select-String -Path pyproject.toml -Pattern '^\s*runtime\s*=' -Quiet) {
     & .\.venv\Scripts\python.exe -m pip install -e '.[runtime]'
@@ -122,18 +125,19 @@ confiança zero. O benchmark mede as propostas diretamente no executor, sem filt
 do roteador. O Writer só devolve um rascunho, sem confiança ou execução automática; o kernel
 pede aprovação explícita antes de inserir.
 
-Os perfis de [L6](../configs/holo-fly-l6-q4_k_m-calibration.json) e
-[L7](../configs/holo-fly-l7-q4_k_m-calibration.json) contêm as taxas de L2 e L2v
-ajustadas em 160 exemplos. O arquivo é de uso explícito na montagem do B6:
+Use o [perfil L9 Q4_K_M](../configs/holo-fly-l9-q4_k_m-calibration.json)
+para L2, ajustado em 160 exemplos. A seleção do modelo é feita no
+`llama-server`; a montagem do B6 deve carregar explicitamente a calibração:
 
 ```python
 from flyboard.models import HoloPolicy, load_calibrations
 
-policy_cal, _ = load_calibrations("configs/holo-fly-l7-q4_k_m-calibration.json")
+policy_cal, _ = load_calibrations("configs/holo-fly-l9-q4_k_m-calibration.json")
 policy = HoloPolicy(client, calibration=policy_cal)
 ```
 
-A L7 não passou no gate visual: mantenha L2v desligada no produto.
+A L9 é o padrão apenas para L2. Não instancie o localizador visual na montagem
+do produto; a L2v permanece desligada.
 
 Use somente com os GGUFs Q4_K_M e projetor F16 identificados pelos SHA-256 no arquivo;
 o loader lê as taxas, mas não verifica quais pesos estão no servidor. Recalibre para outros
