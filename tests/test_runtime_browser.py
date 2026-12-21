@@ -316,6 +316,46 @@ def test_named_targets_gate_drops_a_confident_pick_the_request_never_named(page)
     assert kernel("E-mail").command('ponha "Olá" em e-mail').ok and value(page, "E-mail") == "Olá"
 
 
+def test_hole_values_are_taken_out_of_the_request_by_position_not_by_replacement(page):
+    def kernel(plan, env):
+        class Policy:
+            def plan(self, request, graph):
+                ids = {n.name.replace("-", ""): n.id for n in graph if n.actions}
+                return plan.format(**ids), 0.99, env
+        io = ScriptedIO()
+        return Kernel(page, io, layers=[ModelLayer(Policy(), named_targets=True)]), io
+
+    k, io = kernel('set @{Nome} = "{{v1}}"', {"v1": "e"})  # "e" is also a letter of every label and verb
+    assert k.command('preencha Nome com "e"').ok and value(page, "Nome") == "e" and not io.prompts
+    k, io = kernel('set @{Nome} = "{{v1}}"', {"v1": "Nome"})  # the value spells the label it goes into
+    assert k.command('preencha Nome com "Nome"').ok and value(page, "Nome") == "Nome" and not io.prompts
+    k, io = kernel('set @{Nome} = "{{v1}}"\nset @{Email} = "{{v2}}"\ninvoke @{Próximo}', {"v1": "Próximo", "v2": "e"})
+    out = k.command('preencha Nome com "Próximo", E-mail com "e" e clique em Próximo')
+    assert out.ok and (value(page, "Nome"), value(page, "E-mail")) == ("Próximo", "e") and not io.prompts
+    k, _ = kernel('set @{Mensagem} = "{{v1}}"', {"v1": "Ana"})  # unquoted and said twice: which one is the value?
+    assert k.command("escreva Ana para Ana em Mensagem").reason == "no_route" and value(page, "Mensagem") == ""
+
+
+def test_an_unnamed_target_is_confirmed_before_a_click_and_never_written_to_or_learned(page):
+    def kernel(plan, answers=(), confidence=0.99):
+        class Policy:
+            def plan(self, request, graph):
+                ids = {n.name.split()[0]: n.id for n in graph if n.actions}
+                return plan.format(**ids), confidence, {}
+        io = ScriptedIO(list(answers))
+        return Kernel(page, io, layers=[ModelLayer(Policy(), named_targets=True)]), io
+
+    k, io = kernel("invoke @{Próximo}")
+    out = k.command("avance para a próxima etapa")  # declined: nothing runs
+    assert out.reason == "declined" and io.prompts == ["Acionar “Próximo”?"] and not out.traces
+    assert kernel("invoke @{Próximo}", confidence=0.8)[0].command("avance").reason == "no_route"  # not sure enough
+    assert kernel("toggle @{Nome} on")[0].command("avance").reason == "no_route"  # the verb does not fit the control
+    assert kernel('set @{Nome} = "x"')[0].command("avance").reason == "no_route"  # never a write
+    k, io = kernel("invoke @{Próximo}", [True])
+    out = k.command("avance para a próxima etapa")  # accepted: runs, and is not what the words mean next time
+    assert out.ok and not out.compiled and io.prompts == ["Acionar “Próximo”?"]
+
+
 def test_a_model_plan_that_omits_part_of_the_request_asks_first_and_never_becomes_a_skill(page):
     def kernel(text, answers=()):
         class Policy:

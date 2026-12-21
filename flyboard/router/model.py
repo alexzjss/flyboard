@@ -18,6 +18,9 @@ from flyboard.dsl import (
 )
 from flyboard.router.base import Proposal, Request
 from flyboard.router.rules import _CLICK, _FILL, _OFF, _ON, _PATTERNS, _QUOTED, _WRITE
+from flyboard.verifier import resolve
+
+ASK = 0.9  # an unnamed target is put to the user only when the model is at least this sure
 
 # A verb the request says -> the steps able to carry it out (`op`, or `op arg`).
 _SAID = tuple((re.compile(rf"(?<!\w)(?:{verbs})(?!\w)"), ops) for verbs, ops in (
@@ -44,6 +47,28 @@ def _named(selector: Selector, graph: UIGraph, spoken: str) -> bool:
     return bool(name) and "{" not in name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", spoken) is not None
 
 
+def _outside(request: str, values) -> str | None:
+    """`request` with the span of each hole value blanked, or None when a span cannot be told apart.
+
+    A value is its own quoted literal, else its only occurrence. Blanking by position keeps a value
+    such as "e" or "Nome" from erasing the same letters in the labels and verbs around it.
+    """
+    quoted = [(m.start(), m.end(), next(g for g in m.groups() if g is not None)) for m in _QUOTED.finditer(request)]
+    spans: list[tuple[int, int]] = []
+    for value in values:
+        span = next(((a, b) for a, b, text in quoted if text == value and (a, b) not in spans), None)
+        if span is None:
+            found = [m.start() for m in re.finditer(re.escape(value), request)]
+            if len(found) != 1:
+                return None
+            span = (found[0], found[0] + len(value))
+        spans.append(span)
+    chars = list(request)
+    for a, b in spans:
+        chars[a:b] = " " * (b - a)
+    return "".join(chars)
+
+
 def uncovered(request: str, program: Program, env: Mapping[str, str], graph: UIGraph) -> tuple[str, ...]:
     """What the request names and `program` leaves out: quoted values, on-screen labels, action verbs.
 
@@ -56,10 +81,7 @@ def uncovered(request: str, program: Program, env: Mapping[str, str], graph: UIG
         value = next(group for group in match.groups() if group is not None)
         if value not in written:
             missing.append(f'"{value}"')
-    spoken = _QUOTED.sub(" ", request)
-    for value in env.values():
-        spoken = spoken.replace(value, " ")
-    spoken = norm(spoken)
+    spoken = norm(_QUOTED.sub(" ", _outside(request, env.values()) or request))
     targets = set()
     for step in program.steps:
         if (sel := step.selector) and sel.kind in ("ref", "node"):
@@ -87,8 +109,8 @@ class ModelLayer:
     name = "L2"
 
     def __init__(self, model: PolicyModel, named_targets: bool = False) -> None:
-        """`named_targets`: accept only targets whose name the request says (no paraphrase), for a
-        checkpoint whose confident picks are not yet trustworthy."""
+        """`named_targets`: a target whose name the request does not say is never written to, and is
+        clicked or toggled only after the user confirms it (`Proposal.unnamed`)."""
         self.model, self.named_targets = model, named_targets
 
     def propose(self, request: Request, graph: UIGraph) -> Proposal | None:
@@ -106,13 +128,19 @@ class ModelLayer:
             rewrite(step, lambda part: used.update(holes(part)) or part)
         if not used <= env.keys() or not all(env[name] and env[name] in request.text for name in used):
             return None
-        spoken = request.text
-        for name in used:  # a value that happens to spell a label names no target
-            spoken = spoken.replace(env[name], " ")
-        if self.named_targets and not all(_named(step.selector, graph, norm(spoken)) for step in program.steps if step.selector):
+        env = {name: env[name] for name in sorted(used)}
+        spoken = _outside(request.text, env.values())  # a value that happens to spell a label names no target
+        if spoken is None:
             return None
-        env = {name: env[name] for name in used}
-        return Proposal(program, confidence, env=env, missing=uncovered(request.text, program, env, graph))
+        unnamed = [i for i, step in enumerate(program.steps)
+                   if step.selector and not _named(step.selector, graph, norm(spoken))] if self.named_targets else []
+        for index in unnamed:  # a paraphrase ("envie"): one control the verb fits, and a sure model
+            step = program.steps[index]
+            nodes = resolve(step.selector, graph, env, step.op) if step.selector.kind != "visual" else []
+            if confidence < ASK or step.op not in {"invoke", "toggle"} or len(nodes) != 1 or step.op not in nodes[0].actions:
+                return None
+        return Proposal(program, confidence, env=env, missing=uncovered(request.text, program, env, graph),
+                        unnamed=tuple(unnamed))
 
 
 class VisualLayer:

@@ -126,6 +126,10 @@ class Kernel:
             if proposal.missing and not self.io.confirm(self._partial(proposal, graph)):
                 outcome.reason = "incomplete"
                 break
+            ask = "; ".join(self._plan(proposal, graph, proposal.unnamed))
+            if ask and not proposal.missing and not self.io.confirm(f"{ask[0].upper()}{ask[1:]}?"):
+                outcome.reason = "declined"
+                break
             run = self.interpreter.run(proposal.program, proposal.env, envelope=self.envelope)
             outcome.traces += run.traces
             outcome.ok, outcome.reason = run.ok, run.reason
@@ -152,19 +156,24 @@ class Kernel:
 
     def _partial(self, proposal: Proposal, graph) -> str:
         """Ask before running a plan that leaves out something the request names."""
+        plan = self._plan(proposal, graph, range(len(proposal.program.steps)))
+        return f"O plano não cobre {', '.join(proposal.missing)}. Fazer só isto: {'; '.join(plan)}?"
+
+    def _plan(self, proposal: Proposal, graph, indexes) -> list[str]:
         plan = []
-        for step in proposal.program.steps:
+        for index in indexes:
+            step = proposal.program.steps[index]
             sel = step.selector
             node = graph.get(sel.ref) if sel and sel.kind == "ref" else None
             plan.append(self.interpreter._prompt(step, node, proposal.env).removeprefix("Confirmar: ").rstrip("?"))
-        return f"O plano não cobre {', '.join(proposal.missing)}. Fazer só isto: {'; '.join(plan)}?"
+        return plan
 
     def _learn(self, text: str, proposal: Proposal, graph, run: RunResult, outcome: Outcome) -> None:
         if proposal.skill:
             self.store.record(proposal.skill, ok=True)
             outcome.skill = proposal.skill.name
             return
-        if proposal.missing:  # half of a request must not become what the whole request means
+        if proposal.missing or proposal.unnamed:  # half a request, or a guessed target, is not what the words mean
             return
         confirmed = {t.index: t.confirmed for t in run.traces if t.confirmed}
         compiled = compile_skill(text, proposal.program, proposal.env, graph, confirmed)
@@ -186,7 +195,7 @@ class Kernel:
             outcome.attempts += decision.attempts
             if decision.proposal is None:
                 return False
-            if not decision.proposal.missing:
+            if not decision.proposal.missing and not decision.proposal.unnamed:
                 break
             skip.add(decision.proposal.layer)  # half a fix must not be saved: let the next layer try
         fix = decision.proposal

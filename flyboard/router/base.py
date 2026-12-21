@@ -26,6 +26,7 @@ class Proposal:
     env: dict[str, str] = field(default_factory=dict)
     skill: Skill | None = None     # set by L0
     missing: tuple[str, ...] = ()  # what the request names and the program leaves out (model layers)
+    unnamed: tuple[int, ...] = ()  # steps whose target the request never named: ask before running
 
 
 class Layer(Protocol):
