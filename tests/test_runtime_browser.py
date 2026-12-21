@@ -175,7 +175,7 @@ def test_kill_switch_stops_before_the_next_action(page):
 def test_skill_confirm_names_the_real_action(page):
     io = ScriptedIO([True, False])
     program = loads_program('invoke button "Próximo"\nconfirm "Ir para a próxima etapa?"\ninvoke button "Enviar"')
-    run = Interpreter(page, io).run(program)
+    Interpreter(page, io).run(program)
     assert "Enviar" in io.prompts[0]
 
 
