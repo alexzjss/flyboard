@@ -5,6 +5,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -99,22 +100,24 @@ def main():
     work = Path("/kaggle/temp")
     work.mkdir(exist_ok=True)
     output = Path("/kaggle/working")
-    adapter = work / "fly-sft"
     module("pip", "uninstall", "--yes", "torchao")
     module("pip", "install", "-e", ".[train]", "uv")
-    if source := args.resume_export:
-        if (source / "fly-sft").is_dir():
-            shutil.copytree(source / "fly-sft", adapter)
+    with tempfile.TemporaryDirectory(prefix="fly-l7-", dir=work) as directory:
+        scratch = work / directory
+        adapter = scratch / "fly-sft"
+        if source := args.resume_export:
+            if (source / "fly-sft").is_dir():
+                shutil.copytree(source / "fly-sft", adapter)
+            else:
+                shutil.unpack_archive(source / "fly-sft.zip", adapter)
+            summary = json.loads((source / "fly-run.json").read_text())
+            source_log = source / "fly-training.jsonl"
+            output_log = output / source_log.name
+            if not output_log.exists() or not source_log.samefile(output_log):
+                shutil.copyfile(source_log, output_log)
         else:
-            shutil.unpack_archive(source / "fly-sft.zip", adapter)
-        summary = json.loads((source / "fly-run.json").read_text())
-        source_log = source / "fly-training.jsonl"
-        output_log = output / source_log.name
-        if not output_log.exists() or not source_log.samefile(output_log):
-            shutil.copyfile(source_log, output_log)
-    else:
-        summary = train(work, output, adapter)
-    export_ggufs(work, output, adapter, summary, start)
+            summary = train(scratch, output, adapter)
+        export_ggufs(scratch, output, adapter, summary, start)
 
 
 if __name__ == "__main__":
