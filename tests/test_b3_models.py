@@ -140,14 +140,33 @@ def test_policy_keeps_target_id_when_field_value_does_not_fit(server):
     client, received, responses = server
     responses.append((200, "focus @n1", "stop"))
     value = "長" * MAX_POLICY_BYTES
-    graph = UIGraph({"n1": Node("n1", "textbox", "Message", value=value,
-                                actions=frozenset({"focus"}))})
-    assert HoloPolicy(client).plan("Focus Message", graph)
+    graph = UIGraph({
+        "n1": Node("n1", "textbox", "Message", value=value, actions=frozenset({"focus"})),
+        "n2": Node("n2", "textbox", "Message", value="", actions=frozenset({"focus"})),
+    })
+    assert HoloPolicy(client).plan("Focus the empty Message field", graph)
     payload = received[0][1]
     prompt = payload["messages"][1]["content"]
     assert len(prompt.encode()) <= MAX_POLICY_BYTES
-    assert json.loads(prompt)["ui_graph"] == "@n1 textbox 'Message'"
+    assert json.loads(prompt)["ui_graph"].splitlines() == [
+        "@n1 textbox 'Message' [value truncated]", "@n2 textbox 'Message'",
+    ]
     assert '"@n1"' in payload["grammar"]
+
+
+def test_policy_preserves_matching_field_contents_before_unrelated_focus(server):
+    client, received, responses = server
+    responses.append((200, "focus @two", "stop"))
+    value = "z" * 1425 + " invoice-042"
+    graph = UIGraph({
+        "one": Node("one", "textbox", "Unrelated", value="x" * 1600,
+                    states=frozenset({"focused"}), actions=frozenset({"focus"})),
+        "two": Node("two", "textbox", "Notes", value=value, actions=frozenset({"focus"})),
+    })
+    assert HoloPolicy(client).plan("Focus the field containing invoice-042", graph)
+    content = received[0][1]["messages"][1]["content"]
+    assert len(content.encode()) <= MAX_POLICY_BYTES
+    assert f"@two textbox 'Notes' ={value!r}" in json.loads(content)["ui_graph"]
 
 
 def test_grounder_and_writer_handle_their_own_contracts_and_errors(server):

@@ -87,12 +87,14 @@ def policy_tree(masked_request: str, graph: UIGraph) -> str | None:
     def line_cost(line: str) -> int:
         return len(data(ui_graph=line).encode()) - overhead
 
-    def rank(index: int) -> tuple[bool, bool, float, bool]:
+    def rank(index: int) -> tuple[bool, bool, bool, float, bool]:
         node = rows[index][0]
         name = norm(node.name)
         matched = bool(name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", query))
+        value_words = set(re.findall(r"[^\W_]+", norm(node.value or "")))
+        content_match = any(len(word) >= 3 and word in value_words for word in words)
         score = max((similarity(word, name) for word in words), default=0.0)
-        return matched, "focused" in node.states, score, bool(node.actions)
+        return matched, content_match, "focused" in node.states, score, bool(node.actions)
 
     selected = {}
     for index in sorted(range(len(rows)), key=rank, reverse=True):
@@ -100,7 +102,7 @@ def policy_tree(masked_request: str, graph: UIGraph) -> str | None:
         separator = 2 if selected else 0
         cost = line_cost(line) + separator
         if cost > budget and node.value:
-            line = serialize(UIGraph({node.id: replace(node, value=None)}))
+            line = serialize(UIGraph({node.id: replace(node, value=None)})) + " [value truncated]"
             cost = line_cost(line) + separator
         if cost <= budget:
             selected[index] = line
