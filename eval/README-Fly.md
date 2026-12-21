@@ -55,6 +55,12 @@ Para calibrar e avaliar o GGUF visual isoladamente, gere os splits retidos com
 e use `eval.fly_benchmark --data data/l2v1` com o servidor visual. A cena fixa de
 `eval.fly_architect` é uma avaliação separada. O mínimo é 80% de pontos corretos
 e 90% de `null` no sintético, mais 5/5 presentes e 2/2 ausentes na cena fixa.
+Os pesos estão no [dataset privado L2v-1](https://www.kaggle.com/datasets/alexdejesussantana/flyboard-l2v1-gguf).
+A calibração experimental `configs/holo-fly-l2v1-q4_k_m-calibration.json` vale
+somente para o GGUF visual mesclado Q4_K_M e o projetor F16 identificados pelos
+hashes no arquivo. Em CPU, o modelo acertou 191/312 pontos e retornou `null`
+em 85/88 ausências; na cena fixa, fez 5/5 e 2/2. **A L2v continua desligada**:
+o resultado sintético em alvos presentes ficou abaixo de 80%.
 
 No llama-server b13562, o experimento de servidor único usa o Holo **base**,
 `--lora texto.gguf,visual.gguf` (um único argumento) e seleciona explicitamente

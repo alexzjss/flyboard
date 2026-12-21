@@ -1,0 +1,8 @@
+{
+  "model": "Holo-3.1-0.8B Fly L2v-1 Visual Q4_K_M",
+  "model_sha256": "16e0ad5ed5915880ea34b7803933a9a29d7acd7d6fe37e02580b5523e3c83f0a",
+  "mmproj_sha256": "ff706db120cb1445da2db2761ed700d5d4e9c3d69ab7b967742badf389a56645",
+  "samples": 160,
+  "L2_rates": [null, null, null, null, null, null, null, null, null, null],
+  "L2v_rates": [null, null, null, null, null, 0.514018691588785, 0.75, 1, null, null]
+}
