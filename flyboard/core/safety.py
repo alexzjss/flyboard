@@ -7,7 +7,7 @@ import unicodedata
 from dataclasses import dataclass
 from enum import IntEnum
 
-from flyboard.core.graph import UIGraph
+from flyboard.core.graph import Node, UIGraph
 
 
 class Risk(IntEnum):
@@ -17,11 +17,20 @@ class Risk(IntEnum):
     COMMIT = 3    # leaves the machine or cannot be undone: send, delete, pay, publish
 
 
-# Matched against accent-folded word stems of the target's name.
+# Matched against accent-folded action words of the target's name.
 COMMIT_STEMS = re.compile(
-    r"\b(?:envi|mand|exclu|delet|apag|remov|pag|compr|public|post|confirm|finaliz|conclu|submet"
+    r"\b(?:(?:envi|mand|exclu|delet|apag|remov|compr|public|post|confirm|finaliz|conclu|submet"
     r"|transfer|assin|format|desinstal|send|submit|delete|remove|pay|buy|purchas|publish|checkout"
-    r"|sign|uninstall|erase|discard|descart)\w*", re.IGNORECASE)
+    r"|sign|uninstall|erase|discard|descart|revog|revok|denunci|bloque|sobrescrev|overwrite"
+    r"|redefin|wipe|destroy|destru|deploy|implant|execut|autoriza|authoriz|approv|aprov|reserv"
+    r"|encomend|doar|donat|upload|compartilh)\w*"
+    r"|(?:pag(?:ar|ue|o|amentos?)|salv(?:ar|e|a)|ban(?:ir|ish|ned)|share)\b"
+    r"|report\s+(?:abuse|spam|fraud|user|post|message)\b"
+    r"|block\s+(?:user|sender|contact|account|number)\b"
+    r"|(?:place\s+order|order\s+now)\b"
+    r"|reset(?:\s*$|\s+(?:password|account|device|data|settings|all|this)\b)"
+    r"|(?:restore|restaurar)\s+(?:backup|data|dados|system|sistema|defaults|padrao)\b)",
+    re.IGNORECASE)
 NAVIGATE_ROLES = frozenset({"tab", "menu", "menuitem", "link", "heading", "listitem", "combobox"})
 
 
@@ -41,8 +50,12 @@ def classify(op: str, label: str = "", role: str = "", graph: UIGraph | None = N
     if op in {"set", "type", "toggle"}:
         return Risk.EDIT
     if op == "key":
+        focused = graph.focused if graph else None
+        if (focused is not None and (focused.role == "button" or "invoke" in focused.actions)
+                and (label == " " or label.rsplit("+", 1)[-1].strip().lower() == "space")
+                and classify_target("invoke", focused, graph) == Risk.COMMIT):
+            return Risk.COMMIT
         if re.search(r"\b(?:enter|return|delete)\b", label, re.IGNORECASE):
-            focused = graph.focused if graph else None
             plain_newline = (label.lower() in {"enter", "return"} and focused is not None
                              and "multiline" in focused.states)
             return Risk.EDIT if plain_newline else Risk.COMMIT
@@ -52,6 +65,13 @@ def classify(op: str, label: str = "", role: str = "", graph: UIGraph | None = N
             return Risk.COMMIT
         return Risk.NAVIGATE if role in NAVIGATE_ROLES else Risk.EDIT
     return Risk.COMMIT
+
+
+def classify_target(op: str, node: Node, graph: UIGraph) -> Risk:
+    if (op == "invoke" and node.role == "button" and not node.name.strip()
+            and any(parent.role == "dialog" for parent in graph.ancestors(node))):
+        return Risk.COMMIT
+    return classify(op, node.name, node.role, graph)
 
 
 @dataclass

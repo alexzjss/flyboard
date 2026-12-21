@@ -51,7 +51,6 @@ class Decision:
     attempts: list[Attempt] = field(default_factory=list)
 
 
-# Initial values; ticket B4 recalibrates them per layer from journal outcomes.
 THRESHOLDS: Mapping[str, float] = {"L0": 0.9, "L1": 0.75, "L2": 0.6, "L2v": 0.5}
 RISK_SHIFT: Mapping[Risk, float] = {Risk.OBSERVE: -0.1, Risk.NAVIGATE: -0.1, Risk.EDIT: 0.0, Risk.COMMIT: 0.15}
 

@@ -12,7 +12,7 @@ from typing import Protocol
 
 from flyboard.core.graph import Node, UIGraph
 from flyboard.core.io import UserIO
-from flyboard.core.safety import Cancelled, CancelToken, Envelope, Risk, classify
+from flyboard.core.safety import Cancelled, CancelToken, Envelope, Risk, classify, classify_target
 from flyboard.dsl.ast import Program, Step, render
 from flyboard.dsl.parser import dump_step
 from flyboard.platform.base import ActionUnavailable, KillSwitch, Platform
@@ -55,6 +55,7 @@ class RunResult:
     traces: list[StepTrace] = field(default_factory=list)
     failed: int | None = None
     reason: str = ""
+    observations: dict[int, tuple[UIGraph, UIGraph]] = field(default_factory=dict, repr=False)
 
     @property
     def ms(self) -> float:
@@ -120,7 +121,8 @@ class Interpreter:
             began = time.perf_counter()
             try:
                 following = program.steps[index + 1] if index + 1 < len(program.steps) else None
-                graph, granted = self._step(step, env, envelope, granted, graph, trace, following, approved)
+                graph, granted = self._step(
+                    step, env, envelope, granted, graph, trace, result.observations, following, approved)
             except Cancelled:
                 trace.reason = CANCELLED
             except ActionUnavailable:
@@ -131,7 +133,8 @@ class Interpreter:
                 break
 
     def _step(self, step: Step, env, envelope: Envelope, granted: bool, graph: UIGraph,
-              trace: StepTrace, following: Step | None = None,
+              trace: StepTrace, observations: dict[int, tuple[UIGraph, UIGraph]],
+              following: Step | None = None,
               approved: Mapping[int, str] | None = None) -> tuple[UIGraph, bool]:
         self.cancel.check()
         if step.op == "confirm":
@@ -175,7 +178,7 @@ class Interpreter:
             return graph, False
 
         label = node.name if node else render((step.selector.name if step.selector else step.text) or "", env)
-        trace.risk = classify(step.op, label, node.role if node else "", graph)
+        trace.risk = classify_target(step.op, node, graph) if node else classify(step.op, label, graph=graph)
         if trace.risk > envelope.ceiling:
             trace.reason = DENIED
             return graph, False
@@ -202,10 +205,13 @@ class Interpreter:
                 eager = False
                 if verdicts and all(verdict == PASS for verdict in verdicts):
                     trace.ok = trace.verified = True
+                    observations[trace.index] = (graph, after)
                     return after, False
                 continue
             if FAIL not in verdicts:
                 trace.ok, trace.verified = True, UNKNOWN not in verdicts
+                if trace.verified:
+                    observations[trace.index] = (graph, after)
                 return after, False
             if time.perf_counter() >= deadline:
                 trace.reason = POSTCONDITION

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from flyboard.core.io import UserIO
-from flyboard.core.safety import CancelToken, Envelope, Risk, classify
+from flyboard.core.safety import CancelToken, Envelope, Risk, classify_target
 from flyboard.dsl import Program, Selector, Step, substitute
 from flyboard.executor import REPAIRABLE, Grounder, Interpreter, RunResult, StepTrace
 from flyboard.verifier import resolve
@@ -24,7 +24,8 @@ from flyboard.router import (
     RuleLayer,
     VisualLayer,
 )
-from flyboard.skills import SkillLayer, SkillStore, compile_skill, patch, rebind
+from flyboard.skills import SkillLayer, SkillStore, compile_skill, patch
+from flyboard.skills.compiler import learned_steps
 from flyboard.speech import COMMAND, COMPOSE, DICTATION, Utterance, format_dictation
 
 
@@ -174,7 +175,7 @@ class Kernel:
         for index in proposal.unnamed:
             step = proposal.program.steps[index]
             nodes = resolve(step.selector, graph, proposal.env, step.op)
-            if len(nodes) == 1 and classify(step.op, nodes[0].name, nodes[0].role, graph) > self.envelope.max_risk:
+            if len(nodes) == 1 and classify_target(step.op, nodes[0], graph) > self.envelope.max_risk:
                 risky[index] = nodes[0].id
         return risky
 
@@ -196,7 +197,7 @@ class Kernel:
         if proposal.missing or proposal.unnamed:  # half a request, or a guessed target, is not what the words mean
             return
         confirmed = {t.index: t.confirmed for t in run.traces if t.confirmed}
-        compiled = compile_skill(text, proposal.program, proposal.env, graph, confirmed)
+        compiled = compile_skill(text, proposal.program, proposal.env, graph, confirmed, observations=run.observations)
         if compiled:
             skill = self.store.add(compiled[0])
             outcome.skill, outcome.compiled = skill.name, True
@@ -235,7 +236,8 @@ class Kernel:
         by_value = {value: "{" + name + "}" for name, value in proposal.env.items()}
         mapping = {hole: by_value.get(value, value.replace("{", "{{").replace("}", "}}"))
                    for hole, value in fix.env.items()}
-        steps = rebind(fix.program.steps, mapping, graph)
+        confirmed = {t.index: t.confirmed for t in patched.traces if t.confirmed}
+        steps = learned_steps(fix.program, mapping, fix.env, graph, patched.observations, confirmed)
         new = patch(skill, index, steps) if steps else None
         if new:
             self.store.add(new)
