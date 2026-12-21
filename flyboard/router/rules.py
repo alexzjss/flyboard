@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Callable
+from dataclasses import replace
 from difflib import SequenceMatcher
 
 from flyboard.core.graph import Node, UIGraph, norm
@@ -106,15 +107,17 @@ def selector_for(node: Node, graph: UIGraph) -> Selector:
     return Selector(role=node.role, name=name, automation_id="" if unique else node.automation_id)
 
 
-def _unique_selector(node: Node, graph: UIGraph, op: str = "") -> Selector | None:
-    selector = selector_for(node, graph)
+def _unique_selector(node: Node, graph: UIGraph, op: str = "", *, within: Selector | None = None) -> Selector | None:
+    selector = replace(selector_for(node, graph), within=within)
     if resolve(selector, graph, {}, op) == [node]:
         return selector
+    if within is not None:
+        return None
     for parent in graph.ancestors(node):
         scope = selector_for(parent, graph)
         if scope.name is None and not scope.automation_id:
             continue
-        scoped = Selector(role=selector.role, name=selector.name, automation_id=selector.automation_id, within=scope)
+        scoped = replace(selector, within=scope)
         if resolve(scoped, graph, {}, op) == [node]:
             return scoped
     return None
@@ -152,7 +155,7 @@ class RuleLayer:
             return "{" + key + "}"
 
         def target(query: str, need: str, op: str,
-                   eligible: Callable[[Node], bool] = lambda _: True) -> Selector | None:
+                   eligible: Callable[[Node], bool] = lambda _: True, *, within: Selector | None = None) -> Selector | None:
             nonlocal confidence
             query = restore(query.strip())
             candidates = [
@@ -168,7 +171,7 @@ class RuleLayer:
             score, best, node = ranked[0]
             tied = len(ranked) > 1 and ranked[1][0] >= score - self.margin
             confidence = min(confidence, 0.4 if tied else best)
-            return _unique_selector(node, graph, op)
+            return _unique_selector(node, graph, op, within=within)
 
         def with_hole(fragment: str, hole: str) -> str:
             """Intent template: the request fragment with the copied value replaced by its hole."""
@@ -232,14 +235,14 @@ class RuleLayer:
                     return None
                 continue
             if kind == "select":
-                scope = None
+                scope, container = None, None
                 if match["scope"]:
                     scope = target(match["scope"], "", "", lambda n: n.role in {"list", "combobox", "menu", "group"})
                     if scope is None:
                         return None
-                    scope, = resolve(scope, graph, {})
+                    container, = resolve(scope, graph, {})
                 selector = target(match["t"], "invoke", "invoke", lambda n: n.role in _OPTION_ROLES
-                                  and (scope is None or scope in graph.ancestors(n)))
+                                  and (container is None or container in graph.ancestors(n)), within=scope)
                 if selector is None:
                     return None
                 steps.append(Step("invoke", selector, intent=intent))

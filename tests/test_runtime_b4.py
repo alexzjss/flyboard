@@ -116,6 +116,23 @@ class Desk:
         self.screen = UIGraph(nodes)
 
 
+def test_scoped_list_selection_does_not_replay_in_another_list():
+    window = Node("window", "window", "Demo")
+    favorites = control("favorites", "list", "Favorites")
+    categories = control("categories", "list", "Categories")
+    blue = control("blue", "listitem", "Blue", "favorites", "invoke")
+    desk = Desk(window, favorites, categories, blue)
+    kernel = Kernel(desk, ScriptedIO())
+    command = "select Blue in Favorites"
+    learned = kernel.command(command)
+    assert learned.compiled and desk.invoked == ["blue"]
+
+    desk.show(window, favorites, categories, replace(blue, parent="categories"))
+    replay = kernel.command(command)
+    assert not replay.ok and desk.invoked == []
+    assert kernel.store.skills[learned.skill].steps[0].selector.within == Selector(role="list", name="Favorites")
+
+
 def test_compile_scope_delta_and_variant_round_trip(tmp_path):
     window = Node("window", "window", "App")
     heading = control("heading", "heading", "Screen A")
