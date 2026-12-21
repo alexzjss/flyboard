@@ -15,8 +15,9 @@ Contract (see docs/ARCHITECTURE.md §4.1 for the reasoning):
 * Semantic actions: `invoke` -> InvokePattern / TogglePattern / SelectionItemPattern /
   ExpandCollapsePattern / LegacyIAccessible.DoDefaultAction, in that order; `set_value` ->
   ValuePattern.SetValue; `focus` -> SetFocus. Anything missing raises `ActionUnavailable`.
-* Input: `insert_text` -> one `SendInput` batch of KEYEVENTF_UNICODE events (surrogate pairs split,
-  `\n` sent as VK_RETURN). The clipboard is never touched. `press`, `click`, `scroll` -> `SendInput`.
+* Input: `insert_text` -> one `SendInput` batch of KEYEVENTF_UNICODE events (surrogate pairs split).
+  Newlines are text, never Return shortcuts. The clipboard is never touched.
+  `press`, `click`, `scroll` -> `SendInput`.
   Bboxes and clicks are in physical pixels relative to the foreground window.
 * Kill switch: WH_KEYBOARD_LL / WH_MOUSE_LL hooks; events without LLKHF_INJECTED / LLMHF_INJECTED
   are physical input and cancel the `CancelToken`. Never runs elevated; UIPI failures surface as
@@ -125,8 +126,7 @@ def _key(vk: int, up: bool = False, scan: int = 0, flags: int = 0) -> _Input:
 def _unicode_inputs(text: str) -> list[_Input]:
     batch = []
     for (unit,) in struct.iter_unpack("<H", text.replace("\r\n", "\n").encode("utf-16-le")):
-        vk, scan, flags = (0x0D, 0, 0) if unit == 10 else (0, unit, 4)
-        batch.extend((_key(vk, scan=scan, flags=flags), _key(vk, up=True, scan=scan, flags=flags)))
+        batch.extend((_key(0, scan=unit, flags=4), _key(0, up=True, scan=unit, flags=4)))
     return batch
 
 

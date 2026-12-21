@@ -18,12 +18,12 @@ def test_role_map(control_type, role):
     assert _role(control_type) == role
 
 
-def test_unicode_batch_uses_utf16_units_and_enter():
+def test_unicode_batch_uses_utf16_units_without_return_key():
     batch = _unicode_inputs("é😀\r\n")
     assert [(event.data.keyboard.vk, event.data.keyboard.scan, event.data.keyboard.flags) for event in batch] == [
         (0, 0xE9, 4), (0, 0xE9, 6),
         (0, 0xD83D, 4), (0, 0xD83D, 6), (0, 0xDE00, 4), (0, 0xDE00, 6),
-        (0x0D, 0, 0), (0x0D, 0, 2),
+        (0, 0x0A, 4), (0, 0x0A, 6),
     ]
 
 
