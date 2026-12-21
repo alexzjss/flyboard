@@ -23,6 +23,7 @@ from flyboard.models import (
     holo_kernel,
 )
 from flyboard.models.grammar import POINT_GRAMMAR, fly_grammar
+from flyboard.models.prompts import slots_for
 from flyboard.platform.browser import BrowserPlatform
 from flyboard.router.base import Request
 from flyboard.skills import SkillStore
@@ -150,6 +151,13 @@ def test_zero_count_leaves_existing_split_untouched(tmp_path):
     assert train.read_text(encoding="utf-8") == "existing training data"
     assert not (tmp_path / "calibration.jsonl").exists()
     assert (tmp_path / "test.jsonl").is_file()
+
+
+def test_literal_markers_do_not_match_inside_quoted_text():
+    assert slots_for('Preencha Nome com "digite: texto"') == (
+        "Preencha Nome com {v1}", {"v1": "digite: texto"})
+    assert slots_for('Preencha Nome com "Ana", depois digite: 東京 😀 ') == (
+        "Preencha Nome com {v1}, depois digite: {v2}", {"v1": "Ana", "v2": "東京 😀 "})
 
 
 def test_native_grammar_200_samples():
