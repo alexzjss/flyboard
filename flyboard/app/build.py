@@ -159,7 +159,9 @@ def _scenarios(product: Product, io: ScriptedIO, url: str, wav) -> list[dict]:
     platform.focus(field_node)
     d1 = kernel.dictate(text)
     typed = _text(platform, "textbox", "Nome")
-    rows.append(_row("D1 ditado", d1, d1.ok and typed == format_dictation(text), f"STT {stt}",
+    # ok = the transcript reached the field exactly; transcript accuracy is B2's WER, not judged here.
+    rows.append(_row("D1 ditado", d1, d1.ok and typed == format_dictation(text),
+                     f"STT {stt}" + (f" ({stt_ms:.0f} ms)" if stt_ms is not None else ""),
                      stt_ms=None if stt_ms is None else round(stt_ms, 1), texto=typed))
 
     # D2: multi-step form, confirmation before sending.
