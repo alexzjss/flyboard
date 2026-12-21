@@ -16,6 +16,7 @@ from flyboard.kernel import Kernel
 from flyboard.platform.base import Platform
 from flyboard.speech import COMMAND, COMPOSE, DICTATION, format_dictation
 from flyboard.speech.benchmark import (
+    GPUMemory,
     cpp_server,
     measure,
     read_pcm,
@@ -148,6 +149,23 @@ def test_wer_keeps_accents_and_number_rendering():
     assert words("AÇÂO, 12! João") == ["açâo", "12", "joão"]
     assert word_errors(words("Avó vinte"), words("Avo 20")) == 2
     assert word_errors(words("um dois três"), words("um três quatro")) == 2
+
+
+@pytest.mark.parametrize(("baseline", "peak", "requires_cpu"), [
+    (2560, 3584, False),
+    (3000, 3585, True),
+    (1500, 2525, True),
+])
+def test_vram_report_checks_stt_and_total_limits(monkeypatch, baseline, peak, requires_cpu):
+    monkeypatch.setattr(GPUMemory, "_read", lambda self: baseline)
+    gpu = GPUMemory(0)
+    gpu.peak = peak
+    assert gpu.report() == {
+        "vram_baseline_mib": baseline,
+        "vram_total_peak_mib": peak,
+        "vram_delta_peak_mib": peak - baseline,
+        "stt_requires_cpu": requires_cpu,
+    }
 
 
 @pytest.mark.slow

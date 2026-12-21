@@ -74,6 +74,15 @@ class GPUMemory:
     def _read(self) -> int:
         return int(subprocess.check_output(self.command, text=True, timeout=5).strip())
 
+    def report(self) -> dict[str, int | bool]:
+        delta = self.peak - self.baseline
+        return {
+            "vram_baseline_mib": self.baseline,
+            "vram_total_peak_mib": self.peak,
+            "vram_delta_peak_mib": delta,
+            "stt_requires_cpu": delta > 1024 or self.peak > 3584,
+        }
+
     def _sample(self) -> None:
         try:
             while not self._stop.is_set():
@@ -189,11 +198,7 @@ def main() -> None:
     else:
         with GPUMemory(args.gpu_index) as gpu:
             results = run()
-        vram = {
-            "vram_baseline_mib": gpu.baseline, "vram_total_peak_mib": gpu.peak,
-            "vram_delta_peak_mib": gpu.peak - gpu.baseline,
-            "stt_requires_cpu": gpu.peak - gpu.baseline > 1024,
-        }
+        vram = gpu.report()
     print(json.dumps({
         "platform": platform.platform(), "engine": "whisper.cpp" if args.cpp_server else "faster-whisper",
         "model": args.model.name, "device": args.device, "threads": args.threads,
