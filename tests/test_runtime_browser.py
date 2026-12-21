@@ -332,7 +332,7 @@ def test_a_model_plan_that_omits_part_of_the_request_asks_first_and_never_become
     assert uncovered("desmarque Aceito os termos", box, {}, page.snapshot()) == ("desmarque",)
     assert uncovered("marque Aceito os termos", box, {}, page.snapshot()) == ()
     mixed = loads_program('invoke checkbox "A"\ntoggle checkbox "B" off')
-    assert uncovered("marque A e desmarque B", mixed, {}, page.snapshot()) == ()
+    assert uncovered("marque A e desmarque B", mixed, {}, page.snapshot()) == ("marque",)  # a click is blind
 
     # Approved: it runs, and is not compiled.
     k, io = kernel('set @{Nome} = "{{v1}}"', [True])

@@ -22,7 +22,7 @@ from flyboard.router.rules import _CLICK, _FILL, _OFF, _ON, _PATTERNS, _QUOTED, 
 # A verb the request says -> the steps able to carry it out (`op`, or `op arg`).
 _SAID = tuple((re.compile(rf"(?<!\w)(?:{verbs})(?!\w)"), ops) for verbs, ops in (
     (_CLICK, {"invoke"}), (f"{_WRITE}|{_FILL}", {"set", "type"}),
-    (_OFF, {"toggle off", "invoke"}), (_ON, {"toggle on", "invoke"})))
+    (_OFF, {"toggle off"}), (_ON, {"toggle on"})))  # an `invoke` flips whatever the box holds
 
 
 class PolicyModel(Protocol):
@@ -75,8 +75,7 @@ def uncovered(request: str, program: Program, env: Mapping[str, str], graph: UIG
     free = [f"{step.op} {step.arg}".strip() for step in program.steps]
     for pattern, ops in _SAID:
         for verb in pattern.findall(spoken):
-            # The specific step first: an `invoke` may be what another verb needs.
-            op = next((op for op in sorted(free, key="invoke".__eq__) if op in ops), None)
+            op = next((op for op in free if op in ops), None)
             if op is None:
                 missing.append(verb)
             else:
