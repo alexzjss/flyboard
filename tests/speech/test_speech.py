@@ -221,12 +221,12 @@ def test_cpp_request_bounds_audio_context_and_disables_fallback(monkeypatch):
         assert f'name="{key}"\r\n\r\n{value}\r\n'.encode() in body
 
 
-def test_cpp_full_audio_context_uses_server_default(monkeypatch):
+def test_cpp_full_audio_context_overrides_server_default(monkeypatch):
     engine = WhisperCpp(full_audio_ctx=True)
     request = Mock(side_effect=lambda *args, **kwargs: io.BytesIO(b'{"text":" resultado "}'))
     monkeypatch.setattr(engine._http, "open", request)
     assert engine.transcribe(b"\x00" * FRAME_BYTES) == "resultado"
-    assert b'name="audio_ctx"' not in request.call_args.args[0].data
+    assert b'name="audio_ctx"\r\n\r\n0\r\n' in request.call_args.args[0].data
 
 
 def test_cpp_port_waits_for_listening_server_to_stop(monkeypatch):

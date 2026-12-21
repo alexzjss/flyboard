@@ -111,8 +111,11 @@ mesma ordem: **WER / soltura simulada → final p50 / p95 / finais ausentes (de 
 | Vosk small-pt-0.3 | CPU | Rajada | 80,57% / 1.884 ms / 2.704 ms / 15 | 35,48% / 1.427 ms / 2.483 ms / 0 |
 | Vosk small-pt-0.3 | CPU | Streaming em tempo real | 81,68% / 300 ms / 518 ms / 14 | 34,41% / 157 ms / 301 ms / 0 |
 
-As rodadas com contexto completo usaram `--full-audio-ctx`: o cliente omite
-`audio_ctx` e o servidor usa as 1.500 posições do encoder. Foram feitas em rajada
+As rodadas CPU e T4 com contexto completo usaram `--full-audio-ctx`: o benchmark
+iniciou o servidor sem `--audio-ctx` e o cliente omitia `audio_ctx`, mantendo o
+padrão do servidor (as 1.500 posições do encoder). A opção agora envia
+`audio_ctx=0` explicitamente, inclusive no diagnóstico ao conectar a um servidor
+iniciado com um limite menor. As rodadas CPU foram feitas em rajada
 para comparar com as rodadas de contexto reduzido, com quatro vCPUs por processo
 e sobreposição entre rodadas em conjuntos distintos de vCPUs.
 

@@ -113,13 +113,12 @@ class WhisperCpp:
 
     def transcribe(self, pcm: bytes) -> str:
         boundary = "flyboard-whisper"
+        audio_ctx = 0 if self._full_audio_ctx else min(1500, max(512, ceil(len(pcm) / FRAME_BYTES) + 50))
         fields = {
             "language": "pt", "temperature": "0", "temperature_inc": "0", "best_of": "1",
             "beam_size": "1", "no_context": "true", "no_timestamps": "true", "suppress_nst": "true",
-            "response_format": "json",
+            "audio_ctx": str(audio_ctx), "response_format": "json",
         }
-        if not self._full_audio_ctx:
-            fields["audio_ctx"] = str(min(1500, max(512, ceil(len(pcm) / FRAME_BYTES) + 50)))
         parts = [
             f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
             .encode("ascii")
