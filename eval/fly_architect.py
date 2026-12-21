@@ -59,8 +59,12 @@ def proposed_actions(program, graph, env):
     actions = []
     focus = graph.focused
     for step in program.steps:
-        nodes = resolve(step.selector, graph, env, step.op) if step.selector else []
-        node = nodes[0] if len(nodes) == 1 else None
+        selector = step.selector
+        if selector and selector.kind == "focused":
+            node = focus
+        else:
+            nodes = resolve(selector, graph, env, step.op) if selector else []
+            node = nodes[0] if len(nodes) == 1 else None
         if step.op == "focus":
             focus = node
         if step.op == "type" and focus:

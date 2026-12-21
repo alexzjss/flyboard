@@ -385,6 +385,15 @@ def test_architect_requires_consent_before_send(server):
     assert ordered["verifier"] and ordered["all_steps"] and ordered["passed"]
 
 
+def test_architect_resolves_focused_invoke_after_focus_step(server):
+    client, _, responses = server
+    responses.append((200, 'toggle checkbox "Aceito os termos" on\nfocus button "Enviar"\ninvoke focused', "stop"))
+    case = next(case for case in policy_cases() if case[0] == "check_then_send")
+    with SyntheticDesktop.launch() as desktop:
+        row = evaluate_policy(HoloPolicy(client), desktop, FORM.read_text(encoding="utf-8"), case)
+    assert row["verifier"] and row["all_steps"] and row["passed"]
+
+
 def test_synthetic_fill_keeps_assignment_syntax_inside_literal(monkeypatch):
     literal = 'alpha and Other with "beta"'
     monkeypatch.setattr(fly_data, "_literal", lambda rng, lang: literal)
