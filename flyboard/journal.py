@@ -24,6 +24,9 @@ class Journal:
             "attempts": [asdict(a) for a in outcome.attempts],
             "steps": [{**asdict(t), "risk": int(t.risk), "ms": round(t.ms, 2)} for t in outcome.traces],
         }
+        if not self.log_values:  # step text can hold inlined literals; keep only the operation
+            for step in row["steps"]:
+                step["source"] = step["source"].split(" ", 1)[0]
         if self.log_values:
             row["utterance"], row["env"] = utterance, env or {}
         if self.path:
