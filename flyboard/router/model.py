@@ -1,6 +1,7 @@
 """L2: a policy model that writes Fly. The llama.cpp client is ticket B3; tests use scripted doubles."""
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Protocol
 
@@ -26,7 +27,7 @@ def _named(selector: Selector, graph: UIGraph, spoken: str) -> bool:
         return True
     node = graph.get(selector.ref) if selector.kind == "ref" else None
     name = norm((node.name if node else selector.name) or "")
-    return bool(name) and "{" not in name and name in spoken
+    return bool(name) and "{" not in name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", spoken) is not None
 
 
 class ModelLayer:

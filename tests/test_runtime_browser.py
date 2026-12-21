@@ -274,6 +274,11 @@ def test_set_on_a_node_without_a_value_fails_instead_of_typing_into_the_focused_
     cell = next(n for n in page.snapshot() if n.role == "cell")
     assert Interpreter(page, ScriptedIO()).run(loads_program(f'set @{cell.id} = "novo"')).ok
     assert page.page.inner_text("#c") == "novo"
+    cell = next(n for n in page.snapshot() if n.role == "cell")
+    assert (cell.name, cell.value) == ("", "novo")  # the text is the value: the selector survives the edit
+    page.page.evaluate("document.body.insertAdjacentHTML('beforeend', '<div role=\"combobox\" contenteditable aria-label=\"Cidade\"></div>')")
+    box = next(n for n in page.snapshot() if n.role == "combobox" and n.name == "Cidade")
+    assert Interpreter(page, ScriptedIO()).run(loads_program(f'set @{box.id} = "Recife"')).ok
 
 
 def test_named_targets_gate_drops_a_confident_pick_the_request_never_named(page):
@@ -285,5 +290,6 @@ def test_named_targets_gate_drops_a_confident_pick_the_request_never_named(page)
         return Kernel(page, ScriptedIO(), layers=[ModelLayer(Policy(), named_targets=True)])
 
     assert kernel("E-mail").command('ponha "Olá" em Mensagem').reason == "no_route" and value(page, "E-mail") == ""
+    assert kernel("Nome").command('ponha "Olá" em Sobrenome').reason == "no_route"  # whole words only
     assert kernel("Nome", "Nome").command('ponha "Nome"').reason == "no_route"  # a value spelling a label names nothing
     assert kernel("E-mail").command('ponha "Olá" em e-mail').ok and value(page, "E-mail") == "Olá"
