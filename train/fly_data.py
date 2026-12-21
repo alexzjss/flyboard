@@ -33,6 +33,8 @@ L9_TARGET_MODES = ("multi_fill", "reverse_fill", "check_click", "form_extra",
                    "form_extra", "visual_scene")
 L9_REPLAY_END = 2560
 L9_TARGET_END = L9_REPLAY_END + 1120
+VISUAL_MODES = ("visual_board", "visual_control", "visual_control", "visual_board")
+VISUAL_VIEWPORTS = (*VIEWPORTS, (960, 540), (1280, 720), (768, 1024))
 
 
 def q(text: str) -> str:
@@ -122,8 +124,10 @@ def goal_holds(page, goal: dict, *, values_only: bool = False) -> bool:
         page.locator(goal["activated"]).get_attribute("data-activated") == "true")
 
 
-def make_row(platform, rng, split, mode, lang, surface, directory, name, *, l7=False):
+def make_row(platform, rng, split, mode, lang, surface, directory, name, *, l7=False, absent=None):
     page = platform.page
+    if mode == "visual_board":
+        return visual_scene(rng, lang, name, directory, platform, absent=absent, embedded=True)
     if mode == "visual_scene":
         return visual_scene(rng, lang, name, directory, platform)
     if mode in FORM_MODES:
@@ -135,15 +139,21 @@ def make_row(platform, rng, split, mode, lang, surface, directory, name, *, l7=F
             f" = {arg}" if op == "set" else f" {arg}" if arg else "") for op, field, arg in steps) or "-- abstain"
         row = policy_row(graph, request, program, goal)
         return verified_policy(platform, row, html, name)
-    render_mode = {"submit": "literal", "ground": "direct"}.get(mode, mode)
+    render_mode = {"submit": "literal", "ground": "direct",
+                   "visual_control": "absent" if absent else "direct"}.get(mode, mode)
     html, _, _, label, function, stage = render(rng, split, lang, surface, render_mode)
     page.set_content(html)
     if mode == "compose":
         request, target, criteria = typing_task(rng, lang, True)
         return {'task': "writer", 'request': request, 'prompt': data(request=request, context=""),
                     'target': target, 'criteria': criteria}
-    if mode == "ground":
-        if rng.randrange(2):
+    if mode in {"ground", "visual_control"}:
+        separate = mode == "visual_control"
+        if separate:
+            page.locator(".shell").evaluate(
+                "(el, [x,y]) => { el.style.marginLeft = x+'vw'; el.style.marginTop = y+'vh'; }",
+                [rng.randrange(0, 32), rng.randrange(0, 45)])
+        if (not separate or not absent) and rng.randrange(2):
             page.locator("#target").evaluate("""(button) => {
                 const canvas = document.createElement('canvas');
                 const {width, height} = button.getBoundingClientRect();
@@ -162,16 +172,26 @@ def make_row(platform, rng, split, mode, lang, surface, directory, name, *, l7=F
                 ctx.fillText(button.innerText.trim(), canvas.width / 2, canvas.height / 2);
                 button.replaceWith(canvas);
             }""")
-        box = page.locator("#target").bounding_box()
+        box = None if separate and absent else page.locator("#target").bounding_box()
         width, height = platform.snapshot().size
         png = Path("images") / f"{name}.png"
         (directory / png).write_bytes(platform.screenshot())
-        x, y, w, h = (box[key] for key in ("x", "y", "width", "height"))
-        absent = rng.randrange(8 if l7 else 4) == 0
-        description = ("controle Compartimento Z-999" if lang == "pt" else "Z-999 compartment control") if absent else label
-        target = "null" if absent else f'{{"x":{round((x + w/2) * 1000 / width)},"y":{round((y + h/2) * 1000 / height)}}}'
+        if not separate:
+            absent = rng.randrange(8 if l7 else 4) == 0
+        if separate:
+            description = rng.choice((label, f"controle que {function}") if lang == "pt"
+                                     else (label, f"control that {function}"))
+        else:
+            description = (("controle Compartimento Z-999" if lang == "pt" else "Z-999 compartment control")
+                           if absent else label)
+        target, bbox = "null", None
+        if not absent:
+            x, y, w, h = (box[key] for key in ("x", "y", "width", "height"))
+            bbox = [x, y, x + w, y + h]
+            target = f'{{"x":{round((x + w/2) * 1000 / width)},"y":{round((y + h/2) * 1000 / height)}}}'
         return {'task': "ground", 'request': description, 'prompt': data(description=description), 'target': target,
-                    'image': png.as_posix(), 'size': [width, height], 'bbox': None if absent else [x, y, x + w, y + h]}
+                'image': png.as_posix(), 'size': [width, height], 'bbox': bbox,
+                **({"html": html} if separate else {})}
 
     row = _policy(rng, platform.snapshot(), mode, lang, label, function, stage, l7=l7)
     return verified_policy(platform, row, html, name)
@@ -197,8 +217,8 @@ def generate(directory: Path, *, count: int, calibration_count: int, test_count:
                                       ("test", test_count, 1_000_003)):
             if count_ == 0:
                 continue
-            profile = curriculum if split == "train" else "standard"
-            modes = {"l7": L7_TRAIN_MODES, "l8": L8_TRAIN_MODES}.get(profile, MODES)
+            profile = curriculum if split == "train" or curriculum == "l2v1" else "standard"
+            modes = {"l7": L7_TRAIN_MODES, "l8": L8_TRAIN_MODES, "l2v1": VISUAL_MODES}.get(profile, MODES)
             rng = random.Random(seed + offset)
             with (directory / f"{split}.jsonl").open("w", encoding="utf-8") as stream:
                 for i in range(count_):
@@ -212,16 +232,22 @@ def generate(directory: Path, *, count: int, calibration_count: int, test_count:
                             modes, j = L9_TARGET_MODES, i - L9_REPLAY_END
                         else:
                             modes, j = ("neighbor_absent",) * 2, i - L9_TARGET_END
-                    width, height = rng.choice(VIEWPORTS)
-                    page = browser.new_page(viewport={"width": width, "height": height})
+                    visual = profile == "l2v1"
+                    width, height = rng.choice(VISUAL_VIEWPORTS if visual else VIEWPORTS)
+                    if not visual or i % 96 == 0:
+                        page = browser.new_page(viewport={"width": width, "height": height})
+                    else:
+                        page.set_viewport_size({"width": width, "height": height})
                     name = f"{split}-{i:05}"
                     mode = modes[j % len(modes)]
                     lang = ("pt", "en")[(j + j // len(modes)) % 2]
                     row = make_row(BrowserPlatform(page), rng, "train" if split == "train" else "test",
-                                   mode, lang, rng.choice(list(SURFACES)), directory, name, l7=profile != "standard")
+                                   mode, lang, rng.choice(list(SURFACES)), directory, name,
+                                   l7=profile != "standard", absent=rng.randrange(5) == 0 if visual else None)
                     stream.write(json.dumps(dict(row, split=split, id=name, mode=mode, language=lang,
                                                  viewport=[width, height]), ensure_ascii=False) + "\n")
-                    page.close()
+                    if not visual or i % 96 == 95 or i == count_ - 1:
+                        page.close()
         browser.close()
 
 
@@ -233,7 +259,7 @@ def main():
     parser.add_argument("--test-count", type=int, default=320)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--browser-path")
-    parser.add_argument("--curriculum", choices=("standard", "l7", "l8", "l9"), default="standard")
+    parser.add_argument("--curriculum", choices=("standard", "l7", "l8", "l9", "l2v1"), default="standard")
     args = parser.parse_args()
     generate(args.output, count=args.count, calibration_count=args.calibration_count,
              test_count=args.test_count, seed=args.seed, browser_path=args.browser_path, curriculum=args.curriculum)

@@ -538,7 +538,28 @@ def test_calibration_counts_false_positives_on_missing_targets():
         assert (entry["count"], entry["confidence"], entry["pass_rate"]) == (2, 0.5, 0.5)
 
 
-def test_native_grammar_200_samples():
+def test_l2v1_visual_only_splits(tmp_path):
+    generate(tmp_path, count=48, calibration_count=12, test_count=16, curriculum="l2v1")
+    fixed = FORM.read_text(encoding="utf-8")
+    for split, count in (("train", 48), ("calibration", 12), ("test", 16)):
+        rows = [json.loads(line) for line in (tmp_path / f"{split}.jsonl").read_text().splitlines()]
+        assert len(rows) == count
+        assert {row["mode"] for row in rows} == {"visual_board", "visual_control"}
+        assert {row["task"] for row in rows} == {"ground"}
+        assert {row["target"] == "null" for row in rows} == {True, False}
+        for row in rows:
+            assert row["html"] != fixed and (tmp_path / row["image"]).is_file()
+            target = json.loads(row["target"])
+            assert row["target"] == json.dumps(target, separators=(",", ":"))
+            if target is not None:
+                assert list(target) == ["x", "y"]
+                assert all(type(v) is int and 0 <= v <= 1000 for v in target.values())
+                x, y = (target[key] * dim // 1000 for key, dim in zip(("x", "y"), row["size"]))
+                left, top, right, bottom = row["bbox"]
+                assert left <= x < right and top <= y < bottom
+
+
+def test_native_grammar_200_samples(tmp_path):
     model_path = os.getenv("FLYBOARD_GRAMMAR_GGUF")
     if not model_path:
         pytest.skip("set FLYBOARD_GRAMMAR_GGUF to run 200 native constrained samples")
@@ -583,3 +604,7 @@ def test_native_grammar_200_samples():
     assert accepts(POINT_GRAMMAR, '{"x":0,"y":1000}')
     assert accepts(POINT_GRAMMAR, "null")
     assert not accepts(POINT_GRAMMAR, '{"x":-1,"y":500}')
+    generate(tmp_path, count=16, calibration_count=4, test_count=4, curriculum="l2v1")
+    for split in ("train", "calibration", "test"):
+        for line in (tmp_path / f"{split}.jsonl").read_text().splitlines():
+            assert accepts(POINT_GRAMMAR, json.loads(line)["target"])

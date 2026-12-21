@@ -12,7 +12,8 @@ from pathlib import Path
 
 LLAMA = "b13562"
 NAMES = ("flyboard-Q4_K_M.gguf", "flyboard-Q5_K_M.gguf", "mmproj-flyboard-f16.gguf")
-PROFILES = {"l7": (2560, 640), "l8": (3840, 960), "l9": (3840, 960)}
+PROFILES = {"l7": (2560, 640), "l8": (3840, 960), "l9": (3840, 960), "l2v1": (3200, 800)}
+VISUAL_ADAPTER = "flyboard-l2v1-lora-f16.gguf"
 
 
 def run(*args, **kwargs):
@@ -54,6 +55,8 @@ def train(work, output, adapter, curriculum):
     summary = {"training_seconds": training_seconds, "counts": counts, "llama_cpp": LLAMA,
                "device": torch.cuda.get_device_name(0),
                "config": json.loads((adapter / "flyboard_config.json").read_text())}
+    if curriculum == "l2v1":
+        summary["visual_only"] = True
     summary_path = output / "fly-run.json"
     summary_path.write_text(json.dumps(summary, indent=2) + "\n")
     print(f"Training time: {training_seconds}s", flush=True)
@@ -84,8 +87,18 @@ def export_ggufs(work, output, adapter, summary, start):
     run(python, convert, merged, "--outfile", output / NAMES[2], "--outtype", "f16", "--mmproj")
     for quant, name in zip(("Q4_K_M", "Q5_K_M"), NAMES[:2]):
         run(work / f"llama-{LLAMA}/llama-quantize", f16, output / name, quant)
+    names = NAMES
+    if summary.get("visual_only"):
+        text_config = work / "text-config"
+        text_config.mkdir()
+        config = json.loads((merged / "config.json").read_text())["text_config"]
+        config["architectures"] = ["Qwen3_5TextModel"]
+        (text_config / "config.json").write_text(json.dumps(config))
+        run(python, llama / "convert_lora_to_gguf.py", "--base", text_config,
+            "--outfile", output / VISUAL_ADAPTER, "--outtype", "f16", adapter)
+        names += (VISUAL_ADAPTER,)
     summary.update(total_seconds=round(time.monotonic() - start, 2), artifacts={})
-    for name in NAMES:
+    for name in names:
         path = output / name
         with path.open("rb") as stream:
             summary["artifacts"][name] = {"bytes": path.stat().st_size,

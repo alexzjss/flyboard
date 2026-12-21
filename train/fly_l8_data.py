@@ -102,7 +102,7 @@ def form(rng, mode, lang, literal):
     return html, request, steps, goal
 
 
-def visual_scene(rng, lang, name, directory, platform):
+def visual_scene(rng, lang, name, directory, platform, *, absent=None, embedded=False):
     colors = (("red", "vermelho", "#ce303b"), ("blue", "azul", "#244ac9"),
               ("green", "verde", "#1b8d55"), ("orange", "laranja", "#e58720"),
               ("purple", "roxo", "#8f38bb"))
@@ -111,23 +111,36 @@ def visual_scene(rng, lang, name, directory, platform):
     options = [(c, s) for c in colors for s in shapes]
     rng.shuffle(options)
     count = rng.randrange(3, 9)
-    absent = not rng.randrange(8)
+    if absent is None:
+        absent = not rng.randrange(8)
     viewport = platform.page.viewport_size
     width, height = viewport["width"], viewport["height"]
     bg = rng.choice(("#f8f8fc", "#e4edf4", "#252635", "#383a42"))
     columns, rows = rng.choice(((3, 3), (4, 2), (2, 4)))
     cells = rng.sample(range(columns * rows), count)
     parts = [f'<!doctype html><style>body{{background:{bg}}}i{{position:absolute}}</style>']
+    if embedded:
+        heading, tools = (("Painel de desenho", "Arquivo · Editar · Exibir") if lang == "pt"
+                          else ("Drawing board", "File · Edit · View"))
+        parts.append('<style>header{background:#202636;color:white;padding:12px;'
+                     'font:16px system-ui}small{margin-left:2em}body{margin:0}</style>'
+                     f'<header>{heading}<small>{tools}</small></header>')
     for index, (cell, (color, shape)) in enumerate(zip(cells, options, strict=False)):
         cell_w, cell_h = width // columns, height // rows
-        size = rng.randrange(30, min(cell_w, cell_h, 112))
+        size = rng.randrange(24 if embedded else 30, min(cell_w, cell_h, 128 if embedded else 112))
         x = (cell % columns) * cell_w + rng.randrange(cell_w - size)
         y = (cell // columns) * cell_h + rng.randrange(cell_h - size)
+        if embedded:
+            y = 48 + y * (height - 48 - size) // (height - size)
         parts.append(f'<i id="shape{index}" style="left:{x}px;top:{y}px;width:{size}px;height:{size}px;'
                      f'background:{color[2]};border-radius:{shape[2]};{shape[3]}"></i>')
     selected = count if absent else rng.randrange(count)
     color, shape = options[selected]
     description = f"{shape[1]} {color[1]}" if lang == "pt" else f"{color[0]} {shape[0]}"
+    if embedded:
+        description = rng.choice((description, f"controle {description} no painel", f"forma: {description}")
+                                 if lang == "pt" else
+                                 (description, f"{description} control on the board", f"shape: {description}"))
     html = "".join(parts)
     platform.page.set_content(html)
     image = f"images/{name}.png"
