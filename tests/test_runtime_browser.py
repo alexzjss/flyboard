@@ -378,6 +378,45 @@ def test_an_unnamed_target_is_confirmed_before_a_click_and_never_written_to_or_l
     assert out.ok and not out.compiled and io.prompts == ["Acionar “Próximo”?"]
 
 
+def test_an_unnamed_risky_target_is_asked_about_once_with_the_kill_switch_disarmed(page):
+    events = []
+
+    class Armed:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def __getattr__(self, name):
+            return getattr(self.inner, name)
+
+        def arm(self, active):
+            events.append(active)
+
+    class IO(ScriptedIO):
+        def confirm(self, prompt):
+            events.append("confirm")
+            return super().confirm(prompt)
+
+    class Policy:
+        def plan(self, request, graph):
+            ids = {n.name.split()[0]: n.id for n in graph if n.actions}
+            return "invoke @{Enviar}".format(**ids), 0.99, {}
+
+    def kernel(answers):
+        del events[:]
+        io = IO(list(answers))
+        return Kernel(Armed(page), io, layers=[ModelLayer(Policy(), named_targets=True)]), io
+
+    Interpreter(page, ScriptedIO()).run(loads_program('invoke button "Próximo"'))
+    k, io = kernel([False])
+    out = k.command("envie o formulário.")  # declined: one question, nothing runs
+    assert out.reason == "declined" and not out.traces
+    assert io.prompts == ["Envie o formulário? (Acionar “Enviar”)"] and events == [False, "confirm"]
+    k, io = kernel([True])
+    out = k.command("envie o formulário")  # the one approval opens both gates, and nothing is learned
+    assert out.ok and not out.compiled and io.prompts == ["Envie o formulário? (Acionar “Enviar”)"]
+    assert events == [False, "confirm", True, False]
+
+
 def test_a_model_plan_that_omits_part_of_the_request_asks_first_and_never_becomes_a_skill(page):
     def kernel(text, answers=()):
         class Policy:

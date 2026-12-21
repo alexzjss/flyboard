@@ -71,16 +71,18 @@ class Interpreter:
         self.ground_threshold = ground_threshold
 
     def run(self, program: Program, env: Mapping[str, str] | None = None, *, start: int = 0,
-            envelope: Envelope | None = None, granted: bool = False) -> RunResult:
+            envelope: Envelope | None = None, granted: bool = False,
+            approved: Mapping[int, str] | None = None) -> RunResult:
         """Run steps from `start`. Stops at the first failure; nothing is retried here.
 
         `granted` carries a confirmation the user already gave for the step at `start`.
+        `approved` maps a step index to the control name the user already approved it for.
         """
         env, envelope = env or {}, envelope or Envelope()
         result = RunResult(ok=True)
         self._arm(True)
         try:
-            self._run(program, env, start, envelope, granted, result)
+            self._run(program, env, start, envelope, granted, result, approved or {})
         finally:
             self._arm(False)
         return result
@@ -97,7 +99,7 @@ class Interpreter:
             self._arm(True)
 
     def _run(self, program: Program, env, start: int, envelope: Envelope, granted: bool,
-             result: RunResult) -> None:
+             result: RunResult, approved: Mapping[int, str]) -> None:
         graph = self.platform.snapshot()
         target = graph.focused  # refuse the whole program before its first step acts
         for index in range(start, len(program.steps)):
@@ -118,7 +120,7 @@ class Interpreter:
             began = time.perf_counter()
             try:
                 following = program.steps[index + 1] if index + 1 < len(program.steps) else None
-                graph, granted = self._step(step, env, envelope, granted, graph, trace, following)
+                graph, granted = self._step(step, env, envelope, granted, graph, trace, following, approved)
             except Cancelled:
                 trace.reason = CANCELLED
             except ActionUnavailable:
@@ -129,7 +131,8 @@ class Interpreter:
                 break
 
     def _step(self, step: Step, env, envelope: Envelope, granted: bool, graph: UIGraph,
-              trace: StepTrace, following: Step | None = None) -> tuple[UIGraph, bool]:
+              trace: StepTrace, following: Step | None = None,
+              approved: Mapping[int, str] | None = None) -> tuple[UIGraph, bool]:
         self.cancel.check()
         if step.op == "confirm":
             # The skill's wording is untrusted: always name the action this approval unlocks.
@@ -176,7 +179,8 @@ class Interpreter:
         if trace.risk > envelope.ceiling:
             trace.reason = DENIED
             return graph, False
-        if trace.risk > envelope.max_risk and not granted:
+        named = node is not None and (approved or {}).get(trace.index) == node.name  # asked with its target shown
+        if trace.risk > envelope.max_risk and not granted and not named:
             prompt = self._prompt(step, node, env)
             if not self._confirm(prompt):
                 trace.reason = DECLINED

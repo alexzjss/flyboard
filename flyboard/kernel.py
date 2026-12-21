@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from flyboard.core.io import UserIO
-from flyboard.core.safety import CancelToken, Envelope, Risk
+from flyboard.core.safety import CancelToken, Envelope, Risk, classify
 from flyboard.dsl import Program, Selector, Step, substitute
 from flyboard.executor import REPAIRABLE, Grounder, Interpreter, RunResult, StepTrace
 from flyboard.verifier import resolve
@@ -127,11 +127,19 @@ class Kernel:
             if proposal.missing and not self.io.confirm(self._partial(proposal, graph)):
                 outcome.reason = "incomplete"
                 break
-            ask = "; ".join(self._plan(proposal, graph, proposal.unnamed))
-            if ask and not proposal.missing and not self.io.confirm(f"{ask[0].upper()}{ask[1:]}?"):
-                outcome.reason = "declined"
-                break
-            run = self.interpreter.run(proposal.program, proposal.env, envelope=self.envelope)
+            approved = {}
+            if proposal.unnamed and not proposal.missing:
+                approved = self._risky(proposal, graph)
+                ask = "; ".join(self._plan(proposal, graph, proposal.unnamed))
+                ask = ask[0].upper() + ask[1:]
+                said = text.strip().rstrip(".!?")
+                # One question for both gates: what was asked, and the control it would press.
+                prompt = f"{said[:1].upper()}{said[1:]}? ({ask})" if approved else f"{ask}?"
+                self.interpreter._arm(False)  # the user may reach for the mouse to answer
+                if not self.io.confirm(prompt):
+                    outcome.reason = "declined"
+                    break
+            run = self.interpreter.run(proposal.program, proposal.env, envelope=self.envelope, approved=approved)
             outcome.traces += run.traces
             outcome.ok, outcome.reason = run.ok, run.reason
             if run.ok:
@@ -159,6 +167,16 @@ class Kernel:
         """Ask before running a plan that leaves out something the request names."""
         plan = self._plan(proposal, graph, range(len(proposal.program.steps)))
         return f"O plano não cobre {', '.join(proposal.missing)}. Fazer só isto: {'; '.join(plan)}?"
+
+    def _risky(self, proposal: Proposal, graph) -> dict[int, str]:
+        """The unnamed steps the executor would ask about again, with the control each one names."""
+        risky = {}
+        for index in proposal.unnamed:
+            step = proposal.program.steps[index]
+            nodes = resolve(step.selector, graph, proposal.env, step.op)
+            if len(nodes) == 1 and classify(step.op, nodes[0].name, nodes[0].role, graph) > self.envelope.max_risk:
+                risky[index] = nodes[0].name
+        return risky
 
     def _plan(self, proposal: Proposal, graph, indexes) -> list[str]:
         plan = []

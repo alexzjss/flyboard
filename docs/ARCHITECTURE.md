@@ -276,7 +276,10 @@ aparecer no pedido, fora das lacunas. Os valores são retirados do pedido pela p
 ambígua, a camada se abstém. Um alvo não nomeado, em pedido sem verbo explícito de clique/marcação, ("envie" → botão "Enviar") só é aceito para
 `invoke`/`toggle`, com um único controle compatível e confiança ≥ 0,9: o kernel pergunta antes de
 agir ("Acionar “Enviar”?"); recusado, termina com `declined`; aceito, executa e **não compila
-skill**. Escrita em campo não nomeado é sempre recusada.
+skill**. Se o alvo também é de risco (enviar, apagar), há uma única pergunta que mostra o pedido e
+o alvo ("Envie o formulário? (Acionar “Enviar”)") e vale para os dois portões; o executor só a
+aceita se o controle resolvido na hora ainda tiver o nome mostrado. O kill switch fica desarmado
+enquanto a pergunta está aberta. Escrita em campo não nomeado é sempre recusada.
 
 **Cobertura.** Um programa válido e verificado pode fazer só metade do pedido (o Holo L6 devolveu
 só a marcação para "marque Aceito os termos e clique em Enviar"); a pós-condição não vê o que não
