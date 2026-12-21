@@ -73,7 +73,9 @@ def test_edge_multiline_dictation_replaces_selection_without_touching_clipboard(
     before = desktop.snapshot().focused
     assert "multiline" in before.states
     textarea = page.locator("#msg")
+    eventually(lambda: textarea.evaluate("(element) => document.activeElement === element"))
     textarea.evaluate("(element) => element.setSelectionRange(1, 2)")
+    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
     sequence = ctypes.WinDLL("user32").GetClipboardSequenceNumber
     sequence.restype = ctypes.c_uint32
     clipboard = sequence()
