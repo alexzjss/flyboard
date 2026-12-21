@@ -133,6 +133,12 @@ def test_a_repair_that_acted_and_then_failed_is_not_followed_by_a_retry_from_scr
     assert not out.ok and out.layer == "L0" and value(page, "Seu e-mail") == ""
 
 
+def test_a_field_whose_name_only_contains_the_asked_one_is_not_written(page, tmp_path):
+    kernel = Kernel(page, ScriptedIO(), store=SkillStore(tmp_path))
+    out = kernel.command('preencha Sobrenome com "Silva"')
+    assert not out.ok and value(page, "Nome") == ""
+
+
 def test_visual_only_control_goes_through_the_grounder(page):
     class Grounder:
         calls = 0

@@ -49,7 +49,9 @@ def similarity(query: str, name: str) -> float:
     q, n = _fold(query), _fold(name)
     if q == n:
         return 0.95
-    if len(q) >= 3 and (q in n or n in q):
+    # Whole words only: "Sobrenome" must not pick the field "Nome".
+    short, long = sorted((q, n), key=len)
+    if len(q) >= 3 and re.search(rf"(?<!\w){re.escape(short)}(?!\w)", long):
         return 0.8
     return 0.8 * SequenceMatcher(None, q, n).ratio()
 
