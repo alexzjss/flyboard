@@ -48,25 +48,19 @@ def _named(selector: Selector, graph: UIGraph, spoken: str) -> bool:
 
 
 def _outside(request: str, values) -> str | None:
-    """`request` with the span of each hole value blanked, or None when a span cannot be told apart.
+    """`request` with every quoted literal and hole value blanked, or None when a value has no one place.
 
-    A value is its own quoted literal, else its only occurrence. Blanking by position keeps a value
+    An unquoted value is its only occurrence outside the quotes. Blanking by position keeps a value
     such as "e" or "Nome" from erasing the same letters in the labels and verbs around it.
     """
-    quoted = [(m.start(), m.end(), next(g for g in m.groups() if g is not None)) for m in _QUOTED.finditer(request)]
-    spans: list[tuple[int, int]] = []
-    for value in values:
-        span = next(((a, b) for a, b, text in quoted if text == value and (a, b) not in spans), None)
-        if span is None:
-            found = [m.start() for m in re.finditer(re.escape(value), request)]
-            if len(found) != 1:
-                return None
-            span = (found[0], found[0] + len(value))
-        spans.append(span)
-    chars = list(request)
-    for a, b in spans:
-        chars[a:b] = " " * (b - a)
-    return "".join(chars)
+    quoted = [next(g for g in m.groups() if g is not None) for m in _QUOTED.finditer(request)]
+    text = _QUOTED.sub(lambda m: " " * len(m.group()), request)
+    for value in set(values) - set(quoted):
+        found = [m.start() for m in re.finditer(re.escape(value), text)]
+        if len(found) != 1:
+            return None
+        text = text[:found[0]] + " " * len(value) + text[found[0] + len(value):]
+    return text
 
 
 def uncovered(request: str, program: Program, env: Mapping[str, str], graph: UIGraph) -> tuple[str, ...]:
@@ -130,14 +124,16 @@ class ModelLayer:
             return None
         env = {name: env[name] for name in sorted(used)}
         spoken = _outside(request.text, env.values())  # a value that happens to spell a label names no target
-        if spoken is None:
+        if self.named_targets and spoken is None:
             return None
         unnamed = [i for i, step in enumerate(program.steps)
                    if step.selector and not _named(step.selector, graph, norm(spoken))] if self.named_targets else []
         for index in unnamed:  # a paraphrase ("envie"): one control the verb fits, and a sure model
             step = program.steps[index]
             nodes = resolve(step.selector, graph, env, step.op) if step.selector.kind != "visual" else []
-            if confidence < ASK or step.op not in {"invoke", "toggle"} or len(nodes) != 1 or step.op not in nodes[0].actions:
+            verbs = _CLICK if step.op == "invoke" else f"{_ON}|{_OFF}"  # "clique em X" names X: not this control
+            if confidence < ASK or step.op not in {"invoke", "toggle"} or len(nodes) != 1 \
+                    or step.op not in nodes[0].actions or re.search(rf"(?<!\w)(?:{verbs})(?!\w)", norm(spoken)):
                 return None
         return Proposal(program, confidence, env=env, missing=uncovered(request.text, program, env, graph),
                         unnamed=tuple(unnamed))

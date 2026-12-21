@@ -273,7 +273,7 @@ Um modelo não consegue, por construção, escolher o texto que será digitado.
 `ModelLayer(model, named_targets=True)` aplica a mesma ideia aos alvos: o nome de cada alvo tem de
 aparecer no pedido, fora das lacunas. Os valores são retirados do pedido pela posição de cada lacuna
 (o literal entre aspas, ou a única ocorrência), nunca por substituição global; se a posição é
-ambígua, a camada se abstém. Um alvo não nomeado ("envie" → botão "Enviar") só é aceito para
+ambígua, a camada se abstém. Um alvo não nomeado, em pedido sem verbo explícito de clique/marcação, ("envie" → botão "Enviar") só é aceito para
 `invoke`/`toggle`, com um único controle compatível e confiança ≥ 0,9: o kernel pergunta antes de
 agir ("Acionar “Enviar”?"); recusado, termina com `declined`; aceito, executa e **não compila
 skill**. Escrita em campo não nomeado é sempre recusada.
