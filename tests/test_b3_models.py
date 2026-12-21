@@ -387,6 +387,19 @@ def test_compact_slots_require_editable_field_not_action():
         'Nome: {v1}, Ações: "Salvar"', {"v1": "Ana"})
 
 
+def test_compact_slots_fold_field_labels_without_changing_values():
+    graph = UIGraph({
+        "n1": Node("n1", "textbox", "Nome", actions=frozenset({"set_value"})),
+        "n2": Node("n2", "textbox", "E-mail", actions=frozenset({"set_value"})),
+        "n3": Node("n3", "textbox", "Endereço", actions=frozenset({"set_value"})),
+    })
+    request = 'Nome: "Ana", Email: "ana@example.com", ENDERECO: "São Paulo"'
+    assert slots_for(request, graph) == (
+        "Nome: {v1}, Email: {v2}, ENDERECO: {v3}",
+        {"v1": "Ana", "v2": "ana@example.com", "v3": "São Paulo"},
+    )
+
+
 def test_bare_value_uses_first_separator_and_preserves_following_action():
     assert slots_for("preencha Nome com Ana com acento") == (
         "preencha Nome com {v1}", {"v1": "Ana com acento"})

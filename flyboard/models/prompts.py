@@ -9,7 +9,7 @@ from PIL import Image, UnidentifiedImageError
 
 from flyboard.core.graph import UIGraph, norm
 from flyboard.perception import serialize
-from flyboard.router.rules import _CLICK, _OFF, _ON, similarity
+from flyboard.router.rules import _CLICK, _OFF, _ON, _fold, similarity
 
 MAX_IMAGE_EDGE = 640
 MAX_SLOTS = 8
@@ -70,7 +70,8 @@ def slots_for(request: str, graph: UIGraph | None = None) -> tuple[str, dict[str
             return False
         if graph is None:
             return True
-        return any(norm(node.name) == norm(match["label"]) and "set_value" in node.actions for node in graph)
+        label = _fold(match["label"]).replace("-", "")
+        return any("set_value" in node.actions and _fold(node.name).replace("-", "") == label for node in graph)
 
     parts = []
     end = 0
