@@ -48,19 +48,25 @@ def _named(selector: Selector, graph: UIGraph, spoken: str) -> bool:
 
 
 def _outside(request: str, values) -> str | None:
-    """`request` with every quoted literal and hole value blanked, or None when a value has no one place.
+    """`request` with the span of each hole value blanked, or None when a value has no one place.
 
-    An unquoted value is its only occurrence outside the quotes. Blanking by position keeps a value
-    such as "e" or "Nome" from erasing the same letters in the labels and verbs around it.
+    A value is every quoted literal that spells it, else its only occurrence outside the quotes.
+    Blanking by position keeps a value such as "e" or "Nome" from erasing the same letters in the
+    labels and verbs around it.
     """
-    quoted = [next(g for g in m.groups() if g is not None) for m in _QUOTED.finditer(request)]
-    text = _QUOTED.sub(lambda m: " " * len(m.group()), request)
-    for value in set(values) - set(quoted):
-        found = [m.start() for m in re.finditer(re.escape(value), text)]
+    values = set(values)
+    quoted = [(m.start(), m.end(), next(g for g in m.groups() if g is not None)) for m in _QUOTED.finditer(request)]
+    spans = [(a, b) for a, b, text in quoted if text in values]
+    bare = _QUOTED.sub(lambda m: " " * len(m.group()), request)
+    for value in values - {text for _, _, text in quoted}:
+        found = [m.start() for m in re.finditer(re.escape(value), bare)]
         if len(found) != 1:
             return None
-        text = text[:found[0]] + " " * len(value) + text[found[0] + len(value):]
-    return text
+        spans.append((found[0], found[0] + len(value)))
+    chars = list(request)
+    for a, b in spans:
+        chars[a:b] = " " * (b - a)
+    return "".join(chars)
 
 
 def uncovered(request: str, program: Program, env: Mapping[str, str], graph: UIGraph) -> tuple[str, ...]:
@@ -70,17 +76,20 @@ def uncovered(request: str, program: Program, env: Mapping[str, str], graph: UIG
     written, every named control is a target and every verb has a step of its own.
     """
     missing: list[str] = []
-    written = {render(step.text, env) for step in program.steps if step.text is not None}
-    for match in _QUOTED.finditer(request):
-        value = next(group for group in match.groups() if group is not None)
-        if value not in written:
-            missing.append(f'"{value}"')
-    spoken = norm(_QUOTED.sub(" ", _outside(request, env.values()) or request))
     targets = set()
     for step in program.steps:
         if (sel := step.selector) and sel.kind in ("ref", "node"):
             node = graph.get(sel.ref) if sel.kind == "ref" else None
             targets.add(norm(node.name if node else render(sel.name or "", env)))
+    written = {render(step.text, env) for step in program.steps if step.text is not None}
+    bare = norm(_QUOTED.sub(" ", request))
+    for match in _QUOTED.finditer(request):
+        value = next(group for group in match.groups() if group is not None)
+        # A quoted label names a target (`ponha Ana em "Nome"`) unless the label is also said bare.
+        label = norm(value) in targets and not re.search(rf"(?<!\w){re.escape(norm(value))}(?!\w)", bare)
+        if value not in written and not label:
+            missing.append(f'"{value}"')
+    spoken = norm(_outside(request, env.values()) or _QUOTED.sub(" ", request))
     labels = {norm(node.name): node.name for node in graph if node.actions and len(node.name.strip()) > 1}
     for key in sorted(labels, key=len, reverse=True):  # longest first: "Nome completo" before "Nome"
         said = re.compile(rf"(?<!\w){re.escape(key)}(?!\w)")

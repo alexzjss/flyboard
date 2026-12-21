@@ -329,12 +329,17 @@ def test_hole_values_are_taken_out_of_the_request_by_position_not_by_replacement
     assert k.command('preencha Nome com "e"').ok and value(page, "Nome") == "e" and not io.prompts
     k, io = kernel('set @{Nome} = "{{v1}}"', {"v1": "Nome"})  # the value spells the label it goes into
     assert k.command('preencha Nome com "Nome"').ok and value(page, "Nome") == "Nome" and not io.prompts
+    k, io = kernel('set @{Nome} = "{{v1}}"\nset @{Email} = "{{v2}}"', {"v1": "Ana Maria", "v2": "Maria"})
+    assert k.command('ponha Ana Maria em "Nome" e "Maria" em E-mail').ok and not io.prompts  # a quoted label is a name
+    assert (value(page, "Nome"), value(page, "E-mail")) == ("Ana Maria", "Maria")
+    k, io = kernel('focus @{Nome}', {})  # said bare and quoted: the quoted one is a value, and it is left out
+    assert k.command('preencha Nome com "Nome"').reason == "incomplete"
     # One hole written twice: neither quoted "Próximo" names the button, so the click is asked about.
     k, io = kernel('set @{Nome} = "{{v1}}"\nset @{Email} = "{{v1}}"\ninvoke @{Próximo}', {"v1": "Próximo"})
     assert k.command('ponha "Próximo" em Nome e "Próximo" em E-mail').reason == "declined"
-    assert io.prompts == ["Acionar “Próximo”?"] and value(page, "Nome") == "Nome"
+    assert io.prompts == ["Acionar “Próximo”?"] and value(page, "Nome") == "Ana Maria"
     k, _ = kernel('set @{Nome} = "{{v1}}"', {"v1": "Ana"})  # unquoted and said twice: which one is the value?
-    assert k.command("escreva Ana para Ana em Nome").reason == "no_route" and value(page, "Nome") == "Nome"
+    assert k.command("escreva Ana para Ana em Nome").reason == "no_route" and value(page, "Nome") == "Ana Maria"
 
     class Policy:
         def plan(self, request, graph):

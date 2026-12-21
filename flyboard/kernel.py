@@ -165,7 +165,7 @@ class Kernel:
         for index in indexes:
             step = proposal.program.steps[index]
             sel = step.selector
-            nodes = resolve(sel, graph, proposal.env, step.op) if sel and sel.kind != "visual" else []
+            nodes = resolve(sel, graph, proposal.env, step.op) if sel and sel.kind not in ("visual", "focused") else []
             node = nodes[0] if len(nodes) == 1 else None
             plan.append(self.interpreter._prompt(step, node, proposal.env).removeprefix("Confirmar: ").rstrip("?"))
         return plan
