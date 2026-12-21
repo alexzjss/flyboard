@@ -10,15 +10,21 @@ from flyboard.core.graph import UIGraph
 from flyboard.dsl import Skill, dumps, errors, loads
 from flyboard.dsl.ast import _HOLE
 from flyboard.router.base import Proposal, Request
-from flyboard.router.rules import _SPLIT, _VERBS
+from flyboard.router.rules import _FILL, _PAIR, _PAIR_SPLIT, _SPLIT, _VERBS
 from flyboard.verifier import resolve
 
 _VERB = re.compile(rf"(?:{_VERBS})\b", re.IGNORECASE)
 
 
-def _swallowed(value: str) -> bool:
-    """The slot captured a further command clause ("... e clique em X"): a different request."""
-    return any(_VERB.match(value, found.end()) for found in _SPLIT.finditer(value))
+_FILL_VERB = re.compile(rf"(?:{_FILL})\b", re.IGNORECASE)
+
+
+def _swallowed(value: str, fill: bool) -> bool:
+    """The slot captured more than a value, as L1 reads the request: a further command clause
+    ("... e clique em X") or, in a fill request, a further assignment ("..., E-mail com x")."""
+    if any(_VERB.match(value, found.end()) for found in _SPLIT.finditer(value)):
+        return True
+    return fill and any(_PAIR.fullmatch(piece) for piece in _PAIR_SPLIT.split(value)[2::2])
 
 
 def trigger_regex(trigger: str) -> re.Pattern:
@@ -91,6 +97,7 @@ class SkillStore:
 
     def match(self, utterance: str, graph: UIGraph) -> tuple[Skill, dict[str, str]] | None:
         text = utterance.strip()
+        fill = bool(_FILL_VERB.match(text))
         for name, skill in self.skills.items():
             if self.stats[name]["streak"] >= self.max_streak:
                 continue
@@ -98,7 +105,7 @@ class SkillStore:
                 continue
             for pattern in self._patterns[name]:
                 found = pattern.fullmatch(text)
-                if found and not any(map(_swallowed, found.groupdict().values())):
+                if found and not any(_swallowed(value, fill) for value in found.groupdict().values()):
                     return skill, found.groupdict()
         return None
 

@@ -32,6 +32,7 @@ _PATTERNS = (
     ("type", re.compile(rf"(?:{_WRITE})\s+(?P<v>.+)", re.IGNORECASE)),
 )
 _PAIR = re.compile(rf"{_FIELD}(?P<t>.+?)\s+(?:com|with|to|como)\s+(?P<v>.+)", re.IGNORECASE)
+_PAIR_SPLIT = re.compile(r"(\s*,\s*(?:e\s+|and\s+)?|\s+(?:e|and)\s+)", re.IGNORECASE)
 _QUOTED = re.compile(r'"([^"]*)"|“([^”]*)”|\'([^\']*)\'')
 _NEED = {"click": "invoke", "write": "set_value", "fill": "set_value", "on": "toggle", "off": "toggle"}
 
@@ -143,7 +144,7 @@ class RuleLayer:
     @staticmethod
     def _pairs(text: str) -> list[tuple[str, str]]:
         pairs: list[tuple[str, str]] = []
-        parts = re.split(r"(\s*,\s*(?:e\s+|and\s+)?|\s+(?:e|and)\s+)", text)
+        parts = _PAIR_SPLIT.split(text)
         for index in range(0, len(parts), 2):
             if match := _PAIR.fullmatch(parts[index]):
                 pairs.append((match["t"], match["v"]))
