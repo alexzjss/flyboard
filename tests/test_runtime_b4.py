@@ -80,6 +80,7 @@ def test_fixed_bilingual_corpus():
 def test_relative_navigation_and_ambiguous_list_options():
     layer = RuleLayer()
     assert layer.propose(Request("next"), graph()).program.steps[0].text == "tab"
+    assert layer.propose(Request("next!"), graph()).program.steps[0].text == "tab"
     assert layer.propose(Request("previous"), graph()).program.steps[0].text == "shift+tab"
     screen = graph(
         control("a", "list", "Favorites"), control("b", "list", "Categories"),
@@ -231,8 +232,30 @@ def test_skill_replay_preserves_raw_slots():
     phrase = "Zoë  Mu\u0308ller — 東京 😀 {literal}"
     outcome = kernel.command(f'please escreva "{phrase}" em Nome')
     assert outcome.ok and outcome.layer == "L0" and desk.screen.get("name").value == phrase
+    with_clause = f"{phrase}; selecione Azul!"
+    outcome = kernel.command(f'please escreva "{with_clause}" em Nome')
+    assert outcome.ok and outcome.layer == "L0" and desk.screen.get("name").value == with_clause
     for skill in kernel.store.skills.values():
         assert loads(dumps(skill)) == [skill]
+
+
+def test_literal_slot_punctuation_and_following_b4_commands():
+    window = Node("window", "window", "Demo")
+    store = SkillStore()
+    store.add(Skill("write", params=("text",), triggers=("digite {text}",),
+                    scope=Selector(role="window", name="Demo"), steps=(Step("type", text="{text}"),)))
+    assert store.match("digite Olá!", graph(window))[1] == {"text": "Olá!"}
+    assert store.match("digite Olá e selecione Azul", graph(window)) is None
+
+
+def test_courtesy_fallback_preserves_captured_suffix():
+    screen = corpus_graph(False)
+    store = SkillStore()
+    store.add(Skill("fill", params=("text",), triggers=("fill Name with {text}",),
+                    steps=(Step("set", Selector(role="textbox", name="Name"), text="{text}"),)))
+    store.add(Skill("save", triggers=("click Save",), steps=(Step("invoke", Selector(role="button", name="Save")),)))
+    assert store.match("please fill Name with Yes please", screen)[1] == {"text": "Yes please"}
+    assert store.match("please click Save please", screen)[0].name == "save"
 
 
 def test_overlapping_scopes_do_not_replay_first_match():

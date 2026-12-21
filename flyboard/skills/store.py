@@ -176,10 +176,14 @@ class SkillStore:
         exact = matches(text, False)
         if exact:
             return exact[0] if len(exact) == 1 else None
-        spoken = _COURTESY_SUFFIX.sub("", _COURTESY_PREFIX.sub("", text))
+        spoken = _COURTESY_PREFIX.sub("", text)
         relaxed = matches(spoken, True)
-        if not relaxed and spoken.rstrip(".!") != spoken:
-            relaxed = matches(spoken.rstrip(".!"), True, literal_only=True)
+        if not relaxed:
+            literal = _COURTESY_SUFFIX.sub("", spoken)
+            if literal != spoken:
+                relaxed = matches(literal, True, literal_only=True)
+            if not relaxed and literal.rstrip(".!") != literal:
+                relaxed = matches(literal.rstrip(".!"), True, literal_only=True)
         return relaxed[0] if len(relaxed) == 1 else None
 
 
