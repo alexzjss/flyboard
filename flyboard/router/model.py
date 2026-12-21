@@ -1,7 +1,6 @@
 """L2: a policy model that writes Fly. The llama.cpp client is ticket B3; tests use scripted doubles."""
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from typing import Protocol
 
@@ -15,14 +14,10 @@ class PolicyModel(Protocol):
     def plan(self, request: str, graph: UIGraph) -> tuple[str, float] | tuple[str, float, Mapping[str, str]] | None:
         """Fly program text (targets as `@id` of `graph`), its confidence and, optionally, hole values.
 
-        Hole values are copies of spans of `request` (raw, or as written inside a JSON string there);
-        `ModelLayer` drops the proposal otherwise, so a model can never author the text it types.
+        Hole values are verbatim spans of `request`; `ModelLayer` drops the proposal otherwise, so a
+        model can never author the text it types and a learned skill replays the same raw span.
         """
         ...
-
-
-def _copied(value: str, request: str) -> bool:
-    return value in request or json.dumps(value, ensure_ascii=False)[1:-1] in request
 
 
 class ModelLayer:
@@ -44,7 +39,7 @@ class ModelLayer:
         used: set[str] = set()
         for step in program.steps:
             rewrite(step, lambda part: used.update(holes(part)) or part)
-        if not used <= env.keys() or not all(_copied(env[name], request.text) for name in used):
+        if not used <= env.keys() or not all(env[name] in request.text for name in used):
             return None
         return Proposal(program, confidence, env={name: env[name] for name in used})
 

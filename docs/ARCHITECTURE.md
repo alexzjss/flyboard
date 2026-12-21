@@ -268,8 +268,8 @@ Camadas em ordem de custo; a primeira que propõe com confiança suficiente venc
 
 `PolicyModel.plan(request, graph)` devolve `(texto Fly, confiança)` ou `(texto Fly, confiança, lacunas)`.
 `ModelLayer` só aceita a proposta se toda lacuna usada tiver valor e esse valor for cópia de um
-trecho do pedido (literal, ou como escrito dentro de uma string JSON do pedido). Um modelo não
-consegue, por construção, escolher o texto que será digitado.
+trecho literal do pedido, sem decodificar escapes (a skill aprendida repete o mesmo trecho cru).
+Um modelo não consegue, por construção, escolher o texto que será digitado.
 
 **Confiança** é uma estimativa de P(verificador passa), não um logit. Aceita-se quando
 `confidence >= threshold[layer] + risk_shift[risk]`:

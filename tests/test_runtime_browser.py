@@ -217,6 +217,8 @@ def test_policy_holes_are_copied_from_the_request_never_authored(page):
 
     outcome = Kernel(page, ScriptedIO(), policy=Policy("José Ávila")).command("cadastre “José Ávila” como nome")
     assert outcome.ok and outcome.layer == "L2" and value(page, "Nome") == "José Ávila"
+    escaped = Kernel(page, ScriptedIO(), policy=Policy("a\nb")).command('ponha "a\\nb" como nome')
+    assert escaped.reason == "no_route"  # escapes are never decoded into a value
     invented = Kernel(page, ScriptedIO(), policy=Policy("Maria")).command("ponha “João Lima” como nome")
     assert not invented.ok and invented.reason == "no_route" and value(page, "Nome") == "José Ávila"
 
