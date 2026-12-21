@@ -11,8 +11,16 @@ SLOTS = {
     "en": (("tomorrow", "tomorrow"), ("Friday", "friday"), ("Monday", "monday")),
 }
 RESCHEDULING = {
-    "pt": re.compile(r"(?:remarc|remarqu|reagend|reprogram|transfer)\w*|(?:adi|mud)(?:ar|ad[ao]s?|ou|ando|ei|amos|em|e)"),
+    "pt": re.compile(
+        r"(?:remarc|reagend|reprogram|adi|mud)(?:ar|a|am|ad[ao]s?|ou|ando|ei|amos|em|e|arao|aremos|aria)"
+        r"|remarqu(?:ei|e|em|emos)"
+        r"|transfer(?:ir|i|e|em|iu|imos|iram|indo|id[ao]s?|iremos|irao|iria)"
+    ),
     "en": re.compile(r"(?:reschedul|postpon)(?:e|es|ed|ing)|mov(?:e|es|ed|ing)"),
+}
+CANCELLATION = {
+    "pt": re.compile(r"cancel(?:ar|a|am|ad[ao]s?|ou|ando|ei|amos|em|e|amento)"),
+    "en": re.compile(r"cancel(?:s|l?ed|l?ing|l?ation)?"),
 }
 
 
@@ -46,6 +54,8 @@ def composition_matches(text, criteria):
         return False
     wordset = set(words)
     language = criteria["language"]
+    if any(CANCELLATION[language].fullmatch(word) for word in wordset):
+        return False
     if not any(RESCHEDULING[language].fullmatch(word) for word in wordset):
         return False
     if language == "pt":

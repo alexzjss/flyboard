@@ -70,6 +70,7 @@ def test_literal_and_composed_rewards():
     ("pt", "sexta(?: feira)?", "Olá, remarquei a reunião para sexta-feira. Até lá!"),
     ("pt", "sexta(?: feira)?", "Olá, a reunião foi adiada para sexta-feira. Até lá!"),
     ("pt", "sexta(?: feira)?", "Olá, a reunião foi transferida para sexta-feira. Até lá!"),
+    ("pt", "sexta(?: feira)?", "Olá, transferimos a reunião para sexta-feira. Obrigado pela compreensão."),
     ("pt", "sexta(?: feira)?", "Olá, a reunião mudou para sexta-feira. Até lá!"),
 ])
 def test_compose_accepts_common_rescheduling_forms(language, slot, text):
@@ -77,6 +78,20 @@ def test_compose_accepts_common_rescheduling_forms(language, slot, text):
         "language": language, "slot": slot, "min_words": 8, "max_words": 45, "max_chars": 300,
     }}
     assert binary_reward({"action": "type", "text": text}, rule) == 1
+
+
+@pytest.mark.parametrize(("language", "slot", "text"), [
+    ("pt", "sexta", "Olá, a reunião de sexta foi cancelada. Obrigado pelo aviso."),
+    ("pt", "sexta", "Olá, a reunião de sexta foi cancelada. A transferência do pagamento segue normal."),
+    ("pt", "sexta", "Olá, a reunião de sexta segue normalmente. Obrigado pela transferência do pagamento."),
+    ("pt", "sexta", "Olá, a reunião de sexta foi cancelada. Transferimos o pagamento para outra conta."),
+    ("en", "friday", "Hi, the meeting on Friday was cancelled. We moved the payment to another account."),
+])
+def test_compose_rejects_cancellation_and_unrelated_transfer_nouns(language, slot, text):
+    rule = {"action": "type", "composition": {
+        "language": language, "slot": slot, "min_words": 8, "max_words": 45, "max_chars": 300,
+    }}
+    assert binary_reward({"action": "type", "text": text}, rule) == 0
 
 
 def test_tree_delta_and_bounds():
