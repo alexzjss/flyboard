@@ -248,7 +248,7 @@ def test_policy_holes_with_the_same_value_do_not_compile_a_skill():
     assert not outcome.compiled and not kernel.store.skills
 
 
-def test_clearing_two_fields_compiles_and_replays_a_skill():
+def test_clearing_two_fields_does_not_compile_a_skill():
     window = Node("window", "window", "Form")
     name = control("name", "textbox", "Name", "window", "set_value")
     city = control("city", "textbox", "City", "window", "set_value")
@@ -256,15 +256,10 @@ def test_clearing_two_fields_compiles_and_replays_a_skill():
     kernel = Kernel(desk, ScriptedIO())
     command = 'fill Name with "", City with ""'
 
-    learned = kernel.command(command)
-    assert learned.ok and learned.layer == "L1" and learned.compiled
-    assert kernel.store.skills[learned.skill].params == ()
+    outcome = kernel.command(command)
+    assert outcome.ok and outcome.layer == "L1"
     assert (desk.screen.get("name").value, desk.screen.get("city").value) == ("", "")
-
-    desk.show(window, replace(name, value="João"), replace(city, value="São Paulo"))
-    replay = kernel.command(command)
-    assert replay.ok and replay.layer == "L0" and replay.skill == learned.skill
-    assert (desk.screen.get("name").value, desk.screen.get("city").value) == ("", "")
+    assert not outcome.compiled and not kernel.store.skills
 
 
 def test_scoped_list_selection_does_not_replay_in_another_list():
