@@ -709,6 +709,7 @@ class UIAPlatform:
 
     def _send(self, batch: list[_Input]) -> None:
         self._window()
+        self.cancel.check()
         self._win.send(batch)
         self._events.mark(focus=True)
 

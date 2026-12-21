@@ -6,8 +6,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from flyboard.core.graph import ROLES, Node, Rect
+from flyboard.core.graph import ROLES, Node, Rect, UIGraph
+from flyboard.core.io import ScriptedIO
 from flyboard.core.safety import CancelToken
+from flyboard.dsl import loads_program
+from flyboard.executor import Interpreter
 from flyboard.platform.windows import ROLE_MAP, UIAPlatform, _Entry, _Events, _Tree, _role, _unicode_inputs
 
 
@@ -70,6 +73,28 @@ def test_scroll_and_layout_events_refresh_descendant_geometry(property_id, event
     api.RemoveAutomationEventHandler.assert_any_call(20008, "root", tree.automation)
 
 
+@pytest.mark.parametrize("cancel_after_batch", [1, 2])
+def test_cancel_between_pixel_set_batches_stops_remaining_input(cancel_after_batch):
+    desktop = UIAPlatform.__new__(UIAPlatform)
+    desktop.cancel = CancelToken()
+    desktop._closed = False
+    desktop._hwnd, desktop._bounds = 1, Rect(0, 0, 800, 600)
+    desktop._events = _Events()
+    desktop._win = Mock()
+    desktop._win.window.return_value = desktop._hwnd, desktop._bounds
+    node = Node("field", "textbox", "Nome", Rect(0, 0, 100, 30))
+    desktop.snapshot = Mock(return_value=UIGraph({node.id: node}))
+
+    def send(batch):
+        if desktop._win.send.call_count == cancel_after_batch:
+            desktop.cancel.cancel()
+
+    desktop._win.send.side_effect = send
+    run = Interpreter(desktop, ScriptedIO(), desktop.cancel).run(loads_program('set textbox "Nome" = "Ana"'))
+    assert run.reason == "cancelled"
+    assert desktop._win.send.call_count == cancel_after_batch
+
+
 def test_incremental_snapshot_latency(benchmark_window):
     desktop = benchmark_window
     graph = desktop.snapshot()
@@ -99,6 +124,7 @@ def test_physical_kill_switch(capsys):
     desktop = UIAPlatform(cancel=token)
     try:
         desktop.snapshot()
+        token.reset()
         desktop.press("f12")
         assert not token._event.wait(0.1), "injected input must not cancel"
         for source, instruction in (("keyboard", "press F12 without moving the mouse"),
