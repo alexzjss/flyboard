@@ -177,6 +177,24 @@ def test_quoted_control_names_remain_visible_to_the_policy():
     assert slots_for('Preencha "Nome" com "Ana"') == ('Preencha "Nome" com {v1}', {"v1": "Ana"})
 
 
+@pytest.mark.parametrize(("request_text", "field", "value"), [
+    ('Focus Message and write "Hello"', "Message", "Hello"),
+    ('Foque Mensagem e escreva "Olá"', "Mensagem", "Olá"),
+])
+def test_multistep_write_binds_quoted_text(server, tmp_path, request_text, field, value):
+    client, received, responses = server
+    responses.append((200, f'focus textbox "{field}"\ntype "{{v1}}"', "stop"))
+    with BrowserPlatform.launch() as desktop:
+        desktop.page.set_content(f'<textarea aria-label="{field}"></textarea>')
+        kernel = holo_kernel(desktop, ScriptedIO(), client=client, store=SkillStore(tmp_path))
+        result = kernel.command(request_text)
+        assert result.ok and result.layer == "L2"
+        assert desktop.page.locator("textarea").input_value() == value
+    payload = received[0][1]
+    assert json.loads(payload["messages"][1]["content"])["request"] == request_text.rsplit('"', 2)[0] + "{v1}"
+    assert 'slot ::=' in payload["grammar"]
+
+
 def test_calibration_counts_false_positives_on_missing_targets():
     rows = [
         {"task": "policy", "steps": 1, "typing": False, "passed": True, "score": 0.9, "parsed": True},
