@@ -10,16 +10,9 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from flyboard.core.graph import UIGraph
-from flyboard.core.io import UserIO
-from flyboard.core.safety import CancelToken, Envelope
+from flyboard.core.safety import Risk
 from flyboard.dsl import Program, holes, loads_program, rewrite
-from flyboard.journal import Journal
-from flyboard.kernel import Kernel
-from flyboard.perception import serialize
-from flyboard.platform.base import Platform
-from flyboard.router import RuleLayer, VisualLayer
-from flyboard.router.base import Proposal, Request
-from flyboard.skills import SkillLayer, SkillStore
+from flyboard.router.base import RISK_SHIFT, THRESHOLDS, Proposal
 
 from .grammar import POINT_GRAMMAR, fly_grammar
 from .prompts import (
@@ -28,8 +21,8 @@ from .prompts import (
     POLICY_SYSTEM,
     WRITER_SYSTEM,
     data,
-    has_json_literal,
     policy_prompt,
+    policy_tree,
     screenshot_image,
     slots_for,
 )
@@ -37,6 +30,9 @@ from .prompts import (
 
 class ModelError(RuntimeError):
     pass
+
+
+DEFAULT_LLAMA_URL = "http://127.0.0.1:8091"
 
 
 @dataclass(frozen=True)
@@ -47,7 +43,7 @@ class Completion:
 
 
 class LlamaClient:
-    def __init__(self, url: str = "http://127.0.0.1:8080", *, model: str = "holo",
+    def __init__(self, url: str = DEFAULT_LLAMA_URL, *, model: str = "holo",
                  timeout: float = 10.0) -> None:
         local = urlsplit(url)
         if (local.scheme != "http" or local.hostname not in {"127.0.0.1", "::1"}
@@ -110,7 +106,7 @@ class Calibration:
         if score is None:
             return 0.0
         if not self.rates:
-            return score  # uncalibrated until fitted on the calibration split
+            return 0.0
         return self.rates[min(int(score * len(self.rates)), len(self.rates) - 1)] or 0.0
 
 
@@ -140,7 +136,9 @@ class HoloPolicy:
         masked, slots = slots_for(request)
         if len(slots) > MAX_SLOTS:
             return Completion("-- abstain", None, True), {}
-        tree = serialize(graph)
+        tree = policy_tree(masked, graph)
+        if tree is None:
+            return Completion("-- abstain", None, True), {}
         refs = [line.split(" ", 1)[0][1:] for line in tree.split("\n") if line.startswith("@")]
         return self.client.complete(POLICY_SYSTEM, policy_prompt(masked, tree), max_tokens=192,
                                     grammar=fly_grammar(refs, slots)), slots
@@ -155,40 +153,21 @@ class HoloPolicy:
         env = _bound(program, slots)
         if env is None:
             return None
-        return Proposal(program, self.calibration.estimate(completion.score), env=env)
+        confidence = self.calibration.estimate(completion.score)
+        if not self.calibration.rates and completion.score is not None:
+            edit_floor = THRESHOLDS["L2"] + RISK_SHIFT[Risk.EDIT]
+            confidence = min(completion.score, math.nextafter(edit_floor, 0.0))
+        return Proposal(program, confidence, env=env)
 
-    def plan(self, request: str, graph: UIGraph) -> tuple[str, float] | None:
-        """PolicyModel's text-only path can return only programs without bound slots."""
+    def plan(self, request: str, graph: UIGraph) -> tuple[str, float, dict[str, str]] | None:
         try:
             completion, slots = self.generate(request, graph)
         except ModelError:
             return None
         proposal = self.proposal(completion, slots)
-        if proposal and not proposal.env:
-            return completion.text, proposal.confidence
+        if proposal:
+            return completion.text, proposal.confidence, dict(proposal.env)
         return None
-
-
-class HoloLayer:
-    """L2 with bound copy slots, which the text-only PolicyModel ABI cannot carry."""
-
-    name = "L2"
-
-    def __init__(self, policy: HoloPolicy) -> None:
-        self.policy = policy
-
-    def propose(self, request: Request, graph: UIGraph) -> Proposal | None:
-        try:
-            return self.policy.proposal(*self.policy.generate(request.text, graph))
-        except ModelError:
-            return None
-
-
-class _PlainRuleLayer(RuleLayer):
-    def propose(self, request: Request, graph: UIGraph) -> Proposal | None:
-        if has_json_literal(request.text):
-            return None
-        return super().propose(request, graph)
 
 
 class HoloGrounder:
@@ -231,17 +210,3 @@ class HoloWriter:
         except ModelError:
             return None
         return (completion.text.strip() or None) if completion.complete else None
-
-
-def holo_kernel(platform: Platform, io: UserIO, *, client: LlamaClient | None = None,
-                policy_calibration: Calibration = Calibration(), ground_calibration: Calibration = Calibration(),
-                store: SkillStore | None = None, journal: Journal | None = None,
-                cancel: CancelToken | None = None, envelope: Envelope | None = None) -> Kernel:
-    """Assemble the standard router with copy slots using only public runtime interfaces."""
-    store = store if store is not None else SkillStore()
-    client = client if client is not None else LlamaClient()
-    return Kernel(
-        platform, io, store=store, journal=journal, cancel=cancel, envelope=envelope,
-        layers=[SkillLayer(store), _PlainRuleLayer(), HoloLayer(HoloPolicy(client, policy_calibration)), VisualLayer()],
-        grounder=HoloGrounder(client, ground_calibration), writer=HoloWriter(client),
-    )

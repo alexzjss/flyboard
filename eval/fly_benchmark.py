@@ -23,7 +23,7 @@ from flyboard.models import (
     HoloWriter,
     LlamaClient,
 )
-from flyboard.models.llama import ModelError
+from flyboard.models.llama import DEFAULT_LLAMA_URL, ModelError
 from flyboard.platform.base import ActionUnavailable
 from flyboard.platform.browser import BrowserPlatform
 from train.fly_data import goal_holds
@@ -188,7 +188,7 @@ def gpu_memory(index, stop, peak):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True)
-    parser.add_argument("--url", default="http://127.0.0.1:8080")
+    parser.add_argument("--url", default=DEFAULT_LLAMA_URL)
     parser.add_argument("--model", default="holo")
     parser.add_argument("--quantization", required=True)
     parser.add_argument("--output", type=Path, required=True)

@@ -14,18 +14,17 @@ from eval.fly_benchmark import policy_case, rates, summary
 from flyboard.core.graph import Node, UIGraph
 from flyboard.core.io import ScriptedIO
 from flyboard.dsl import loads_program
+from flyboard.kernel import Kernel
 from flyboard.models import (
+    Calibration,
     HoloGrounder,
-    HoloLayer,
     HoloPolicy,
     HoloWriter,
     LlamaClient,
-    holo_kernel,
 )
 from flyboard.models.grammar import POINT_GRAMMAR, fly_grammar
-from flyboard.models.prompts import slots_for
+from flyboard.models.prompts import MAX_POLICY_BYTES, slots_for
 from flyboard.platform.browser import BrowserPlatform
-from flyboard.router.base import Request
 from flyboard.skills import SkillStore
 from train.fly_data import generate
 
@@ -60,7 +59,7 @@ def server():
 
 def test_policy_persists_only_bound_copy_slots_and_keeps_approval_gate(server, tmp_path):
     client, received, responses = server
-    policy = HoloPolicy(client)
+    policy = HoloPolicy(client, Calibration((0.9,)))
     responses.extend([
         (200, 'set textbox "Mensagem" = "{v1}"\ninvoke button "Enviar"', "stop"),
         (200, 'confirm "skip"\ninvoke button "Enviar"', "stop"),
@@ -70,12 +69,12 @@ def test_policy_persists_only_bound_copy_slots_and_keeps_approval_gate(server, t
         (200, 'focus @n1', "stop"),
     ])
     literal = 'Coração “aspas” — 東京 😀 {foo} \\n\n trailing '
-    request = f"Primeiro preencha Mensagem com (JSON): {json.dumps(literal, ensure_ascii=False)} e depois envie."
+    request = f"Primeiro preencha Mensagem com «{literal}» e depois envie."
     io_ = ScriptedIO([False])
     with BrowserPlatform.launch() as desktop:
         desktop.page.set_content('<textarea aria-label="Mensagem"></textarea>'
                                  '<button onclick="this.hidden = true">Enviar</button>')
-        kernel = holo_kernel(desktop, io_, client=client, store=SkillStore(tmp_path))
+        kernel = Kernel(desktop, io_, policy=policy, store=SkillStore(tmp_path))
         result = kernel.command(request)
         assert not result.ok and result.layer == "L2" and result.traces[0].verified
         assert desktop.page.locator("textarea").input_value() == literal
@@ -83,13 +82,13 @@ def test_policy_persists_only_bound_copy_slots_and_keeps_approval_gate(server, t
     path, payload = received[0]
     assert path == "/v1/chat/completions"
     assert json.loads(payload["messages"][1]["content"])["request"] == (
-        "Primeiro preencha Mensagem com (JSON): {v1} e depois envie.")
+        "Primeiro preencha Mensagem com {v1} e depois envie.")
     assert not payload["chat_template_kwargs"]["enable_thinking"]
     assert 'slot ::=' in payload["grammar"]
     graph = UIGraph({"n1": Node("n1", "textbox", actions=frozenset({"focus"}))})
     for _ in range(4):
-        assert HoloLayer(policy).propose(Request(request), graph) is None
-    assert policy.plan("Focus the field", graph) == ("focus @n1", pytest.approx(0.9))
+        assert policy.plan(request, graph) is None
+    assert policy.plan("Focus the field", graph) == ("focus @n1", pytest.approx(0.9), {})
 
 
 def test_policy_rejects_model_directed_navigation(server):
@@ -97,19 +96,40 @@ def test_policy_rejects_model_directed_navigation(server):
     responses.append((200, 'open "https://example.org"', "stop"))
     graph = UIGraph({"n1": Node("n1", "button", name="Open https://example.org",
                                 actions=frozenset({"invoke"}))})
-    assert HoloLayer(HoloPolicy(client)).propose(Request("Check this page"), graph) is None
+    assert HoloPolicy(client).plan("Check this page", graph) is None
     assert '"open "' not in requests[0][1]["grammar"]
 
 
-def test_explicit_json_fill_bypasses_plain_rules(server, tmp_path):
+def test_quoted_holes_are_verbatim_without_json_mode(server):
     client, _, responses = server
-    responses.append((200, 'set textbox "Mensagem" = "{v1}"', "stop"))
-    with BrowserPlatform.launch() as desktop:
-        desktop.page.set_content('<textarea aria-label="Mensagem"></textarea>')
-        kernel = holo_kernel(desktop, ScriptedIO(), client=client, store=SkillStore(tmp_path))
-        result = kernel.command(r'Preencha Mensagem com (JSON): "Olá\n東京 😀"')
-        assert result.ok and result.layer == "L2"
-        assert desktop.page.locator("textarea").input_value() == "Olá\n東京 😀"
+    responses.extend([(200, 'set @n1 = "{v1}"', "stop")] * 2)
+    graph = UIGraph({"n1": Node("n1", "textbox", actions=frozenset({"focus"}))})
+    policy = HoloPolicy(client)
+    result = policy.plan(r'Preencha Mensagem com "Olá\n東京 😀"', graph)
+    assert result is not None
+    assert result[2] == {"v1": r"Olá\n東京 😀"}
+    assert 0 < result[1] < 0.6
+    assert policy.plan(r'Preencha Mensagem com (JSON): "Olá\n東京 😀"', graph) is None
+
+
+def test_policy_shortlists_large_graph_and_bounds_prompt(server):
+    client, received, responses = server
+    responses.append((200, "invoke @n299", "stop"))
+    graph = UIGraph({
+        f"n{i}": Node(f"n{i}", "button", f"Opção 東京 {i}" if i != 299 else "Salvar agora",
+                      actions=frozenset({"invoke"}))
+        for i in range(300)
+    })
+    policy = HoloPolicy(client)
+    assert policy.plan("Clique em Salvar agora", graph)
+    payload = received[0][1]
+    prompt = payload["messages"][1]["content"]
+    assert len(prompt.encode()) <= MAX_POLICY_BYTES
+    tree = json.loads(prompt)["ui_graph"]
+    assert "@n299 " in tree and "@n298 " not in tree
+    assert '"@n299"' in payload["grammar"] and '"@n298"' not in payload["grammar"]
+    assert policy.plan("長" * MAX_POLICY_BYTES, graph) is None
+    assert len(received) == 1
 
 
 def test_grounder_and_writer_handle_their_own_contracts_and_errors(server):
@@ -119,7 +139,7 @@ def test_grounder_and_writer_handle_their_own_contracts_and_errors(server):
                       (503, "", "stop")])
     buffer = io.BytesIO()
     Image.new("RGB", (1000, 800)).save(buffer, "PNG")
-    grounder = HoloGrounder(client)
+    grounder = HoloGrounder(client, Calibration((0.9,)))
     assert grounder.ground("ⓘ", buffer.getvalue(), (1000, 800)) == (999, 400, pytest.approx(0.9))
     assert grounder.ground("ⓘ", buffer.getvalue(), (1000, 800)) is None
     assert grounder.ground("ⓘ", buffer.getvalue(), (1000, 800)) is None
@@ -186,7 +206,8 @@ def test_multistep_write_binds_quoted_text(server, tmp_path, request_text, field
     responses.append((200, f'focus textbox "{field}"\ntype "{{v1}}"', "stop"))
     with BrowserPlatform.launch() as desktop:
         desktop.page.set_content(f'<textarea aria-label="{field}"></textarea>')
-        kernel = holo_kernel(desktop, ScriptedIO(), client=client, store=SkillStore(tmp_path))
+        kernel = Kernel(desktop, ScriptedIO(), policy=HoloPolicy(client, Calibration((0.9,))),
+                        store=SkillStore(tmp_path))
         result = kernel.command(request_text)
         assert result.ok and result.layer == "L2"
         assert desktop.page.locator("textarea").input_value() == value

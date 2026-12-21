@@ -15,8 +15,7 @@ from datagen.ui import SURFACES, render
 from flyboard.core.io import ScriptedIO
 from flyboard.dsl import loads_program
 from flyboard.executor import Interpreter
-from flyboard.models.prompts import data, policy_prompt, slots_for
-from flyboard.perception import serialize
+from flyboard.models.prompts import data, policy_prompt, policy_tree, slots_for
 from flyboard.platform.browser import BrowserPlatform
 
 UNICODE = ('Coração “aspas” — 東京 😀', 'Cafe\u0301 {rótulo} \\x\n  São Paulo ', 'João: "Bonjour" — مرحبا')
@@ -59,11 +58,10 @@ def _policy(rng, graph, mode, lang, label, function, stage):
         literal = _literal(rng, lang)
         method = rng.choice(("set", "type")) if mode == "literal" else "type"
         if method == "set":
-            request = f"Preencha {field} com (JSON): {q(literal)}" if pt else f"Fill {field} with (JSON): {q(literal)}"
+            request = f"Preencha {field} com «{literal}»" if pt else f"Fill {field} with «{literal}»"
             program = f'set {ref("message")} = "{{v1}}"'
         else:
-            request = (f'Foque {field} e digite (JSON): {q(literal)}' if pt
-                       else f'Focus {field} and type (JSON): {q(literal)}')
+            request = f"Foque {field} e digite «{literal}»" if pt else f"Focus {field} and type «{literal}»"
             program = f'focus {ref("message")}\ntype "{{v1}}"'
         goal = {"values": {"#message": literal}}
         if mode == "submit":
@@ -71,7 +69,10 @@ def _policy(rng, graph, mode, lang, label, function, stage):
             program += f'\nkey "Control+Enter" => state {ref("message")} disabled'
             goal["values"]["#status"] = literal
     masked, _ = slots_for(request)
-    return {'task': "policy", 'request': request, 'prompt': policy_prompt(masked, serialize(graph)),
+    tree = policy_tree(masked, graph)
+    if tree is None:
+        raise ValueError("Synthetic policy request exceeds the prompt budget")
+    return {'task': "policy", 'request': request, 'prompt': policy_prompt(masked, tree),
                 'target': program, 'goal': goal, 'steps': len(loads_program(program).steps)}
 
 

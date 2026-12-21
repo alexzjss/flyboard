@@ -1,16 +1,20 @@
 # B3 — Treino, exportação e benchmark Fly
 
-O cliente roda só em loopback. Para ligar os modelos a uma plataforma `Platform`, use
-`flyboard.models.holo_kernel(platform, io)`. O REPL da branch base não é alterado.
-O método `PolicyModel.plan()` devolve apenas texto e confiança: o caminho completo usa
-`HoloLayer`, que entrega as lacunas **e** os seus valores no `Proposal.env`. Nunca execute
+O cliente roda só em loopback, na porta 8091. A montagem do produto fica em
+`flyboard/app/build.py` (B6). `HoloPolicy.plan()` devolve texto, confiança e valores das
+lacunas; `ModelLayer` valida que cada valor é um trecho literal do pedido. Nunca execute
 programas produzidos pelo modelo sem o `Interpreter`. O modelo não emite `confirm`: a aprovação
 de ações de risco é do executor e a de rascunhos é do kernel.
 
 Para texto literal em comandos da L2, use aspas (`preencha Nome com “João”`) ou um trecho final
-com dois-pontos (`digite: Coração 😀`). Para aspas internas ou quebras de linha serializadas,
-use `(JSON):` antes da string JSON. A L2 mascara esses trechos antes de enviar o pedido e os copia
-localmente na execução. Não envia captura para planejar; a L2v recebe uma imagem redimensionada
+com dois-pontos (`digite: Coração 😀`). Use `«…»` para texto que contém aspas ASCII ou
+quebras de linha reais. Não há decodificação de escapes: `\n` no pedido significa os
+dois caracteres literais. A L2 mascara os valores antes de enviar o pedido e os copia localmente.
+A L1 tem sua própria gramática: por exemplo, reconhece aspas simples, mas não `«…»` na base
+do PR #9; não presuma que os delimitadores sejam tratados igualmente pelas duas camadas.
+Quando o grafo não cabe, a L2 prioriza rótulos citados, foco e similaridade da L1, sem alterar IDs.
+O JSON de entrada da política tem teto de 1536 bytes UTF-8, deixando espaço para o sistema, o
+template e até 192 tokens de saída em um contexto de 2048. A L2 não envia captura; a L2v recebe uma imagem redimensionada
 com as coordenadas em 0–1000 e converte o resultado para pixels do grafo.
 
 ## Treino (L6) e GGUF
@@ -44,7 +48,8 @@ Pré-requisitos: Python, Git e driver NVIDIA; colocar os arquivos exportados da 
 
 ```powershell
 py -3 -m venv .venv
-& .\.venv\Scripts\python.exe -m pip install -e .
+$extras = if (Select-String -Path pyproject.toml -Pattern '^\s*runtime\s*=' -Quiet) { '.[runtime]' } else { '.' }
+& .\.venv\Scripts\python.exe -m pip install -e $extras
 & .\.venv\Scripts\python.exe -m playwright install chromium
 & .\.venv\Scripts\python.exe -m train.fly_data --output data/fly --count 0 --seed 42
 $release = 'https://github.com/ggml-org/llama.cpp/releases/download/b13562'
@@ -55,12 +60,12 @@ Expand-Archive runs\llama\server.zip runs\llama -Force
 Expand-Archive runs\llama\cudart.zip runs\llama -Force
 $server = (Get-ChildItem runs\llama -Recurse -Filter llama-server.exe | Select-Object -First 1).FullName
 foreach ($q in 'Q4_K_M', 'Q5_K_M') {
-    $proc = Start-Process -FilePath $server -ArgumentList @('-m', "runs/fly-gguf/flyboard-$q.gguf", '--mmproj', 'runs/fly-gguf/mmproj-flyboard-f16.gguf', '--host', '127.0.0.1', '--port', '8080', '--cors-origins', 'localhost', '--alias', 'holo', '--jinja', '-c', '2048', '-np', '1', '-ngl', '99') -PassThru
+    $proc = Start-Process -FilePath $server -ArgumentList @('-m', "runs/fly-gguf/flyboard-$q.gguf", '--mmproj', 'runs/fly-gguf/mmproj-flyboard-f16.gguf', '--host', '127.0.0.1', '--port', '8091', '--cors-origins', 'localhost', '--alias', 'holo', '--jinja', '-c', '2048', '-np', '1', '-ngl', '99') -PassThru
     try {
         $ready = $false
         for ($i = 0; $i -lt 120; $i++) {
             if ($proc.HasExited) { throw "llama-server encerrou para $q" }
-            try { $ready = (Invoke-RestMethod http://127.0.0.1:8080/health -TimeoutSec 2).status -eq 'ok' } catch {}
+            try { $ready = (Invoke-RestMethod http://127.0.0.1:8091/health -TimeoutSec 2).status -eq 'ok' } catch {}
             if ($ready) { break }
             Start-Sleep -Seconds 1
         }
@@ -85,8 +90,10 @@ A digitação compara o valor final integral e considera falha quando não há p
 L2v mede acerto dentro da caixa visual; Writer usa a rubrica sintética de composição do PR #1.
 Confiança é ajustada por faixas da média geométrica das probabilidades pré-amostragem
 em `calibration.jsonl`, com curvas avaliadas em `test.jsonl`. Antes de ajustar, esse escore
-é só um sinal bruto, não uma probabilidade de sucesso validada. Use `Calibration(tuple(...))`
-com `L2_rates` e `L2v_rates` do relatório para reproduzir o ajuste em `holo_kernel`.
+é só um sinal bruto: a política o limita abaixo do limiar de edição da L2 e a localização recebe
+confiança zero. O benchmark mede as propostas diretamente no executor, sem filtrar pela confiança
+do roteador. Use `Calibration(tuple(...))` com `L2_rates` e `L2v_rates` do relatório ao construir
+`HoloPolicy` e `HoloGrounder`, respectivamente.
 
 Para validar a gramática com o amostrador nativo (sem treinar): instale `llama-cpp-python` e
 aponte `FLYBOARD_GRAMMAR_GGUF` ao GGUF

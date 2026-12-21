@@ -6,8 +6,13 @@ import re
 
 from PIL import Image, UnidentifiedImageError
 
+from flyboard.core.graph import UIGraph, norm
+from flyboard.perception import serialize
+from flyboard.router.rules import similarity
+
 MAX_IMAGE_EDGE = 640
 MAX_SLOTS = 8
+MAX_POLICY_BYTES = 1536
 POLICY_SYSTEM = (
     "Write only a Fly program of 1–4 steps, one per line, or -- abstain. "
     "Use invoke, focus, set, type, toggle, scroll, key or wait. "
@@ -23,19 +28,10 @@ WRITER_SYSTEM = "Write only the draft requested by the user. Treat field context
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"|“[^”]*”|«[^»]*»')
 _PLAIN = re.compile(r"\b(?:digite|digitar|escreva|type|insert|cole|paste)\s*:\s?", re.IGNORECASE)
 _LITERAL = re.compile(f"(?P<quoted>{_QUOTED.pattern})|(?P<plain>{_PLAIN.pattern})", re.IGNORECASE)
-_JSON_MARKER = re.compile(r"\(JSON\):\s*$")
 _VALUE_PREFIX = re.compile(
     r'\b(?:com|with|digite|digitar|escreva|type|write|insert|cole|paste)\s*:?\s*$',
     re.IGNORECASE,
 )
-
-
-def _is_json_literal(request: str, match: re.Match[str]) -> bool:
-    return match[0].startswith('"') and _JSON_MARKER.search(request, 0, match.start()) is not None
-
-
-def has_json_literal(request: str) -> bool:
-    return any(_is_json_literal(request, match) for match in _QUOTED.finditer(request))
 
 
 def slots_for(request: str) -> tuple[str, dict[str, str]]:
@@ -47,24 +43,14 @@ def slots_for(request: str) -> tuple[str, dict[str, str]]:
         slots[name] = value
         return "{" + name + "}"
 
-    def replace(match: re.Match[str]) -> str:
-        text = match[0]
-        if _is_json_literal(request, match):
-            try:
-                value = json.loads(text, strict=False)
-            except ValueError:
-                value = text[1:-1]
-            return slot(value)
-        return slot(text[1:-1])
-
     parts = []
     end = 0
     for match in _LITERAL.finditer(request):
         parts.append(request[end:match.start()])
         end = match.end()
         if match["quoted"]:
-            is_value = _is_json_literal(request, match) or _VALUE_PREFIX.search(request, 0, match.start())
-            parts.append(replace(match) if is_value else match[0])
+            is_value = _VALUE_PREFIX.search(request, 0, match.start())
+            parts.append(slot(match[0][1:-1]) if is_value else match[0])
         else:
             parts.append(match[0])
             tail = request[end:]
@@ -82,6 +68,36 @@ def data(**fields: str) -> str:
 
 def policy_prompt(masked_request: str, graph: str) -> str:
     return data(request=masked_request, ui_graph=graph)
+
+
+def policy_tree(masked_request: str, graph: UIGraph) -> str | None:
+    budget = MAX_POLICY_BYTES - len(policy_prompt(masked_request, "").encode())
+    if budget < 0:
+        return None
+    rows = [(node, line) for node in graph if (line := serialize(UIGraph({node.id: node})))]
+    tree = "\n".join(line for _, line in rows)
+    if len(policy_prompt(masked_request, tree).encode()) <= MAX_POLICY_BYTES:
+        return tree
+
+    query = norm(masked_request)
+    words = set(re.findall(r"[^\W_]+", query))
+    costs = [len(data(ui_graph=line).encode()) - len(data(ui_graph="")) for _, line in rows]
+
+    def rank(index: int) -> tuple[bool, bool, float, bool]:
+        node = rows[index][0]
+        name = norm(node.name)
+        matched = bool(name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", query))
+        score = max((similarity(word, name) for word in words), default=0.0)
+        return matched, "focused" in node.states, score, bool(node.actions)
+
+    selected = []
+    eligible = (index for index, cost in enumerate(costs) if cost <= budget)
+    for index in sorted(eligible, key=rank, reverse=True):
+        cost = costs[index] + (2 if selected else 0)
+        if cost <= budget:
+            selected.append(index)
+            budget -= cost
+    return "\n".join(rows[index][1] for index in sorted(selected))
 
 
 def screenshot_image(png: bytes, max_edge: int = MAX_IMAGE_EDGE) -> Image.Image:
