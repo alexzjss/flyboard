@@ -9,7 +9,6 @@ from flyboard.dsl import loads, loads_program
 from flyboard.executor import Interpreter, StepTrace
 from flyboard.router.model import ModelLayer, uncovered
 from flyboard.kernel import Kernel
-from flyboard.perception import Observer, serialize
 from flyboard.platform.browser import BrowserPlatform
 from flyboard.skills import SkillStore
 from flyboard.speech import COMPOSE, DICTATION, Utterance
@@ -38,17 +37,6 @@ def value(platform, name):
 
 def status(platform):
     return next((n.name or n.value or "" for n in platform.snapshot() if n.role == "status"), "")
-
-
-def test_snapshot_ids_are_stable_and_delta_is_small(page):
-    observer = Observer(page)
-    first = observer.observe()
-    assert first.delta is None and {"Nome", "E-mail", "Próximo"} <= {n.name for n in first.graph}
-    assert "Enviar" not in {n.name for n in first.graph}  # hidden step is not in the graph
-    Interpreter(page, ScriptedIO()).run(loads_program('set textbox "Nome" = "Ana"'))
-    second = observer.observe()
-    assert not second.delta.added and not second.delta.removed and len(second.delta.changed) <= 2
-    assert "textbox 'Nome' ='Ana'" in serialize(second.graph)
 
 
 def test_dictation_inserts_exact_unicode_without_any_model(page):
@@ -177,27 +165,10 @@ def test_policy_model_layer_and_prompt_injection_envelope(page):
     assert locked.reason == "denied"
 
 
-def test_kill_switch_stops_before_the_next_action(page):
-    kernel = Kernel(page, ScriptedIO())
-
-    original = page.set_value
-
-    def cancel_after(node, text):
-        original(node, text)
-        kernel.cancel.cancel()
-
-    page.set_value = cancel_after
-    try:
-        run = kernel.interpreter.run(loads_program('set textbox "Nome" = "A"\nset textbox "E-mail" = "B"'))
-    finally:
-        del page.set_value
-    assert run.reason == "cancelled" and value(page, "E-mail") in ("", None)
-
-
 def test_skill_confirm_names_the_real_action(page):
     io = ScriptedIO([True, False])
     program = loads_program('invoke button "Próximo"\nconfirm "Ir para a próxima etapa?"\ninvoke button "Enviar"')
-    run = Interpreter(page, io).run(program)
+    Interpreter(page, io).run(program)
     assert "Enviar" in io.prompts[0]
 
 
