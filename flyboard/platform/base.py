@@ -15,6 +15,18 @@ class ActionUnavailable(Exception):
 
 
 @runtime_checkable
+class KillSwitch(Protocol):
+    """Optional capability of a Platform that watches physical input (ticket B1).
+
+    The stop key cancels the token at any time. Physical pointer movement cancels it only while
+    armed: the interpreter arms around its own actions and disarms while the user answers a
+    confirmation, so reaching for the mouse when idle, speaking or confirming is never a stop.
+    """
+
+    def arm(self, active: bool) -> None: ...
+
+
+@runtime_checkable
 class Platform(Protocol):
     name: str
 

@@ -74,9 +74,12 @@ class Kernel:
         return {DICTATION: self.dictate, COMPOSE: self.compose}.get(utterance.mode, self.command)(utterance.text)
 
     # --- dictation: no router, no model ----------------------------------------------------------
-    def dictate(self, text: str, mode: str = DICTATION) -> Outcome:
-        began = time.perf_counter()
+    def dictate(self, text: str) -> Outcome:
         self.cancel.reset()
+        return self._dictate(text, DICTATION)
+
+    def _dictate(self, text: str, mode: str) -> Outcome:
+        began = time.perf_counter()
         outcome = Outcome(False, mode, layer="direct")
         text = format_dictation(text)
         focused = self.platform.snapshot().focused
@@ -92,11 +95,12 @@ class Kernel:
     # --- composition: a model drafts, the human approves, dictation inserts -------------------------
     def compose(self, text: str) -> Outcome:
         began = time.perf_counter()
+        self.cancel.reset()  # once per request: a stop during the draft or its approval must stick
         focused = self.platform.snapshot().focused
         draft = self.writer.write(text, (focused.value if focused else None) or "") if self.writer else None
         if not draft or not self.io.confirm(f"Inserir este rascunho?\n{draft}"):
             return self._finish(Outcome(False, COMPOSE, reason="declined" if draft else "no_writer"), began, text)
-        outcome = self.dictate(draft, COMPOSE)
+        outcome = self._dictate(draft, COMPOSE)
         outcome.ms = (time.perf_counter() - began) * 1000
         return outcome
 

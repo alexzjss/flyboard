@@ -83,6 +83,9 @@ Arquivos: `flyboard/router/`, `flyboard/skills/`, `flyboard/core/safety.py`.
 - Compilador: inferir pós-condições a partir do `Delta` observado, inferir `in` (escopo), fundir
   variantes do mesmo gatilho, gatilhos tolerantes a pequenas variações de fala.
 - Segurança: ampliar radicais de COMMIT; botão sem nome dentro de diálogo conta como COMMIT.
+- Preenchimento múltiplo: "e"/"and" (em qualquer caixa) pode ser separador de campos ou parte de
+  um rótulo ("cidade e estado"). Decidir consultando os rótulos da tela: se o trecho inteiro casa
+  um rótulo existente, é um campo só; se nenhuma leitura casa, abster-se.
 
 Aceite:
 - Conjunto fixo de 100 pedidos PT/EN: L1 acerta ≥ 80% dos que estão na gramática e se abstém em
@@ -90,6 +93,8 @@ Aceite:
 - Skill compilada em tela A não dispara em tela B sem o escopo (teste).
 - Reparo cobre renomear, mover e trocar o papel de um controle (3 testes).
 - Roteamento L0 + L1 ≤ 1 ms p50 com 500 skills na biblioteca.
+- "preencha cidade e estado com X" numa tela com o campo "Cidade e estado" preenche um campo;
+  numa tela com "Cidade" e "Estado" separados não age errado (teste nos dois sentidos).
 
 Testes: unitários sem navegador; propriedade `loads(dumps(skill)) == skill` para toda skill compilada.
 
@@ -108,6 +113,45 @@ Aceite:
 - Relatório de latência gerado por comando único.
 
 Testes: e2e em `browser`; teste de `UserIO` do overlay com eventos sintéticos.
+
+### B6 — Integração (Arquiteto)
+Arquivos: `flyboard/app/build.py` (raiz de composição), `flyboard/config.py`, `tests/e2e/`.
+
+- Único ponto que monta plataforma + kernel + fala + modelos. B3 e B2 exportam peças
+  (`HoloPolicy`, `HoloGrounder`, `HoloWriter`, `LocalSpeech`); nenhum outro módulo constrói `Kernel`
+  fora de testes. O shell do B5 recebe o kernel pronto.
+- Tabela única de teclas e portas (abaixo) em `flyboard/config.py`; B1, B2 e B5 leem dali.
+- D1–D4 no backend `browser` por um comando, com as peças reais disponíveis: STT em CPU a partir
+  de WAV; Holo GGUF quando o B3 publicar o SFT. Cada cenário diz no relatório se usou peça real
+  ou dublê.
+
+Aceite:
+- `python -m flyboard.app.build --demo` roda D1–D4 em `browser` e imprime, por cenário, camada,
+  tempo e origem de cada peça (`real` / `dublê`).
+- Sem servidor de modelo ou sem pesos de STT, o comando ainda roda e marca a peça como ausente.
+- Teste e2e no CI com dublês; teste marcado `slow` com STT real.
+
+#### Teclas (uma tecla sozinha, sem modificadores)
+
+`Ctrl+Alt` é AltGr no Windows (em ABNT2 digita `₢`, `?`, `/`…) e `Ctrl+Shift+Esc` abre o
+Gerenciador de Tarefas; por isso nenhum acorde com `Ctrl+Alt` nem teclas reservadas do sistema.
+As teclas são engolidas pelo gancho (não chegam ao aplicativo em foco).
+
+| Função | Tecla | Comportamento |
+|---|---|---|
+| Ditado | F8 | segurar para falar |
+| Comando | F9 | segurar para falar |
+| Composição | F10 | segurar para falar |
+| Sim (confirmar) | F6 | toque; só tem efeito com confirmação pendente |
+| Não (recusar) | F7 | toque; só tem efeito com confirmação pendente |
+| Parar | Pause | toque; sempre ativa. Mouse físico também para, só durante a ação |
+
+#### Portas (somente `127.0.0.1`)
+
+| Serviço | Porta |
+|---|---|
+| llama.cpp (`llama-server`, Holo) | 8091 |
+| whisper.cpp (`whisper-server`), se usado | 8092 |
 
 ## Tarefas Lite (operador)
 
@@ -146,6 +190,8 @@ Testes: e2e em `browser`; teste de `UserIO` do overlay com eventos sintéticos.
 
 ## Regras para os agentes
 
+- Teclas e portas vêm de `flyboard/config.py` (tabela do B6); nenhum módulo define as suas.
+- Só `flyboard/app/build.py` monta o produto; os outros módulos exportam peças.
 - Não mudar assinaturas em `flyboard/core`, `flyboard/dsl` e `flyboard/platform/base.py` sem
   avisar o Arquiteto; os outros tickets dependem delas.
 - Um PR por ticket, contra a branch base. Sem merge.

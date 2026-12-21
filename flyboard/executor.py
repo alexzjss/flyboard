@@ -15,7 +15,7 @@ from flyboard.core.io import UserIO
 from flyboard.core.safety import Cancelled, CancelToken, Envelope, Risk, classify
 from flyboard.dsl.ast import Program, Step, render
 from flyboard.dsl.parser import dump_step
-from flyboard.platform.base import ActionUnavailable, Platform
+from flyboard.platform.base import ActionUnavailable, KillSwitch, Platform
 from flyboard.verifier import FAIL, PASS, UNKNOWN, holds, intrinsic, resolve
 
 # Failure reasons. The first three are repairable; the rest end the request.
@@ -77,6 +77,26 @@ class Interpreter:
         """
         env, envelope = env or {}, envelope or Envelope()
         result = RunResult(ok=True)
+        self._arm(True)
+        try:
+            self._run(program, env, start, envelope, granted, result)
+        finally:
+            self._arm(False)
+        return result
+
+    def _arm(self, active: bool) -> None:
+        if isinstance(self.platform, KillSwitch):
+            self.platform.arm(active)
+
+    def _confirm(self, prompt: str) -> bool:
+        self._arm(False)  # the user may reach for the mouse to answer
+        try:
+            return self.io.confirm(prompt)
+        finally:
+            self._arm(True)
+
+    def _run(self, program: Program, env, start: int, envelope: Envelope, granted: bool,
+             result: RunResult) -> None:
         graph = self.platform.snapshot()
         for index in range(start, len(program.steps)):
             step = program.steps[index]
@@ -94,7 +114,6 @@ class Interpreter:
             if not trace.ok:
                 result.ok, result.failed, result.reason = False, index, trace.reason
                 break
-        return result
 
     def _step(self, step: Step, env, envelope: Envelope, granted: bool, graph: UIGraph,
               trace: StepTrace, following: Step | None = None) -> tuple[UIGraph, bool]:
@@ -109,7 +128,7 @@ class Interpreter:
                 action = self._prompt(following, nodes[0] if len(nodes) == 1 else None, env)
                 if action != prompt:
                     prompt += "\n→ " + action
-            trace.ok = self.io.confirm(prompt)
+            trace.ok = self._confirm(prompt)
             trace.reason = "" if trace.ok else DECLINED
             return graph, trace.ok
 
@@ -139,7 +158,7 @@ class Interpreter:
             return graph, False
         if trace.risk > envelope.max_risk and not granted:
             prompt = self._prompt(step, node, env)
-            if not self.io.confirm(prompt):
+            if not self._confirm(prompt):
                 trace.reason = DECLINED
                 return graph, False
             trace.confirmed = prompt

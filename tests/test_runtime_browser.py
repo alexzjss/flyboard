@@ -204,3 +204,59 @@ def test_non_editable_textbox_role_falls_back_instead_of_crashing(page):
     assert "editable" not in node.states
     run = Interpreter(page, ScriptedIO()).run(loads_program('set textbox "Falso" = "y" within 200ms'))
     assert not run.ok and run.reason in ("postcondition", "unavailable")
+
+
+def test_policy_holes_are_copied_from_the_request_never_authored(page):
+    class Policy:
+        def __init__(self, value):
+            self.value = value
+
+        def plan(self, request, graph):
+            node = next(n for n in graph if n.name == "Nome")
+            return f'set @{node.id} = "{{v1}}"', 0.9, {"v1": self.value, "unused": "x"}
+
+    outcome = Kernel(page, ScriptedIO(), policy=Policy("José Ávila")).command("cadastre “José Ávila” como nome")
+    assert outcome.ok and outcome.layer == "L2" and value(page, "Nome") == "José Ávila"
+    invented = Kernel(page, ScriptedIO(), policy=Policy("Maria")).command("ponha “João Lima” como nome")
+    assert not invented.ok and invented.reason == "no_route" and value(page, "Nome") == "José Ávila"
+
+
+def test_pointer_kill_switch_is_armed_only_while_acting(page):
+    events = []
+
+    class Armed:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def __getattr__(self, name):
+            return getattr(self.inner, name)
+
+        def arm(self, active):
+            events.append(active)
+
+    class IO(ScriptedIO):
+        def confirm(self, prompt):
+            events.append("confirm")
+            return super().confirm(prompt)
+
+    Interpreter(Armed(page), IO([False])).run(loads_program('invoke button "Próximo"\ninvoke button "Enviar"'))
+    assert events == [True, False, "confirm", True, False]
+
+
+def test_stop_during_draft_approval_is_not_cleared_before_typing(page):
+    class Writer:
+        def write(self, request, context):
+            return "rascunho"
+
+    Interpreter(page, ScriptedIO()).run(loads_program('focus textbox "Nome"'))
+    kernel = Kernel(page, ScriptedIO(), writer=Writer())
+
+    def approve_then_stop(prompt):
+        kernel.cancel.cancel()
+        return True
+
+    kernel.io.confirm = approve_then_stop
+    outcome = kernel.handle(Utterance("escreva algo", COMPOSE))
+    assert outcome.reason == "cancelled" and value(page, "Nome") in ("", None)
+    kernel.io.confirm = lambda prompt: True
+    assert kernel.handle(Utterance("escreva algo", COMPOSE)).ok  # a new request clears the stop

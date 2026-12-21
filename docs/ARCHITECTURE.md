@@ -103,7 +103,15 @@ class Platform(Protocol):
     def click(self, x: int, y: int, button: str = "left", count: int = 1) -> None: ...
     def scroll(self, x: int, y: int, dy: int) -> None: ...
     def close(self) -> None: ...
+
+class KillSwitch(Protocol):                             # capacidade opcional da plataforma
+    def arm(self, active: bool) -> None: ...
 ```
+
+`create(name, cancel=token, **options)` entrega ao backend o `CancelToken` de quem monta o kernel.
+A tecla de parar cancela sempre. Movimento físico do mouse só cancela enquanto a plataforma está
+**armada**: o executor arma ao começar um programa, desarma enquanto o usuário responde a uma
+confirmação e desarma ao terminar. Mexer no mouse parado, falando ou confirmando não é parada.
 
 - **`browser`** (pronto): Chromium via Playwright como desktop falso. Ações semânticas usam APIs do
   DOM (análogas aos patterns do UIA); `insert_text`/`click` usam eventos reais de entrada. É o
@@ -258,6 +266,11 @@ Camadas em ordem de custo; a primeira que propõe com confiança suficiente venc
 | L3 | Modelo maior, opcional, desligado por padrão | — |
 | L4 | Ninguém confiante: dizer ao usuário o que faltou | 0 |
 
+`PolicyModel.plan(request, graph)` devolve `(texto Fly, confiança)` ou `(texto Fly, confiança, lacunas)`.
+`ModelLayer` só aceita a proposta se toda lacuna usada tiver valor e esse valor for cópia de um
+trecho do pedido (literal, ou como escrito dentro de uma string JSON do pedido). Um modelo não
+consegue, por construção, escolher o texto que será digitado.
+
 **Confiança** é uma estimativa de P(verificador passa), não um logit. Aceita-se quando
 `confidence >= threshold[layer] + risk_shift[risk]`:
 
@@ -327,8 +340,10 @@ Como o orçamento é atingido:
 - **Lacunas não são código.** Valores de usuário nunca são analisados como Fly.
 - **Composição.** O rascunho é mostrado e precisa de aprovação antes de ser inserido.
 - **Ditado.** Só insere se houver campo editável em foco.
-- **Kill switch.** `CancelToken` é verificado antes de cada ação e durante esperas. No Windows será
-  ligado a uma tecla global e a movimento físico do mouse (B1/B5).
+- **Kill switch.** `CancelToken` é verificado antes de cada ação e durante esperas. Tecla global
+  sempre ativa; movimento físico do mouse só enquanto o executor age (`KillSwitch.arm`, §4.2).
+  O kernel zera o token uma única vez, no início de cada pedido: uma parada durante o rascunho
+  ou a confirmação vale até o fim daquele pedido.
 - **Diário local.** JSONL em disco; valores digitados não são gravados por padrão (`log_values`).
 - **Sem rede.** O runtime não faz chamadas externas. L3 por API, se existir, é opt-in.
 
