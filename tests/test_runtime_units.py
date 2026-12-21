@@ -16,6 +16,7 @@ from flyboard.dsl import (
 from flyboard.router import Proposal, Request, Router, RuleLayer
 from flyboard.skills import SkillStore, compile_skill, generalise, trigger_regex
 from flyboard.speech import format_dictation
+from flyboard.verifier import resolve
 
 EMAIL = '''skill enviar_email(para, corpo):
   say "enviar email para {para} dizendo {corpo}"
@@ -173,8 +174,11 @@ def test_fill_value_keeps_its_own_conjunction_and_punctuation():
 
 
 def test_repeated_value_is_not_generalised():
-    trigger, mapping, bindings = generalise("preencha Nome com Nome", {"v1": "Nome"})
-    assert trigger == "preencha Nome com Nome" and not bindings and mapping == {"v1": "Nome"}
+    proposal = RuleLayer().propose(Request("preencha Nome com Nome"), FORM)
+    assert proposal.env == {"v1": "Nome"}
+    assert compile_skill("preencha Nome com Nome", proposal.program, proposal.env, FORM) is None
+    twice = RuleLayer().propose(Request("preencha Nome com Ana e E-mail com Ana"), FORM)
+    assert compile_skill("preencha Nome com Ana e E-mail com Ana", twice.program, twice.env, FORM)[1] == {"p1": "Ana", "p2": "Ana"}
 
 
 def test_skill_slot_does_not_swallow_clauses_or_collapse_spaces():
@@ -185,7 +189,7 @@ def test_skill_slot_does_not_swallow_clauses_or_collapse_spaces():
     store.add(skill)
     assert store.match("digite a  b", FORM)[1] == {"p1": "a  b"}
     assert store.match("digite olá e clique em Enviar", FORM) is None
-    assert store.match("digite olá, E-mail com x", FORM) is None
+    assert store.match("digite Olá, Ana e Bia; tudo bem", FORM)[1] == {"p1": "Olá, Ana e Bia; tudo bem"}
 
 
 def test_line_separator_inside_string_round_trips():
@@ -198,3 +202,9 @@ def test_scope_with_parameter_is_rejected():
     scoped = EMAIL.replace('  say "enviar email para {para} dizendo {corpo}"\n',
                            '  say "enviar email para {para} dizendo {corpo}"\n  in window "{para}"\n')
     assert any(i.code == "E008" for i in errors(loads(scoped)[0]))
+
+
+def test_label_ending_in_punctuation_wins_over_its_prefix():
+    both = graph(*FORM, box("9", "button", "Próximo!"))
+    program = RuleLayer().propose(Request("clique em Próximo! e clique em Próximo!"), both).program
+    assert [resolve(step.selector, both, {})[0].id for step in program.steps] == ["9", "9"]
