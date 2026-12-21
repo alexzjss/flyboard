@@ -3,6 +3,7 @@ import io
 import json
 import math
 import os
+import random
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -25,7 +26,10 @@ from flyboard.models import (
 from flyboard.models.grammar import POINT_GRAMMAR, fly_grammar
 from flyboard.models.prompts import MAX_POLICY_BYTES, slots_for
 from flyboard.platform.browser import BrowserPlatform
+from flyboard.router import RuleLayer
+from flyboard.router.base import Request
 from flyboard.skills import SkillStore
+from train import fly_data
 from train.fly_data import generate
 
 
@@ -182,6 +186,20 @@ def test_zero_count_leaves_existing_split_untouched(tmp_path):
     assert train.read_text(encoding="utf-8") == "existing training data"
     assert not (tmp_path / "calibration.jsonl").exists()
     assert (tmp_path / "test.jsonl").is_file()
+
+
+def test_synthetic_fill_keeps_assignment_syntax_inside_literal(monkeypatch):
+    literal = 'alpha and Other with "beta"'
+    monkeypatch.setattr(fly_data, "_literal", lambda rng, lang: literal)
+    graph = UIGraph({
+        "n1": Node("n1", "textbox", "Message", actions=frozenset({"set_value"}), automation_id="message"),
+        "n2": Node("n2", "textbox", "Other", actions=frozenset({"set_value"})),
+    })
+    row = fly_data._policy(random.Random(1), graph, "literal", "en", "", "", None)
+    assert row["target"] == 'set @n1 = "{v1}"'
+    assert slots_for(row["request"])[1] == {"v1": literal}
+    proposal = RuleLayer().propose(Request(row["request"]), graph)
+    assert proposal and len(proposal.program.steps) == 1 and proposal.env == {"v1": literal}
 
 
 def test_literal_markers_do_not_match_inside_quoted_text():

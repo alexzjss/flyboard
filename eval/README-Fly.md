@@ -7,11 +7,13 @@ programas produzidos pelo modelo sem o `Interpreter`. O modelo não emite `confi
 de ações de risco é do executor e a de rascunhos é do kernel.
 
 Para texto literal em comandos da L2, use aspas (`preencha Nome com “João”`) ou um trecho final
-com dois-pontos (`digite: Coração 😀`). Use `«…»` para texto que contém aspas ASCII ou
-quebras de linha reais. Não há decodificação de escapes: `\n` no pedido significa os
+com dois-pontos (`digite: Coração 😀`). Em comandos de preenchimento que a L1 também
+reconhece, use aspas curvas para delimitar texto com aspas ASCII ou quebras de linha reais.
+Não há decodificação de escapes: `\n` no pedido significa os
 dois caracteres literais. A L2 mascara os valores antes de enviar o pedido e os copia localmente.
 A L1 tem sua própria gramática: por exemplo, reconhece aspas simples, mas não `«…»` na base
-do PR #9; não presuma que os delimitadores sejam tratados igualmente pelas duas camadas.
+do PR #9. Não use `«…»` em comandos de preenchimento da L1: o conteúdo pode ser interpretado como
+várias atribuições.
 Quando o grafo não cabe, a L2 prioriza rótulos citados, foco e similaridade da L1, sem alterar IDs.
 O JSON de entrada da política tem teto de 1536 bytes UTF-8, deixando espaço para o sistema, o
 template e até 192 tokens de saída em um contexto de 2048. A L2 não envia captura; a L2v recebe uma imagem redimensionada

@@ -58,7 +58,8 @@ def _policy(rng, graph, mode, lang, label, function, stage):
         literal = _literal(rng, lang)
         method = rng.choice(("set", "type")) if mode == "literal" else "type"
         if method == "set":
-            request = f"Preencha {field} com «{literal}»" if pt else f"Fill {field} with «{literal}»"
+            quoted = f'"{literal}"' if '"' not in literal else f'“{literal}”'
+            request = f"Preencha {field} com {quoted}" if pt else f"Fill {field} with {quoted}"
             program = f'set {ref("message")} = "{{v1}}"'
         else:
             request = f"Foque {field} e digite «{literal}»" if pt else f"Focus {field} and type «{literal}»"
