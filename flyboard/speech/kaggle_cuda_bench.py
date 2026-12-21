@@ -70,13 +70,14 @@ def cpp_model(workspace: Path) -> Path:
 
 
 def build_server(workspace: Path, results: Path) -> Path:
-    source = str(workspace / "whisper.cpp")
+    source = workspace / "whisper.cpp"
     build = str(workspace / "whisper-build")
     with (results / "build.log").open("w") as log:
         options = {"stdout": log, "stderr": subprocess.STDOUT}
-        run("git", "clone", "--depth", "1", "--branch", "v1.8.2", "https://github.com/ggml-org/whisper.cpp", source,
-            **options)
-        run("cmake", "-S", source, "-B", build, "-DGGML_CUDA=ON", "-DCMAKE_CUDA_ARCHITECTURES=75",
+        if not (source / ".git").is_dir():
+            run("git", "clone", "--depth", "1", "--branch", "v1.8.2", "https://github.com/ggml-org/whisper.cpp",
+                str(source), **options)
+        run("cmake", "-S", str(source), "-B", build, "-DGGML_CUDA=ON", "-DCMAKE_CUDA_ARCHITECTURES=75",
             "-DGGML_CUDA_NO_VMM=ON", "-DCMAKE_BUILD_TYPE=Release", **options)
         run("cmake", "--build", build, "--config", "Release", "-j", "4", "--target", "whisper-server", **options)
     return Path(build) / "bin" / "whisper-server"
