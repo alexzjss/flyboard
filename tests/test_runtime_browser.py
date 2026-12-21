@@ -346,6 +346,9 @@ def test_hole_values_are_taken_out_of_the_request_by_position_not_by_replacement
 
     k, io = kernel('set @{Nome} = "{{v1}}"', {"v1": "e"})  # "e" is also a letter of every label and verb
     assert k.command('preencha Nome com "e"').ok and value(page, "Nome") == "e" and not io.prompts
+    k, io = kernel('set @{Nome} = "{{v1}}"', {"v1": "Revista «Ciência»"})  # an unquoted value holding a literal
+    assert k.command("preencha Nome com Revista «Ciência»").ok and not io.prompts
+    assert value(page, "Nome") == "Revista «Ciência»"
     k, io = kernel('set @{Nome} = "{{v1}}"', {"v1": "Nome"})  # the value spells the label it goes into
     assert k.command('preencha Nome com "Nome"').ok and value(page, "Nome") == "Nome" and not io.prompts
     k, io = kernel('set @{Nome} = "{{v1}}"\nset @{Email} = "{{v2}}"', {"v1": "Ana Maria", "v2": "Maria"})
