@@ -1,6 +1,6 @@
 # Flyboard — Plano até 30/12/2026
 
-Base: branch `devin/1797825031-runtime-skeleton`. Contratos em [ARCHITECTURE.md](ARCHITECTURE.md).
+Base: branch `devin/1797835798-runtime-skeleton`. Contratos em [ARCHITECTURE.md](ARCHITECTURE.md).
 Cada ticket mexe em arquivos próprios e depende só das interfaces já existentes, então os cinco
 tickets Fusion podem rodar em paralelo desde o dia 1.
 
