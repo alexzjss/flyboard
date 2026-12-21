@@ -6,9 +6,22 @@ from collections.abc import Mapping
 from typing import Protocol
 
 from flyboard.core.graph import UIGraph, norm
-from flyboard.dsl import FlySyntaxError, Program, Selector, Step, holes, loads_program, rewrite
+from flyboard.dsl import (
+    FlySyntaxError,
+    Program,
+    Selector,
+    Step,
+    holes,
+    loads_program,
+    render,
+    rewrite,
+)
 from flyboard.router.base import Proposal, Request
-from flyboard.router.rules import _PATTERNS
+from flyboard.router.rules import _CLICK, _FILL, _OFF, _ON, _PATTERNS, _QUOTED, _WRITE
+
+# A verb the request says -> the ops able to carry it out.
+_SAID = tuple((re.compile(rf"(?<!\w)(?:{verbs})(?!\w)"), ops) for verbs, ops in (
+    (_CLICK, {"invoke"}), (f"{_WRITE}|{_FILL}", {"set", "type"}), (f"{_OFF}|{_ON}", {"toggle", "invoke"})))
 
 
 class PolicyModel(Protocol):
@@ -28,6 +41,45 @@ def _named(selector: Selector, graph: UIGraph, spoken: str) -> bool:
     node = graph.get(selector.ref) if selector.kind == "ref" else None
     name = norm((node.name if node else selector.name) or "")
     return bool(name) and "{" not in name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", spoken) is not None
+
+
+def uncovered(request: str, program: Program, env: Mapping[str, str], graph: UIGraph) -> tuple[str, ...]:
+    """What the request names and `program` leaves out: quoted values, on-screen labels, action verbs.
+
+    A model may return a valid, verifiable program for half of a request. Empty means every value is
+    written, every named control is a target and every verb has a step of its own.
+    """
+    missing: list[str] = []
+    written = {render(step.text, env) for step in program.steps if step.text is not None}
+    for match in _QUOTED.finditer(request):
+        value = next(group for group in match.groups() if group is not None)
+        if value not in written:
+            missing.append(f'"{value}"')
+    spoken = _QUOTED.sub(" ", request)
+    for value in env.values():
+        spoken = spoken.replace(value, " ")
+    spoken = norm(spoken)
+    targets = set()
+    for step in program.steps:
+        if (sel := step.selector) and sel.kind in ("ref", "node"):
+            node = graph.get(sel.ref) if sel.kind == "ref" else None
+            targets.add(norm(node.name if node else render(sel.name or "", env)))
+    labels = {norm(node.name): node.name for node in graph if node.actions and len(node.name.strip()) > 1}
+    for key in sorted(labels, key=len, reverse=True):  # longest first: "Nome completo" before "Nome"
+        said = re.compile(rf"(?<!\w){re.escape(key)}(?!\w)")
+        if said.search(spoken):
+            spoken = said.sub(" ", spoken)  # a label is not a verb ("clique em Enter")
+            if key not in targets:
+                missing.append(labels[key])
+    free = [step.op for step in program.steps]
+    for pattern, ops in _SAID:
+        for verb in pattern.findall(spoken):
+            op = next((op for op in free if op in ops), None)
+            if op is None:
+                missing.append(verb)
+            else:
+                free.remove(op)
+    return tuple(missing)
 
 
 class ModelLayer:
@@ -51,14 +103,15 @@ class ModelLayer:
         used: set[str] = set()
         for step in program.steps:
             rewrite(step, lambda part: used.update(holes(part)) or part)
-        if not used <= env.keys() or not all(env[name] in request.text for name in used):
+        if not used <= env.keys() or not all(env[name] and env[name] in request.text for name in used):
             return None
         spoken = request.text
         for name in used:  # a value that happens to spell a label names no target
             spoken = spoken.replace(env[name], " ")
         if self.named_targets and not all(_named(step.selector, graph, norm(spoken)) for step in program.steps if step.selector):
             return None
-        return Proposal(program, confidence, env={name: env[name] for name in used})
+        env = {name: env[name] for name in used}
+        return Proposal(program, confidence, env=env, missing=uncovered(request.text, program, env, graph))
 
 
 class VisualLayer:

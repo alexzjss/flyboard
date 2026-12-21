@@ -25,6 +25,7 @@ class Proposal:
     layer: str = ""
     env: dict[str, str] = field(default_factory=dict)
     skill: Skill | None = None     # set by L0
+    missing: tuple[str, ...] = ()  # what the request names and the program leaves out (model layers)
 
 
 class Layer(Protocol):

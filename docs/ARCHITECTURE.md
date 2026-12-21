@@ -275,6 +275,16 @@ controle cujo nome aparece no pedido (fora dos valores das lacunas). É uma trav
 cujas escolhas confiantes ainda erram; desligada por padrão porque tira da L2 a paráfrase
 ("envie" → botão "Enviar"), que passa a cair em L4.
 
+**Cobertura.** Um programa válido e verificado pode fazer só metade do pedido (o Holo L6 devolveu
+só a marcação para "marque Aceito os termos e clique em Enviar"); a pós-condição não vê o que não
+foi tentado. `uncovered(request, program, env, graph)` lista o que o pedido nomeia e o programa
+omite: valores entre aspas não escritos, rótulos de controles da tela não usados como alvo e verbos
+de ação sem um passo próprio. Com a lista não vazia (`Proposal.missing`), o kernel pergunta antes
+de agir ("O plano não cobre …. Fazer só isto: …?"); recusado, termina com `incomplete`; aceito,
+executa e **não compila skill**. Uma lacuna com valor vazio também é recusada. Limite: a checagem
+só conhece rótulos presentes na tela e os verbos da gramática da L1; uma omissão dita por paráfrase
+passa.
+
 **Confiança** é uma estimativa de P(verificador passa), não um logit. Aceita-se quando
 `confidence >= threshold[layer] + risk_shift[risk]`:
 

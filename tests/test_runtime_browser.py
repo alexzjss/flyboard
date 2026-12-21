@@ -293,3 +293,40 @@ def test_named_targets_gate_drops_a_confident_pick_the_request_never_named(page)
     assert kernel("Nome").command('ponha "Olá" em Sobrenome').reason == "no_route"  # whole words only
     assert kernel("Nome", "Nome").command('ponha "Nome"').reason == "no_route"  # a value spelling a label names nothing
     assert kernel("E-mail").command('ponha "Olá" em e-mail').ok and value(page, "E-mail") == "Olá"
+
+
+def test_a_model_plan_that_omits_part_of_the_request_asks_first_and_never_becomes_a_skill(page):
+    def kernel(text, answers=()):
+        class Policy:
+            def plan(self, request, graph):
+                ids = {n.name: n.id for n in graph if n.actions}
+                return text.format(**{k.replace("-", "").replace(" ", "_"): v for k, v in ids.items()}), 0.99, {"v1": "Ana"}
+        io = ScriptedIO(list(answers))
+        return Kernel(page, io, layers=[ModelLayer(Policy())]), io
+
+    # A named control, a quoted value and a verb left out: each is asked about before anything runs.
+    k, io = kernel('set @{Nome} = "{{v1}}"')
+    out = k.command('preencha Nome com "Ana" e clique em Próximo')
+    assert out.reason == "incomplete" and value(page, "Nome") == "" and "Próximo" in io.prompts[0]
+    k, io = kernel("invoke @{Nome}")
+    assert k.command('o nome é "Ana"').reason == "incomplete" and '"Ana"' in io.prompts[0]
+    k, io = kernel('set @{Nome} = "{{v1}}"')
+    assert k.command('preencha Nome com "Ana" e clique').reason == "incomplete" and "clique" in io.prompts[0]
+
+    # Approved: it runs, and is not compiled.
+    k, io = kernel('set @{Nome} = "{{v1}}"', [True])
+    out = k.command('preencha Nome com "Ana" e clique em Próximo')
+    assert out.ok and value(page, "Nome") == "Ana" and not out.compiled and not out.skill
+
+    # Complete: no question, compiled as before.
+    page.open(page.page.url)
+    k, io = kernel('set @{Nome} = "{{v1}}"\ninvoke @{Próximo}')
+    out = k.command('preencha Nome com "Ana" e clique em Próximo')
+    assert out.ok and not io.prompts and out.compiled
+
+    # An empty hole value copies nothing: it would clear the field unasked.
+    page.open(page.page.url)
+    class Blank:
+        def plan(self, request, graph):
+            return f'set @{next(n.id for n in graph if n.name == "Nome" and n.actions)} = "{{v1}}"', 0.99, {"v1": ""}
+    assert Kernel(page, ScriptedIO(), layers=[ModelLayer(Blank())]).command("limpe Nome").reason == "no_route"

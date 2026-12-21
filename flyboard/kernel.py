@@ -123,6 +123,9 @@ class Kernel:
                 self.io.notify(f"Não sei fazer isso ainda: “{text}”.")
                 break
             outcome.layer = proposal.layer
+            if proposal.missing and not self.io.confirm(self._partial(proposal, graph)):
+                outcome.reason = "incomplete"
+                break
             run = self.interpreter.run(proposal.program, proposal.env, envelope=self.envelope)
             outcome.traces += run.traces
             outcome.ok, outcome.reason = run.ok, run.reason
@@ -144,10 +147,21 @@ class Kernel:
             skip.add(proposal.layer)
         return self._finish(outcome, began, text, proposal.env if proposal else None)
 
+    def _partial(self, proposal: Proposal, graph) -> str:
+        """Ask before running a plan that leaves out something the request names."""
+        plan = []
+        for step in proposal.program.steps:
+            sel = step.selector
+            node = graph.get(sel.ref) if sel and sel.kind == "ref" else None
+            plan.append(self.interpreter._prompt(step, node, proposal.env).removeprefix("Confirmar: ").rstrip("?"))
+        return f"O plano não cobre {', '.join(proposal.missing)}. Fazer só isto: {'; '.join(plan)}?"
+
     def _learn(self, text: str, proposal: Proposal, graph, run: RunResult, outcome: Outcome) -> None:
         if proposal.skill:
             self.store.record(proposal.skill, ok=True)
             outcome.skill = proposal.skill.name
+            return
+        if proposal.missing:  # half of a request must not become what the whole request means
             return
         confirmed = {t.index: t.confirmed for t in run.traces if t.confirmed}
         compiled = compile_skill(text, proposal.program, proposal.env, graph, confirmed)
