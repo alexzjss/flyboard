@@ -5,7 +5,7 @@ import pytest
 
 from flyboard.core.io import ScriptedIO
 from flyboard.core.safety import Envelope, Risk
-from flyboard.dsl import loads_program
+from flyboard.dsl import loads, loads_program
 from flyboard.executor import Interpreter
 from flyboard.kernel import Kernel
 from flyboard.perception import Observer, serialize
@@ -170,3 +170,37 @@ def test_kill_switch_stops_before_the_next_action(page):
     finally:
         del page.set_value
     assert run.reason == "cancelled" and value(page, "E-mail") in ("", None)
+
+
+def test_skill_confirm_names_the_real_action(page):
+    io = ScriptedIO([True, False])
+    program = loads_program('invoke button "Próximo"\nconfirm "Ir para a próxima etapa?"\ninvoke button "Enviar"')
+    run = Interpreter(page, io).run(program)
+    assert "Enviar" in io.prompts[0]
+
+
+def test_commit_that_fails_verification_is_not_repeated(page, tmp_path):
+    page.page.evaluate("() => { document.getElementById('send').onclick = () => { window.sent = (window.sent || 0) + 1; }; }")
+    Interpreter(page, ScriptedIO()).run(loads_program('invoke button "Próximo"'))
+    kernel = Kernel(page, ScriptedIO([True, True, True]), store=SkillStore(tmp_path))
+    kernel.store.add(loads('skill enviar():\n  say "enviar"\n  confirm "Enviar?"\n'
+                           '  invoke button "Enviar" => exists dialog "Pronto" within 200ms  -- clique em Enviar\n')[0])
+    outcome = kernel.command("enviar")
+    assert not outcome.ok and outcome.reason == "postcondition"
+    assert page.page.evaluate("window.sent") == 1
+
+
+def test_journal_redacts_inlined_values(page):
+    kernel = Kernel(page, ScriptedIO())
+    kernel.interpreter.run(loads_program('focus textbox "Nome"'))
+    kernel.dictate("segredo 123")
+    kernel.command("preencha Nome com outro segredo")
+    assert "segredo" not in repr(kernel.journal.rows)
+
+
+def test_non_editable_textbox_role_falls_back_instead_of_crashing(page):
+    page.page.evaluate("document.body.insertAdjacentHTML('afterbegin', '<div role=\"textbox\" aria-label=\"Falso\">x</div>')")
+    node = next(n for n in page.snapshot() if n.name == "Falso")
+    assert "editable" not in node.states
+    run = Interpreter(page, ScriptedIO()).run(loads_program('set textbox "Falso" = "y" within 200ms'))
+    assert not run.ok and run.reason in ("postcondition", "unavailable")

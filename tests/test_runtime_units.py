@@ -162,3 +162,39 @@ def test_compile_replaces_refs_by_semantic_selectors():
 
 def test_dictation_format_is_literal():
     assert format_dictation(" Ol\u0061\u0301, {mundo}! 😀 ") == "Olá, {mundo}! 😀"
+
+
+def test_fill_value_keeps_its_own_conjunction_and_punctuation():
+    layer = RuleLayer()
+    assert layer.propose(Request("preencha Nome com Ana e Bia"), FORM).env == {"v1": "Ana e Bia"}
+    assert layer.propose(Request("preencha Nome com Silva,  José"), FORM).env == {"v1": "Silva,  José"}
+    assert layer.propose(Request("digite Olá!"), FORM).env == {"v1": "Olá!"}
+    assert layer.propose(Request("clique em Próximo."), FORM).confidence == 1.0
+
+
+def test_repeated_value_is_not_generalised():
+    trigger, mapping, bindings = generalise("preencha Nome com Nome", {"v1": "Nome"})
+    assert trigger == "preencha Nome com Nome" and not bindings and mapping == {"v1": "Nome"}
+
+
+def test_skill_slot_does_not_swallow_clauses_or_collapse_spaces():
+    store = SkillStore()
+    text = "digite olá"
+    proposal = RuleLayer().propose(Request(text), FORM)
+    skill, _ = compile_skill(text, proposal.program, proposal.env, FORM)
+    store.add(skill)
+    assert store.match("digite a  b", FORM)[1] == {"p1": "a  b"}
+    assert store.match("digite olá e clique em Enviar", FORM) is None
+    assert store.match("digite olá, E-mail com x", FORM) is None
+
+
+def test_line_separator_inside_string_round_trips():
+    (skill,) = loads(EMAIL)
+    odd = loads(dumps(skill).replace("Enviar email para {para}?", "a\u2028b\u0085c"))
+    assert odd[0].steps[3].text == "a\u2028b\u0085c"
+
+
+def test_scope_with_parameter_is_rejected():
+    scoped = EMAIL.replace('  say "enviar email para {para} dizendo {corpo}"\n',
+                           '  say "enviar email para {para} dizendo {corpo}"\n  in window "{para}"\n')
+    assert any(i.code == "E008" for i in errors(loads(scoped)[0]))

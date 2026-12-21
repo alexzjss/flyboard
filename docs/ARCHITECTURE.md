@@ -182,7 +182,9 @@ skill preencha_nome_com_e_mail_com_e_clique_em(p1, p2):
 - Lacunas são substituídas só no momento da execução, e só por texto do pedido do usuário. O valor
   de uma lacuna nunca é reinterpretado como Fly.
 - `set` substitui o valor do campo; `type` insere no foco atual. Ambos em bloco.
-- `confirm` pede aprovação e autoriza **apenas o passo seguinte**.
+- `confirm` pede aprovação e autoriza **apenas o passo seguinte**. O texto mostrado sempre inclui a ação real
+  que será liberada (ex.: `→ Confirmar: acionar “Enviar”?`), para que uma skill não peça aprovação
+  com um texto e execute outra coisa.
 - `-- intent` guarda o pedido em linguagem natural que originou o passo. É o que permite reparo.
 
 ### 5.3 Pós-condições
@@ -212,6 +214,7 @@ Uma skill só entra na biblioteca se `check()` não retornar erro:
 | E003 | passo de classe COMMIT sem `confirm` imediatamente antes |
 | E004–E006 | gatilho e parâmetros inconsistentes |
 | E007 | skill vazia |
+| E008 | escopo (`in`) com lacuna |
 
 E003 é conservador: alvo com lacuna ou só conhecido em execução conta como COMMIT.
 
@@ -236,6 +239,8 @@ Quando um passo de skill falha com `not_found`, `ambiguous` ou `postcondition`:
 2. O conserto roda; se verificar, o resto da skill continua do passo seguinte.
 3. O conserto é reescrito nos parâmetros da skill e gravado com `version + 1`, após `check()`.
 4. Três falhas seguidas sem conserto põem a skill em quarentena.
+
+Um passo que já agiu e falhou só na pós-condição nunca é refeito: o kernel para e informa.
 
 Uma confirmação já dada antes do passo quebrado vale para o conserto; um conserto de classe
 COMMIT sem confirmação prévia pede confirmação de novo.
