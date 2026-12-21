@@ -10,6 +10,7 @@ from flyboard.core.io import UserIO
 from flyboard.core.safety import CancelToken, Envelope, Risk
 from flyboard.dsl import Program, Selector, Step, substitute
 from flyboard.executor import REPAIRABLE, Grounder, Interpreter, RunResult, StepTrace
+from flyboard.verifier import resolve
 from flyboard.journal import Journal
 from flyboard.platform.base import Platform
 from flyboard.router import (
@@ -164,7 +165,8 @@ class Kernel:
         for index in indexes:
             step = proposal.program.steps[index]
             sel = step.selector
-            node = graph.get(sel.ref) if sel and sel.kind == "ref" else None
+            nodes = resolve(sel, graph, proposal.env, step.op) if sel and sel.kind != "visual" else []
+            node = nodes[0] if len(nodes) == 1 else None
             plan.append(self.interpreter._prompt(step, node, proposal.env).removeprefix("Confirmar: ").rstrip("?"))
         return plan
 

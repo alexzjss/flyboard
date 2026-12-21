@@ -329,11 +329,20 @@ def test_hole_values_are_taken_out_of_the_request_by_position_not_by_replacement
     assert k.command('preencha Nome com "e"').ok and value(page, "Nome") == "e" and not io.prompts
     k, io = kernel('set @{Nome} = "{{v1}}"', {"v1": "Nome"})  # the value spells the label it goes into
     assert k.command('preencha Nome com "Nome"').ok and value(page, "Nome") == "Nome" and not io.prompts
+    # One hole written twice: neither quoted "Próximo" names the button, so the click is asked about.
+    k, io = kernel('set @{Nome} = "{{v1}}"\nset @{Email} = "{{v1}}"\ninvoke @{Próximo}', {"v1": "Próximo"})
+    assert k.command('ponha "Próximo" em Nome e "Próximo" em E-mail').reason == "declined"
+    assert io.prompts == ["Acionar “Próximo”?"] and value(page, "Nome") == "Nome"
+    k, _ = kernel('set @{Nome} = "{{v1}}"', {"v1": "Ana"})  # unquoted and said twice: which one is the value?
+    assert k.command("escreva Ana para Ana em Nome").reason == "no_route" and value(page, "Nome") == "Nome"
+
+    class Policy:
+        def plan(self, request, graph):
+            return 'set textbox "Nome" = "{v1}"', 0.99, {"v1": "Ana"}
+    assert Kernel(page, ScriptedIO(), layers=[ModelLayer(Policy())]).command("escreva Ana para Ana em Nome").ok
     k, io = kernel('set @{Nome} = "{{v1}}"\nset @{Email} = "{{v2}}"\ninvoke @{Próximo}', {"v1": "Próximo", "v2": "e"})
     out = k.command('preencha Nome com "Próximo", E-mail com "e" e clique em Próximo')
     assert out.ok and [t.verified for t in out.traces] == [True] * 3 and not io.prompts
-    k, _ = kernel('set @{Mensagem} = "{{v1}}"', {"v1": "Ana"})  # unquoted and said twice: which one is the value?
-    assert k.command("escreva Ana para Ana em Mensagem").reason == "no_route" and value(page, "Mensagem") == ""
 
 
 def test_an_unnamed_target_is_confirmed_before_a_click_and_never_written_to_or_learned(page):
@@ -351,6 +360,9 @@ def test_an_unnamed_target_is_confirmed_before_a_click_and_never_written_to_or_l
     assert kernel("invoke @{Próximo}", confidence=0.8)[0].command("avance").reason == "no_route"  # not sure enough
     assert kernel("toggle @{Nome} on")[0].command("avance").reason == "no_route"  # the verb does not fit the control
     assert kernel('set @{Nome} = "x"')[0].command("avance").reason == "no_route"  # never a write
+    assert kernel("invoke @{Próximo}")[0].command("clique em Enviar").reason == "no_route"  # another control was named
+    k, io = kernel("invoke button")  # the prompt names the one control a bare role resolves to
+    assert k.command("avance").reason == "declined" and io.prompts == ["Acionar “Próximo”?"]
     k, io = kernel("invoke @{Próximo}", [True])
     out = k.command("avance para a próxima etapa")  # accepted: runs, and is not what the words mean next time
     assert out.ok and not out.compiled and io.prompts == ["Acionar “Próximo”?"]
