@@ -33,8 +33,7 @@ _PATTERNS = (
 )
 _PAIR = re.compile(rf"{_FIELD}(?P<t>.+?)\s+(?:com|with|to|como)\s+(?P<v>.+)", re.IGNORECASE)
 _PAIR_SPLIT = re.compile(r"(\s*,\s*(?:e\s+|and\s+)?|\s+(?:e|and)\s+)")
-# Doubled quotes first: in `""x""` the inner pair belongs to the value.
-_QUOTED = re.compile(r'"("[^"]+")"|"([^"]*)"|“([^”]*)”|\'([^\']*)\'')
+_QUOTED = re.compile(r'"([^"]*)"|“([^”]*)”|\'([^\']*)\'')
 _NEED = {"click": "invoke", "write": "set_value", "fill": "set_value", "on": "toggle", "off": "toggle"}
 
 
@@ -86,7 +85,7 @@ class RuleLayer:
             return f"\x00{len(quoted) - 1}\x00"
 
         text = _QUOTED.sub(protect, request.text.strip())
-        if '"' in text or "" in quoted:  # quotes that do not pair up, or an empty value: no literal to copy
+        if '"' in text or "" in quoted:  # `""x""`, a stray quote, an empty value: no one literal to copy
             return None
         steps: list[Step] = []
         env: dict[str, str] = {}
