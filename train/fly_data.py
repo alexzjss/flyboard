@@ -108,7 +108,7 @@ def _policy(rng, graph, mode, lang, label, function, stage, *, l7=False):
 
 
 def policy_row(graph, request, program, goal):
-    masked, slots = slots_for(request)
+    masked, slots = slots_for(request, graph)
     tree = policy_tree(masked, graph, tuple(slots.values()))
     if tree is None:
         raise ValueError("Synthetic policy request exceeds the prompt budget")
@@ -202,7 +202,7 @@ def make_row(platform, rng, split, mode, lang, surface, directory, name, *, l7=F
 
 
 def verified_policy(platform, row, html, name):
-    _, slots = slots_for(row["request"])
+    _, slots = slots_for(row["request"], platform.snapshot())
     if row["steps"]:
         result = Interpreter(platform, ScriptedIO([True] * 4), default_within_ms=250).run(
             loads_program(row["target"]), slots)

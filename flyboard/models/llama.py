@@ -153,7 +153,7 @@ class HoloPolicy:
         self.client, self.calibration = client, calibration
 
     def generate(self, request: str, graph: UIGraph) -> tuple[Completion, dict[str, str]]:
-        masked, slots = slots_for(request)
+        masked, slots = slots_for(request, graph)
         if len(slots) > MAX_SLOTS:
             return Completion("-- abstain", None, True), {}
         tree = policy_tree(masked, graph, tuple(slots.values()))

@@ -375,6 +375,17 @@ def test_l9_replays_l7_and_holds_out_architect_pairs(tmp_path, monkeypatch):
     assert fixed.isdisjoint((row["request"], row.get("html")) for row in rows)
 
 
+def test_compact_slots_require_editable_field_not_action():
+    graph = UIGraph({
+        "n1": Node("n1", "textbox", "Nome", actions=frozenset({"set_value"})),
+        "n2": Node("n2", "button", "Ações", actions=frozenset({"invoke"})),
+    })
+    assert slots_for('Acione: "Salvar"') == ('Acione: "Salvar"', {})
+    assert slots_for('Ações: "Salvar"', graph) == ('Ações: "Salvar"', {})
+    assert slots_for('Nome: "Ana", Ações: "Salvar"', graph) == (
+        'Nome: {v1}, Ações: "Salvar"', {"v1": "Ana"})
+
+
 def test_bare_value_uses_first_separator_and_preserves_following_action():
     assert slots_for("preencha Nome com Ana com acento") == (
         "preencha Nome com {v1}", {"v1": "Ana com acento"})

@@ -49,12 +49,13 @@ _BARE = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     rf"preencha +{_FIELD}? +com +(?P<value>{_BARE_VALUE}){_ACTION_TAIL}",
     rf"digite +(?P<value>{_BARE_VALUE}) +no +campo +{_FIELD}?{_ACTION_TAIL}",
 ))
-_COMPACT_FIELD = re.compile(rf"\s*(?:,\s*)?{_FIELD}:\s*", re.IGNORECASE)
+_COMPACT_FIELD = re.compile(rf"\s*(?:,\s*)?(?P<label>{_FIELD}):\s*", re.IGNORECASE)
+_COLON_ACTION = re.compile(rf"^(?:{_CLICK}|{_ON}|{_OFF})\b", re.IGNORECASE)
 _VALUE_DESTINATION = re.compile(rf"\s+(?:em|no|na)\s+{_FIELD}\s+e\s+", re.IGNORECASE)
 _POSITIONAL_FORM = re.compile(r"\s*preencha\s+o\s+formulário\s+com\s*", re.IGNORECASE)
 
 
-def slots_for(request: str) -> tuple[str, dict[str, str]]:
+def slots_for(request: str, graph: UIGraph | None = None) -> tuple[str, dict[str, str]]:
     """Replace quoted values and explicit typing tails with numbered copy slots."""
     slots: dict[str, str] = {}
 
@@ -62,6 +63,14 @@ def slots_for(request: str) -> tuple[str, dict[str, str]]:
         name = f"v{len(slots) + 1}"
         slots[name] = value
         return "{" + name + "}"
+
+    def compact_field(prefix: str) -> bool:
+        match = _COMPACT_FIELD.fullmatch(prefix)
+        if not match or _COLON_ACTION.match(match["label"]):
+            return False
+        if graph is None:
+            return True
+        return any(norm(node.name) == norm(match["label"]) and "set_value" in node.actions for node in graph)
 
     parts = []
     end = 0
@@ -79,11 +88,11 @@ def slots_for(request: str) -> tuple[str, dict[str, str]]:
         if match["quoted"]:
             if not slots:
                 positional = bool(_POSITIONAL_FORM.fullmatch(prefix))
-                compact = bool(_COMPACT_FIELD.fullmatch(prefix) and not _VALUE_PREFIX.search(prefix))
+                compact = compact_field(prefix) and not _VALUE_PREFIX.search(prefix)
                 value_first = bool(re.fullmatch(r"\s*coloque\s+", prefix, re.IGNORECASE))
             is_value = (_VALUE_PREFIX.search(prefix)
                         or (place_value and _PLACE_FIELD.fullmatch(prefix) and not _PLACE_CONTROL.search(prefix))
-                        or (compact and _COMPACT_FIELD.fullmatch(prefix))
+                        or (compact and compact_field(prefix))
                         or (positional and re.fullmatch(r"\s+e\s+", prefix, re.IGNORECASE))
                         or (value_first and _VALUE_DESTINATION.fullmatch(prefix)
                             and re.match(rf"\s+(?:em|no|na)\s+{_FIELD}", request[end:], re.IGNORECASE))
