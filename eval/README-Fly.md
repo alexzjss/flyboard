@@ -41,6 +41,18 @@ Use `--curriculum l9` para repetir os 2.560 exemplos L7 completos, com
 e vizinhos plausíveis. A mistura é embaralhada pelo SFT e treinada desde o Holo
 base, com 960 atualizações FP32. A suíte fixa do Arquiteto fica separada.
 
+### L10 experimental
+
+A [v2 do notebook L10](https://www.kaggle.com/code/alexdejesussantana/flyboard-l10-fly-sft/versions/2)
+treinou com 3.840 exemplos da mistura L9 e 1.600 das novas famílias L10 (29,4%).
+O notebook exportou os três GGUFs do [dataset privado L10](https://www.kaggle.com/datasets/alexdejesussantana/flyboard-l10-gguf).
+A L10 acertou 9/9 casos novos do Arquiteto e não regrediu na suíte fixa, mas
+falhou no gate de quatro passos no sintético CPU: 39/40 (97,5%) contra
+40/40 da L9, abaixo do mínimo de 98%. A L9 permanece padrão de texto e a L2v
+continua desligada. Para reproduzir a avaliação L10, use a
+[calibração experimental Q4_K_M](../configs/holo-fly-l10-q4_k_m-calibration.json)
+somente com os pesos identificados pelos hashes no arquivo.
+
 ### L2v-1 experimental
 
 `python -m train.fly_l7_kaggle --curriculum l2v1` treina uma LoRA visual

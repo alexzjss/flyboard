@@ -1,0 +1,30 @@
+{
+  "samples": 160,
+  "L2_rates": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    1,
+    1,
+    1,
+    0.9375
+  ],
+  "L2v_rates": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    0.125,
+    0.25,
+    null,
+    null,
+    null
+  ],
+  "model": "Holo-3.1-0.8B Fly L10 SFT Q4_K_M",
+  "model_sha256": "761e833cdd2e09257f86ccd6ea1d971082d0855df0d46c21af58edd783339360",
+  "mmproj_sha256": "ff706db120cb1445da2db2761ed700d5d4e9c3d69ab7b967742badf389a56645"
+}
