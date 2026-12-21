@@ -167,7 +167,8 @@ def demo(*, url: str | None = None, wav: Path | str | None = None, stt_model: Pa
     elif Path(url).exists():
         url = Path(url).resolve().as_uri()
     io = ScriptedIO()
-    io.confirm = lambda prompt: io.prompts.append(prompt) or True
+    # The demo approves the send, never a plan that leaves out part of the request.
+    io.confirm = lambda prompt: io.prompts.append(prompt) or not prompt.startswith("O plano não cobre")
     with TemporaryDirectory() as skills:
         product = build(io, platform="browser", platform_options={"url": url, "headless": headless},
                         skills=skills, llama_port=llama_port, stt_model=stt_model,
