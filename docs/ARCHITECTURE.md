@@ -317,21 +317,30 @@ Caso contrário o kernel para e informa onde parou.
 
 ## 7. Orçamento de latência
 
-Metas para o PC alvo (GTX 1650 Super, 4 GB). Coluna "medido" é do backend de navegador na VM de
-desenvolvimento (CPU, Chromium headless); **nada foi medido ainda no Windows nem com modelos reais**.
+Metas para o PC alvo (GTX 1650 Super, 4 GB). Salvo indicação explícita na própria linha, a coluna
+"medido" é do backend de navegador na VM de desenvolvimento (CPU, Chromium headless); **nada foi
+medido ainda no Windows nem com modelos reais**.
 
-| Etapa | Meta | Medido (browser, VM) |
+| Etapa | Meta | Medido |
 |---|---|---|
-| Snapshot do grafo | ≤ 10 ms | 2,2 ms (7 nós) |
-| Roteamento L0 / L1 | ≤ 1 ms | 0,08 ms / 0,5 ms |
-| Passo semântico verificado | ≤ 30 ms | ~6 ms |
-| Skill de 3 passos (L0), pedido → verificado | ≤ 50 ms | 17 ms p50, 24 ms máx (30 execuções) |
-| Ditado, texto final → campo verificado | ≤ 50 ms | 7 ms p50 (150 caracteres) |
+| Snapshot do grafo | ≤ 10 ms | 2,0 ms p50, 7 nós, 100 amostras ([PR #7](https://github.com/alexzjss/flyboard/pull/7)) |
+| Roteamento L0 / L1 | ≤ 1 ms | 0,03 ms / 0,12 ms p50, 1.000 amostras ([PR #7](https://github.com/alexzjss/flyboard/pull/7)) |
+| Passo semântico verificado | ≤ 30 ms | 3,8 ms p50, 30 execuções ([PR #7](https://github.com/alexzjss/flyboard/pull/7)) |
+| Skill de 3 passos (L0), pedido → verificado | ≤ 50 ms | 17,6 ms p50, 24,1 ms máx, 30 execuções ([PR #7](https://github.com/alexzjss/flyboard/pull/7)) |
+| Ditado, texto final → campo verificado | ≤ 50 ms | 7,3 ms p50, 150 caracteres, 30 execuções ([PR #7](https://github.com/alexzjss/flyboard/pull/7)) |
 | STT, soltar tecla → texto final | ≤ 250 ms | não medido (B2) |
 | **Ditado ponta a ponta** | **≤ 300 ms** | não medido |
-| L2 Holo, pedido → programa | ≤ 600 ms | não medido (B3); FP32 na T4 foi 2,2–2,6 s |
+| L2 Holo, pedido → programa | ≤ 600 ms | não medido (B3). Referência não equivalente: benchmark de ação isolada em 120 passos sintéticos, Kaggle Tesla T4 FP32, p50 de 2,2 s no modelo base e 2,6 s no SFT ([PR #1](https://github.com/alexzjss/flyboard/pull/1)) |
 | L2v localização visual | ≤ 800 ms | não medido (B3) |
 | VRAM total (Holo + STT) | ≤ 3,5 GB | não medido |
+
+Os números marcados com PR #7 foram medidos em 21/12/2026 no backend `browser` da VM de
+desenvolvimento Linux (2 CPUs, Python 3.10.12, Playwright 1.66.1, Chromium headless 161.0.8219.4),
+na página `tests/pages/form.html`: snapshot em 100 amostras após 5 de aquecimento; roteamento em
+1.000 amostras após 10 de aquecimento, com uma skill compilada para L0; passos, skill e ditado em
+30 execuções. É uma medição operacional, não o benchmark formal do B5. Quando um ticket medir de
+novo uma etapa, esta coluna deve ser substituída pelo novo valor e pela referência do PR que trouxe
+a medição.
 
 Como o orçamento é atingido:
 
