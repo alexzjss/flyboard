@@ -1,10 +1,14 @@
 import json
 from dataclasses import asdict, dataclass
+from math import ceil
 
 
 def normalize_box(box, width, height):
-    return tuple(max(0, min(1000, round(v * 1000 / scale)))
-                 for v, scale in zip(box, (width, height, width, height)))
+    left, top, right, bottom = box
+    return (ceil(max(0, left) * 1000 / width),
+            ceil(max(0, top) * 1000 / height),
+            ceil(min(width, right) * 1000 / width) - 1,
+            ceil(min(height, bottom) * 1000 / height) - 1)
 
 
 @dataclass(frozen=True)

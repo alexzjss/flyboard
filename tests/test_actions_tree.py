@@ -63,7 +63,7 @@ def test_literal_and_composed_rewards():
 
 
 def test_tree_delta_and_bounds():
-    assert normalize_box((-3, 5, 120, 35), 100, 50) == (0, 100, 1000, 700)
+    assert normalize_box((-3, 5, 120, 35), 100, 50) == (0, 100, 999, 699)
     before = Node("a", "textbox", "Título", (0, 0, 50, 50))
     after = Node("a", "textbox", "Título", before.bbox, focused=True, state="value=A")
     removed = Node("b", "button", "Cancel", before.bbox)
@@ -75,3 +75,17 @@ def test_tree_delta_and_bounds():
     assert json.loads(add[2:])["parent"] == "a"
     assert [json.loads(line)["name"] for line in tree.splitlines()] == ["Título", "Renomear"]
     assert serialize([after], [after])[1] == ""
+
+
+@pytest.mark.parametrize(("point", "reward"), [
+    ((101, 300), 0),
+    ((100, 301), 0),
+    ((101, 301), 1),
+    ((199, 399), 1),
+    ((200, 399), 0),
+    ((199, 400), 0),
+])
+def test_normalized_box_rewards_only_points_inside_the_dom_rect(point, reward):
+    bbox = normalize_box((10.03, 30.02, 20.0, 40.0), 100, 100)
+    verifier = {"action": "click", "bbox": bbox}
+    assert binary_reward({"action": "click", "x": point[0], "y": point[1]}, verifier) == reward
