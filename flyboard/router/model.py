@@ -22,6 +22,7 @@ from flyboard.router.rules import _CLICK, _FILL, _OFF, _ON, _PATTERNS, _QUOTED, 
 from flyboard.verifier import resolve
 
 ASK = 0.9  # an unnamed target is put to the user only when the model is at least this sure
+_REQUEST_QUOTED = re.compile(r'«([^»]*)»|' + _QUOTED.pattern)
 
 # A verb the request says -> the steps able to carry it out (`op`, or `op arg`).
 _SAID = tuple((re.compile(rf"(?<!\w)(?:{verbs})(?!\w)"), ops) for verbs, ops in (
@@ -56,9 +57,10 @@ def _outside(request: str, values) -> str | None:
     labels and verbs around it.
     """
     values = set(values)
-    quoted = [(m.start(), m.end(), next(g for g in m.groups() if g is not None)) for m in _QUOTED.finditer(request)]
+    quoted = [(m.start(), m.end(), next(g for g in m.groups() if g is not None))
+              for m in _REQUEST_QUOTED.finditer(request)]
     spans = [(a, b) for a, b, text in quoted if text in values]
-    bare = _QUOTED.sub(lambda m: " " * len(m.group()), request)
+    bare = _REQUEST_QUOTED.sub(lambda m: " " * len(m.group()), request)
     for value in values - {text for _, _, text in quoted}:
         found = [m.start() for m in re.finditer(re.escape(value), bare)]
         if len(found) != 1:
@@ -83,13 +85,13 @@ def uncovered(request: str, program: Program, env: Mapping[str, str], graph: UIG
             node = graph.get(sel.ref) if sel.kind == "ref" else None
             targets.add(norm(node.name if node else render(sel.name or "", env)))
     written = Counter(render(step.text, env) for step in program.steps if step.text is not None)
-    for match in _QUOTED.finditer(request):
+    for match in _REQUEST_QUOTED.finditer(request):
         value = next(group for group in match.groups() if group is not None)
         if written[value]:  # every quoted literal is a value here, and each one needs a write of its own
             written[value] -= 1
         else:
             missing.append(f'"{value}"')
-    spoken = norm(_QUOTED.sub(" ", _outside(request, env.values()) or request))
+    spoken = norm(_REQUEST_QUOTED.sub(" ", _outside(request, env.values()) or request))
     labels = {norm(node.name): node.name for node in graph if node.actions and len(node.name.strip()) > 1}
     for key in sorted(labels, key=len, reverse=True):  # longest first: "Nome completo" before "Nome"
         said = re.compile(rf"(?<!\w){re.escape(key)}(?!\w)")

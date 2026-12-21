@@ -316,6 +316,25 @@ def test_named_targets_gate_drops_a_confident_pick_the_request_never_named(page)
     assert kernel("E-mail").command('ponha "Olá" em e-mail').ok and value(page, "E-mail") == "Olá"
 
 
+def test_bound_guillemet_literal_does_not_trigger_partial_confirmation(page):
+    literal = 'Coração “aspas” — 東京 😀'
+    page.page.locator("#next").click()
+
+    class Policy:
+        def plan(self, request, graph):
+            return 'set textbox "Mensagem" = "{v1}"\ninvoke button "Enviar"', 0.99, {"v1": literal}
+
+    io = ScriptedIO([False])
+    k = Kernel(page, io, layers=[ModelLayer(Policy())])
+    request = f'preencha Mensagem com «{literal}» e clique em Enviar'
+    program = loads_program(Policy().plan(request, page.snapshot())[0])
+    assert uncovered(request + ' e "outro"', program, {"v1": literal}, page.snapshot()) == ('"outro"',)
+    assert k.command(request).reason == "declined"
+    assert value(page, "Mensagem") == literal
+    assert page.page.locator("#status").text_content() == ""
+    assert io.prompts == ["Confirmar: acionar “Enviar”?"]
+
+
 def test_hole_values_are_taken_out_of_the_request_by_position_not_by_replacement(page):
     def kernel(plan, env):
         class Policy:
