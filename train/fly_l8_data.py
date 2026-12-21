@@ -102,7 +102,7 @@ def form(rng, mode, lang, literal):
     return html, request, steps, goal
 
 
-def visual_scene(rng, lang, name, directory, platform, *, absent=None, embedded=False):
+def visual_scene(rng, lang, name, directory, platform, *, absent=None, embedded=False, varied=False):
     colors = (("red", "vermelho", "#ce303b"), ("blue", "azul", "#244ac9"),
               ("green", "verde", "#1b8d55"), ("orange", "laranja", "#e58720"),
               ("purple", "roxo", "#8f38bb"))
@@ -117,6 +117,14 @@ def visual_scene(rng, lang, name, directory, platform, *, absent=None, embedded=
     width, height = viewport["width"], viewport["height"]
     bg = rng.choice(("#f8f8fc", "#e4edf4", "#252635", "#383a42"))
     columns, rows = rng.choice(((3, 3), (4, 2), (2, 4)))
+    left, top, right, bottom = 0, 48 if embedded else 0, width, height
+    if varied:
+        bg = rng.choice(("#fdf9ec", "#edf5eb", "#181525", "#263836", bg))
+        columns, rows = rng.choice(((2, 4), (4, 2), (3, 3), (5, 2), (2, 5), (4, 3), (3, 4)))
+        left, top, right, bottom = rng.choice((
+            (0, 48, width, height), (width // 5, 48, width, height),
+            (0, 48, width * 4 // 5, height), (0, height // 5, width, height * 4 // 5),
+        ))
     cells = rng.sample(range(columns * rows), count)
     parts = [f'<!doctype html><style>body{{background:{bg}}}i{{position:absolute}}</style>']
     if embedded:
@@ -125,11 +133,14 @@ def visual_scene(rng, lang, name, directory, platform, *, absent=None, embedded=
         parts.append('<style>header{background:#202636;color:white;padding:12px;'
                      'font:16px system-ui}small{margin-left:2em}body{margin:0}</style>'
                      f'<header>{heading}<small>{tools}</small></header>')
+    if varied:
+        parts.append(f'<div style="position:absolute;left:{left}px;top:{top}px;right:{width-right}px;'
+                     f'bottom:{height-bottom}px;border:1px solid #8888"></div>')
     for index, (cell, (color, shape)) in enumerate(zip(cells, options, strict=False)):
-        top = 48 if embedded else 0
-        cell_w, cell_h = width // columns, (height - top) // rows
-        size = rng.randrange(24 if embedded else 30, min(cell_w, cell_h, 128 if embedded else 112))
-        x = (cell % columns) * cell_w + rng.randrange(cell_w - size)
+        cell_w, cell_h = (right - left) // columns, (bottom - top) // rows
+        size = rng.randrange(16 if varied else 24 if embedded else 30,
+                             min(cell_w, cell_h, 166 if varied else 128 if embedded else 112))
+        x = left + (cell % columns) * cell_w + rng.randrange(cell_w - size)
         y = top + (cell // columns) * cell_h + rng.randrange(cell_h - size)
         parts.append(f'<i id="shape{index}" style="left:{x}px;top:{y}px;width:{size}px;height:{size}px;'
                      f'background:{color[2]};border-radius:{shape[2]};{shape[3]}"></i>')

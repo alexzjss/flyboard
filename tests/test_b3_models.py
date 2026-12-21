@@ -243,6 +243,17 @@ def test_grounder_and_writer_handle_their_own_contracts_and_errors(server):
         LlamaClient("https://example.org")
 
 
+def test_llama_client_selects_lora_per_request(server):
+    client, received, responses = server
+    responses.extend([(200, "null", "stop")] * 3)
+    url = f"http://{client.host}:{client.port}"
+    for adapter in (0, 1, None):
+        LlamaClient(url, lora_id=adapter).complete("system", "request", max_tokens=32)
+    assert [payload.get("lora") for _, payload in received] == [
+        [{"id": 0, "scale": 1.0}], [{"id": 1, "scale": 1.0}], None,
+    ]
+
+
 def test_uncalibrated_model_confidence_stays_below_edit_and_commit_floors(server):
     client, _, responses = server
     responses.extend([(200, 'set @n1 = "{v1}"\ninvoke button "Enviar"', "stop"),
@@ -659,9 +670,16 @@ def test_l2v1_visual_only_splits(tmp_path):
                 assert left <= x < right and top <= y < bottom
 
 
-def test_embedded_visual_board_shapes_do_not_overlap(tmp_path):
-    generate(tmp_path, count=0, calibration_count=0, test_count=400, curriculum="l2v1")
+@pytest.mark.parametrize(("profile", "count"), [("l2v1", 400), ("l2v2", 96)])
+def test_embedded_visual_board_shapes_do_not_overlap(tmp_path, profile, count):
+    generate(tmp_path, count=0, calibration_count=0, test_count=count, curriculum=profile)
     rows = [json.loads(line) for line in (tmp_path / "test.jsonl").read_text().splitlines()]
+    assert len(rows) == count
+    if profile == "l2v2":
+        assert set(map(tuple, (row["viewport"] for row in rows))) - set(fly_data.VISUAL_VIEWPORTS)
+        assert {row["task"] for row in rows} == {"ground"}
+        assert any(row["target"] == "null" for row in rows)
+        assert all(row["target"] == json.dumps(json.loads(row["target"]), separators=(",", ":")) for row in rows)
     for row in rows:
         if row["mode"] != "visual_board":
             continue

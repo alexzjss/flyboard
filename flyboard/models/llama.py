@@ -45,13 +45,14 @@ class Completion:
 
 class LlamaClient:
     def __init__(self, url: str = DEFAULT_LLAMA_URL, *, model: str = "holo",
-                 timeout: float = 10.0) -> None:
+                 timeout: float = 10.0, lora_id: int | None = None) -> None:
         local = urlsplit(url)
         if (local.scheme != "http" or local.hostname not in {"127.0.0.1", "::1"}
                 or local.path not in {"", "/"} or local.query or local.fragment or local.username is not None):
             raise ValueError("llama.cpp must use a numeric loopback HTTP URL")
         self.host, self.port = local.hostname, local.port or 80
         self.model, self.timeout = model, timeout
+        self.lora_id = lora_id
 
     def complete(self, system: str, user: str, *, max_tokens: int,
                  grammar: str | None = None, png: bytes | None = None) -> Completion:
@@ -71,6 +72,8 @@ class LlamaClient:
         }
         if grammar:
             body.update(grammar=grammar, logprobs=True, top_logprobs=1)
+        if self.lora_id is not None:
+            body["lora"] = [{"id": self.lora_id, "scale": 1.0}]
         conn = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
         try:
             conn.request("POST", "/v1/chat/completions", json.dumps(body),
