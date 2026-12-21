@@ -11,7 +11,11 @@ function Test-PythonCommand {
     if (-not (Get-Command $Exe -ErrorAction SilentlyContinue)) {
         return $false
     }
-    & $Exe @Arguments -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" *> $null
+    try {
+        & $Exe @Arguments -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" *> $null
+    } catch {
+        return $false
+    }
     return $LASTEXITCODE -eq 0
 }
 
