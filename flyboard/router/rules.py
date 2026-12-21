@@ -96,7 +96,10 @@ class RuleLayer:
 
         def target(query: str, need: str) -> Selector | None:
             nonlocal confidence
-            ranked = rank(restore(query.strip().rstrip(".!")), graph, need)
+            query = restore(query.strip())
+            ranked = rank(query, graph, need)
+            if not ranked or ranked[0][0] < 1.0:  # no exact label: the final "." or "!" is punctuation
+                ranked = rank(query.rstrip(".!"), graph, need) or ranked
             if not ranked or ranked[0][0] < self.min_score:
                 return None
             best = ranked[0][0]
