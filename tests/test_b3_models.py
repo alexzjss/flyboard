@@ -171,6 +171,12 @@ def test_literal_markers_do_not_match_inside_quoted_text():
         "Preencha Nome com {v1}, depois digite: {v2}", {"v1": "Ana", "v2": "東京 😀 "})
 
 
+def test_quoted_control_names_remain_visible_to_the_policy():
+    assert slots_for('Clique em "Salvar"') == ('Clique em "Salvar"', {})
+    assert slots_for('Clique em "Cancelar"') == ('Clique em "Cancelar"', {})
+    assert slots_for('Preencha "Nome" com "Ana"') == ('Preencha "Nome" com {v1}', {"v1": "Ana"})
+
+
 def test_native_grammar_200_samples():
     model_path = os.getenv("FLYBOARD_GRAMMAR_GGUF")
     if not model_path:

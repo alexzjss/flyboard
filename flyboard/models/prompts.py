@@ -24,6 +24,10 @@ _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"|“[^”]*”|«[^»]*»')
 _PLAIN = re.compile(r"\b(?:digite|digitar|escreva|type|insert|cole|paste)\s*:\s?", re.IGNORECASE)
 _LITERAL = re.compile(f"(?P<quoted>{_QUOTED.pattern})|(?P<plain>{_PLAIN.pattern})", re.IGNORECASE)
 _JSON_MARKER = re.compile(r"\(JSON\):\s*$")
+_VALUE_PREFIX = re.compile(
+    r'\b(?:com|with|digite|digitar|escreva|type|insert|cole|paste)\s*:?\s*$',
+    re.IGNORECASE,
+)
 
 
 def _is_json_literal(request: str, match: re.Match[str]) -> bool:
@@ -35,7 +39,7 @@ def has_json_literal(request: str) -> bool:
 
 
 def slots_for(request: str) -> tuple[str, dict[str, str]]:
-    """Replace quoted text, or a single explicit typing tail, with numbered copy slots."""
+    """Replace quoted values and explicit typing tails with numbered copy slots."""
     slots: dict[str, str] = {}
 
     def slot(value: str) -> str:
@@ -59,14 +63,15 @@ def slots_for(request: str) -> tuple[str, dict[str, str]]:
         parts.append(request[end:match.start()])
         end = match.end()
         if match["quoted"]:
-            parts.append(replace(match))
+            is_value = _is_json_literal(request, match) or _VALUE_PREFIX.search(request, 0, match.start())
+            parts.append(replace(match) if is_value else match[0])
         else:
             parts.append(match[0])
             tail = request[end:]
             if tail and not _QUOTED.fullmatch(tail):
                 return "".join(parts) + slot(tail), slots
     masked = "".join(parts) + request[end:]
-    if not slots and (marker := re.match(r"(?:digite|type) ", request, re.IGNORECASE)):
+    if not slots and not _QUOTED.search(request) and (marker := re.match(r"(?:digite|type) ", request, re.IGNORECASE)):
         masked = request[:marker.end()] + slot(request[marker.end():])
     return masked, slots
 
