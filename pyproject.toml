@@ -15,6 +15,7 @@ train = [
   "peft>=0.18,<1", "accelerate>=1.1,<2",
 ]
 qlora = ["bitsandbytes>=0.46,<1"]
+speech = ["sounddevice>=0.5,<1", "webrtcvad-wheels>=2,<3", "faster-whisper==1.2.1"]
 test = ["pytest>=8,<10"]
 
 [tool.setuptools.packages.find]
