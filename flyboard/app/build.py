@@ -202,7 +202,7 @@ def _scenarios(product: Product, io: ScriptedIO, url: str, wav) -> list[dict]:
 
     def summary(outcomes: list[Outcome]) -> dict:
         return {"camada": "/".join(o.layer or "L4" for o in outcomes), "ms": round(sum(o.ms for o in outcomes), 1),
-                "motivo": next((o.reason for o in outcomes if not o.ok), "")}
+                "motivo": next((o.reason for o in outcomes if not o.ok), "formulário não enviado")}
 
     # D2: multi-step form, confirmation before sending.
     first, sent, asked = form("João Ávila", "joao@exemplo.com.br")
