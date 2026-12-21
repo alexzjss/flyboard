@@ -262,3 +262,10 @@ def test_stop_during_draft_approval_is_not_cleared_before_typing(page):
     assert outcome.reason == "cancelled" and value(page, "Nome") in ("", None)
     kernel.io.confirm = lambda prompt: True
     assert kernel.handle(Utterance("escreva algo", COMPOSE)).ok  # a new request clears the stop
+
+
+def test_set_on_a_node_without_a_value_fails_instead_of_typing_into_the_focused_field(page):
+    heading = next(n for n in page.snapshot() if n.role == "heading")
+    page.focus(next(n for n in page.snapshot() if n.name == "Nome"))
+    run = Interpreter(page, ScriptedIO()).run(loads_program(f'set @{heading.id} = "x"'))
+    assert not run.ok and run.traces[0].reason == "unavailable" and value(page, "Nome") == ""

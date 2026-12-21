@@ -21,6 +21,7 @@ from flyboard.verifier import FAIL, PASS, UNKNOWN, holds, intrinsic, resolve
 # Failure reasons. The first three are repairable; the rest end the request.
 NOT_FOUND, AMBIGUOUS, POSTCONDITION = "not_found", "ambiguous", "postcondition"
 DECLINED, DENIED, CANCELLED, UNAVAILABLE = "declined", "denied", "cancelled", "unavailable"
+_EDITABLE = frozenset({"textbox", "combobox"})
 REPAIRABLE = frozenset({NOT_FOUND, AMBIGUOUS, POSTCONDITION})
 
 
@@ -150,6 +151,9 @@ class Interpreter:
                     return graph, False
                 node = nodes[0]
                 trace.target = f"{node.role} {node.name!r}"
+                if step.op == "set" and node.role not in _EDITABLE and "set_value" not in node.actions:
+                    trace.reason = UNAVAILABLE  # a heading or button has no value to prove: never type at it
+                    return graph, False
 
         label = node.name if node else render((step.selector.name if step.selector else step.text) or "", env)
         trace.risk = classify(step.op, label, node.role if node else "", graph)
