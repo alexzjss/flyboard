@@ -25,6 +25,7 @@ _NEXT = r"pr[oó]xim[oa]|seguinte|next"
 _PREVIOUS = r"anterior|previous|prev"
 _VERBS = "|".join((_CLICK, _WRITE, _FILL, _OFF, _ON, _SELECT, _OPEN, _SCROLL, _KEY, _NEXT, _PREVIOUS))
 _ART = r"(?:(?:em|no|na|o|a|on|the)\s+)*"
+_RELATIVE = re.compile(rf"(?:(?:v[aá]|go)\s+(?:para|to)\s+{_ART})?(?P<t>{_NEXT}|{_PREVIOUS})", re.IGNORECASE)
 _FIELD = r"(?:(?:o|a|the)\s+)?(?:(?:campo|field|caixa)\s+)?"
 _SPLIT = re.compile(
     rf"\s*(?:;|,?\s+e\s+depois\s+|,?\s+depois\s+|,?\s+ent[ãa]o\s+|,?\s+and\s+then\s+|,?\s+then\s+"
@@ -35,7 +36,7 @@ _PATTERNS = (
     ("scroll", re.compile(rf"(?:{_SCROLL})\s+(?:(?P<first>(?:para\s+)?(?:cima|baixo|up|down))(?:\s+(?:em|no|na|in|on)\s+{_ART}(?P<container>.+))?|{_ART}(?P<t>.+?)\s+(?P<last>(?:para\s+)?(?:cima|baixo|up|down)))", re.IGNORECASE)),
     ("key", re.compile(rf"(?:{_KEY})\s+(?:(?:(?:o|the)\s+)?(?:atalho|shortcut)\s+)?(?P<t>[\w+\s-]+)", re.IGNORECASE)),
     ("key", re.compile(r"(?P<t>(?:ctrl|control|controle|alt|shift|win|meta|cmd)\s*\+.+)", re.IGNORECASE)),
-    ("relative", re.compile(rf"(?:(?:v[aá]|go)\s+(?:para|to)\s+{_ART})?(?P<t>{_NEXT}|{_PREVIOUS})", re.IGNORECASE)),
+    ("relative", _RELATIVE),
     ("off", re.compile(rf"(?:{_OFF})\s+{_ART}(?P<t>.+)", re.IGNORECASE)),
     ("on", re.compile(rf"(?:{_ON})\s+{_ART}(?P<t>.+)", re.IGNORECASE)),
     ("click", re.compile(rf"(?:{_CLICK})\s+{_ART}(?:(?:bot[aã]o|button|link)\s+)?(?P<t>.+)", re.IGNORECASE)),
@@ -54,6 +55,10 @@ _KEY_NAMES = {"retorno": "enter", "return": "enter", "escape": "esc", "espaço":
               "seta para esquerda": "left", "seta para direita": "right"}
 _SINGLE_KEYS = set("enter esc tab space up down left right home end pageup pagedown backspace delete".split())
 _OPTION_ROLES = frozenset({"listitem", "menuitem", "radio", "tab"})
+
+
+def is_relative_navigation(text: str) -> bool:
+    return _RELATIVE.fullmatch(text.strip().rstrip(".!")) is not None
 
 
 def _shortcut(text: str) -> str | None:

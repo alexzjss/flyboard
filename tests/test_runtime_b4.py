@@ -145,6 +145,43 @@ def test_scoped_list_selection_does_not_replay_in_another_list():
     assert kernel.store.skills[learned.skill].steps[0].selector.within == Selector(role="list", name="Favorites")
 
 
+@pytest.mark.parametrize(("command", "named_button"), [("next", False), ("next", True), ("scroll down", False)])
+def test_relative_navigation_skill_can_reach_a_different_destination(command, named_button):
+    class NavigationDesk(Desk):
+        destination = "email"
+
+        def move(self):
+            self.screen = graph(*(replace(n, states=frozenset({"focused"}) if n.id == self.destination else frozenset())
+                                  for n in self.screen))
+
+        def press(self, keys):
+            assert keys == "tab"
+            self.move()
+
+        def invoke(self, node):
+            assert node.id == "next"
+            self.move()
+
+        def scroll(self, *_):
+            self.move()
+
+    nodes = [Node("window", "window", "Demo"),
+             replace(control("name", "textbox", "Name"), states=frozenset({"focused"})),
+             control("email", "textbox", "Email"), control("phone", "textbox", "Phone")]
+    if named_button:
+        nodes.append(control("next", "button", "Next", "window", "invoke"))
+    desk = NavigationDesk(*nodes)
+    kernel = Kernel(desk, ScriptedIO())
+    learned = kernel.command(command)
+    assert learned.compiled and desk.screen.focused.id == "email"
+
+    desk.show(*nodes)
+    desk.destination = "phone"
+    replay = kernel.command(command)
+    assert replay.ok and replay.layer == "L0" and desk.screen.focused.id == "phone"
+    assert not kernel.store.skills[learned.skill].steps[0].expect
+
+
 def test_compile_scope_delta_and_variant_round_trip(tmp_path):
     window = Node("window", "window", "App")
     heading = control("heading", "heading", "Screen A")

@@ -22,7 +22,7 @@ from flyboard.dsl import (
     rewrite,
     substitute,
 )
-from flyboard.router.rules import selector_for
+from flyboard.router.rules import is_relative_navigation, selector_for
 from flyboard.verifier import PASS, holds, resolve
 
 Observations = Mapping[int, tuple[UIGraph, UIGraph]]
@@ -107,7 +107,11 @@ def _scope(graph: UIGraph) -> Selector | None:
 
 
 def _infer_condition(step: Step, env: Mapping[str, str], before: UIGraph, after: UIGraph) -> Cond | None:
-    if step.expect or step.op not in {"invoke", "open", "key", "scroll"}:
+    if step.expect or step.op not in {"invoke", "open", "key"}:
+        return None
+    if step.op == "key" and (step.text or "").strip().lower() in {"tab", "shift+tab"}:
+        return None
+    if step.op == "invoke" and is_relative_navigation(step.intent):
         return None
     delta = diff(before, after)
     marker_roles = ("window", "dialog", "heading", "list", "textbox", "button", "tab", "menu", "menuitem")
