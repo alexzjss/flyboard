@@ -74,11 +74,11 @@ _JS = r"""
     const password = el.type === 'password';
     const name = (el.getAttribute('aria-label') || el.labels?.[0]?.innerText
       || (tag === 'INPUT' && inputs[el.type] === 'button' ? el.value : '')
-      || (leafy.has(role) && role !== 'status' ? el.innerText : '')
+      || (leafy.has(role) && role !== 'status' && !host ? el.innerText : '')
       || el.getAttribute('placeholder') || el.getAttribute('alt') || el.getAttribute('title') || '')
       .replace(/\s+/g, ' ').trim().slice(0, 200);
     const value = password ? null
-      : role === 'textbox' ? ('value' in el ? el.value : el.innerText)
+      : role === 'textbox' || host ? ('value' in el ? el.value : el.innerText)  // an editable's text is its value, not its name
       : role === 'combobox' || role === 'slider' ? String(el.value ?? '')
       : role === 'status' ? (el.value ?? el.innerText) : null;
     const style = getComputedStyle(el);
