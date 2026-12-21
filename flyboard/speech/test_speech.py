@@ -121,6 +121,34 @@ def test_only_dictation_opts_in_to_punctuation(mode):
     assert utterance.text == ("Olá, João\nAÇÃO 😀" if mode == DICTATION else phrase)
 
 
+@pytest.mark.parametrize(("transcript", "expected"), [
+    (" nova linha Olá ", "\nOlá"),
+    (" Olá nova linha. ", "Olá\n"),
+    (" nova linha ", "\n"),
+    ("nova linha nova linha", "\n\n"),
+    ("Olá\nnova linha", "Olá\n\n"),
+])
+def test_spoken_line_breaks_survive_final_dictation(transcript, expected):
+    engine = Mock()
+    engine.transcribe.return_value = transcript
+    events = [Press(DICTATION), b"\x01" * FRAME_BYTES, Release(perf_counter())]
+    final, = LocalSpeech(
+        engine, events=events, vad=FakeVAD(), spoken_punctuation=True,
+    ).utterances()
+    assert final.final and final.text == expected
+
+    field = Node("text", "textbox", value="", states=frozenset({"focused", "editable", "multiline"}))
+    platform = Mock(spec=Platform)
+    platform.snapshot.return_value = UIGraph({field.id: field})
+
+    def insert(text):
+        platform.snapshot.return_value = UIGraph({field.id: replace(field, value=text)})
+
+    platform.insert_text.side_effect = insert
+    assert Kernel(platform, ScriptedIO()).handle(final).ok
+    platform.insert_text.assert_called_once_with(expected)
+
+
 def test_dictation_never_routes_or_acts_on_a_partial():
     text = "Clique em Enviar — João, 東京 😀"
     field = Node("text", "textbox", value="", states=frozenset({"focused", "editable"}))

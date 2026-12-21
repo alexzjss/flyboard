@@ -36,15 +36,16 @@ class ScriptedSpeech:
 
 
 _SPOKEN_PUNCTUATION = re.compile(
-    r"\s*\b(vírgula|nova linha)\b[,.]?[ \t]*", re.IGNORECASE
+    r"[ \t]*\b(vírgula|nova linha)\b[,.]?[ \t]*", re.IGNORECASE
 )
 
 
 def format_dictation(text: str, *, spoken_punctuation: bool = False) -> str:
-    """Normalize dictation, optionally interpreting explicit spoken punctuation."""
+    """Normalize dictation without trimming line breaks, optionally interpreting spoken punctuation."""
+    text = unicodedata.normalize("NFC", text)
     if spoken_punctuation:
         text = _SPOKEN_PUNCTUATION.sub(
             lambda match: ", " if match[1].lower() == "vírgula" else "\n",
-            unicodedata.normalize("NFC", text),
+            text,
         )
-    return unicodedata.normalize("NFC", text).strip()
+    return text.strip(" \t")
