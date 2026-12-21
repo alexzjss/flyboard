@@ -11,8 +11,10 @@ from flyboard.bench import (
     run_benchmark,
     run_scenarios,
 )
+from flyboard.core.graph import Node
 from flyboard.core.safety import Cancelled, CancelToken
 from flyboard.journal import Journal
+from scripts import run_demo
 
 
 def test_d1_to_d4_browser_and_journal(tmp_path):
@@ -51,6 +53,41 @@ def test_demo_reopens_fixture_for_each_scenario(tmp_path):
                                  open_page=open_page, dictation_text="Ditado de uma linha: 東京 😀")
     assert len(opened) == 4 and len(set(opened)) == 1
     assert all(outcome.ok for outcome in outcomes.values())
+
+
+def test_native_demo_waits_for_its_edge_window(monkeypatch, capsys):
+    title = "Flyboard Demo · 12345678"
+    url = "file:///form.html"
+    titles = iter(["Cadastro - Microsoft Edge", title, title])
+    calls = []
+
+    class Page:
+        def goto(self, target):
+            calls.append(target)
+
+        def evaluate(self, expression, value):
+            assert "document.title" in expression
+            calls.append(value)
+
+        def bring_to_front(self):
+            calls.append("bring_to_front")
+
+    class Platform:
+        def snapshot(self):
+            calls.append("snapshot")
+            return [Node("name", "textbox", "Nome")]
+
+    def foreground_title():
+        assert calls[:3] == [url, title, "bring_to_front"]
+        result = next(titles)
+        calls.append(result)
+        return result
+
+    monkeypatch.setattr(run_demo, "_foreground_title", foreground_title)
+    run_demo._open_edge_form(Page(), Platform(), CancelToken(), url, title)
+
+    assert calls[3:] == ["Cadastro - Microsoft Edge", title, "snapshot", title]
+    assert title in capsys.readouterr().out
 
 
 def test_demo_stop_between_requests_preserves_the_shared_token(tmp_path):

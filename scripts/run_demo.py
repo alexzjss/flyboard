@@ -5,6 +5,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from uuid import uuid4
 
 from flyboard import config
 from flyboard.app import HotkeyManager, OverlayIO, PynputHotkeyBackend, TkOverlayView
@@ -20,6 +21,39 @@ def _show(name: str, outcome: Outcome, pause: bool = False) -> None:
     print(f"{name} | {outcome.layer} | {outcome.ms:.1f} ms | verificado ({methods})", flush=True)
     if pause:
         time.sleep(1)
+
+
+def _foreground_title() -> str:
+    import ctypes
+    from ctypes import wintypes
+
+    user = ctypes.windll.user32
+    foreground = user.GetForegroundWindow
+    foreground.restype, foreground.argtypes = wintypes.HWND, ()
+    get_title = user.GetWindowTextW
+    get_title.restype, get_title.argtypes = ctypes.c_int, (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+    title = ctypes.create_unicode_buffer(512)
+    get_title(foreground(), title, len(title))
+    return title.value
+
+
+def _open_edge_form(page, platform, cancel, url: str, title: str, *, timeout: float = 30) -> None:
+    page.goto(url)
+    page.evaluate("(title) => { document.title = title; }", title)
+    page.bring_to_front()
+    deadline = time.perf_counter() + timeout
+    prompted = False
+    while time.perf_counter() < deadline:
+        cancel.check()
+        if title in _foreground_title():
+            ready = any(n.name == "Nome" and n.role == "textbox" for n in platform.snapshot())
+            if ready and title in _foreground_title():
+                return
+        elif not prompted:
+            print(f'Traga a janela do Edge com o título "{title}" para o primeiro plano.', flush=True)
+            prompted = True
+        time.sleep(0.02)
+    raise RuntimeError("O formulário da demo não apareceu no Edge em primeiro plano.")
 
 
 def _windows_demo() -> None:
@@ -46,17 +80,10 @@ def _windows_demo() -> None:
                 args=["--force-renderer-accessibility", "--disable-features=Translate,msEdgeTranslate"],
             ) as browser:
                 page = browser.new_page(no_viewport=True)
+                title = f"Flyboard Demo · {uuid4().hex[:8]}"
 
                 def open_page(url: str) -> None:
-                    page.goto(url)
-                    page.bring_to_front()
-                    deadline = time.perf_counter() + 5
-                    while time.perf_counter() < deadline:
-                        product.cancel.check()
-                        if any(n.name == "Nome" and n.role == "textbox" for n in product.platform.snapshot()):
-                            return
-                        time.sleep(0.02)
-                    raise RuntimeError("O formulário da demo não apareceu no Edge em primeiro plano.")
+                    _open_edge_form(page, product.platform, product.cancel, url, title)
 
                 run_scenarios(product.platform, Journal(), on_scenario=_show, confirm=confirm,
                               cancel=product.cancel, open_page=open_page, dictation_text=DICTATION_TEXT.splitlines()[0])
