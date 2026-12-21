@@ -177,6 +177,25 @@ def test_quoted_control_names_remain_visible_to_the_policy():
     assert slots_for('Preencha "Nome" com "Ana"') == ('Preencha "Nome" com {v1}', {"v1": "Ana"})
 
 
+def test_calibration_counts_false_positives_on_missing_targets():
+    rows = [
+        {"task": "policy", "steps": 1, "typing": False, "passed": True, "score": 0.9, "parsed": True},
+        {"task": "policy", "steps": 0, "passed": False, "score": 0.9, "parsed": True},
+        {"task": "policy", "steps": 0, "passed": True, "score": None, "parsed": True},
+        {"task": "ground", "present": True, "passed": True, "score": 0.9},
+        {"task": "ground", "present": False, "passed": False, "score": 0.9, "declined_absent": False},
+        {"task": "ground", "present": False, "passed": False, "score": None, "declined_absent": True},
+    ]
+    for row in rows:
+        row["latency_ms"] = 1
+    policy_cal, ground_cal = rates(rows, "policy"), rates(rows, "ground")
+    assert policy_cal.rates[-1] == ground_cal.rates[-1] == 0.5
+    report = summary(rows, policy_cal, ground_cal)
+    for layer in ("L2", "L2v"):
+        entry = report[layer]["calibration_curve"][5]
+        assert (entry["count"], entry["confidence"], entry["pass_rate"]) == (2, 0.5, 0.5)
+
+
 def test_native_grammar_200_samples():
     model_path = os.getenv("FLYBOARD_GRAMMAR_GGUF")
     if not model_path:

@@ -72,7 +72,8 @@ def policy_case(policy, desktop, row):
         passed = False
     exact = bool(row["goal"].get("values") and proposal and goal_holds(
         desktop.page, row["goal"], values_only=True))
-    return {"latency_ms": latency, "score": completion.score, "parsed": parsed, "passed": passed, "exact": exact}
+    return {"latency_ms": latency, "score": completion.score if proposal else None,
+            "parsed": parsed, "passed": passed, "exact": exact}
 
 
 def ground_case(grounder, root, row):
@@ -88,7 +89,7 @@ def ground_case(grounder, root, row):
     latency = (time.perf_counter() - start) * 1000
     box = row["bbox"]
     passed = bool(point and box and box[0] <= point[0] < box[2] and box[1] <= point[1] < box[3])
-    return {"latency_ms": latency, "score": point[2] if point else None, "passed": passed,
+    return {"latency_ms": latency, "score": completion.score if point else None, "passed": passed,
                 "declined_absent": absent and box is None}
 
 
@@ -126,8 +127,7 @@ def curve(rows, confidence_key, bins=10):
 
 
 def rates(rows, task):
-    eligibility = {"policy": "steps", "ground": "present"}[task]
-    cases = [r for r in rows if r["task"] == task and r[eligibility]]
+    cases = [r for r in rows if r["task"] == task]
     return Calibration(tuple(entry["pass_rate"] for entry in curve(cases, "score")))
 
 
@@ -142,7 +142,7 @@ def summary(rows, policy_cal, ground_cal):
     present = [r for r in ground if r["present"]]
     actionable = [r for r in policy if r["steps"]]
     typing = [r for r in actionable if r["typing"]]
-    for cases, calibration in ((actionable, policy_cal), (present, ground_cal)):
+    for cases, calibration in ((policy, policy_cal), (ground, ground_cal)):
         for row in cases:
             row["confidence"] = calibration.estimate(row["score"]) if row["score"] is not None else None
 
@@ -156,11 +156,11 @@ def summary(rows, policy_cal, ground_cal):
                             for n in range(1, 5) if (group := [row for row in actionable if row["steps"] == n])},
                "typing_samples": len(typing), "exact_typing_rate": pass_rate(typing, "exact"),
                "absent_correct_rate": pass_rate([r for r in policy if not r["steps"]]),
-               "calibration_curve": curve(actionable, "confidence"), "raw_score_curve": curve(actionable, "score")},
+               "calibration_curve": curve(policy, "confidence"), "raw_score_curve": curve(policy, "score")},
         "L2v": {"samples": len(ground), "p50_ms": timing(ground), "present_samples": len(present),
                 "point_in_target_rate": pass_rate(present),
                 "absent_decline_rate": pass_rate([r for r in ground if not r["present"]], "declined_absent"),
-                "calibration_curve": curve(present, "confidence"), "raw_score_curve": curve(present, "score")},
+                "calibration_curve": curve(ground, "confidence"), "raw_score_curve": curve(ground, "score")},
         "writer": {"samples": len(writer), "p50_ms": timing(writer), "rubric_pass_rate": pass_rate(writer)},
     }
 
