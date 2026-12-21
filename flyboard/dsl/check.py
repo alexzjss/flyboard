@@ -66,6 +66,11 @@ def check(skill: Skill) -> list[Issue]:
             issues.append(Issue("E004", None, f"trigger uses unknown parameter {sorted(unknown)}"))
         if missing := params - set(holes(trigger)):
             issues.append(Issue("E006", None, f"trigger does not bind {sorted(missing)}"))
+    scope = skill.scope
+    while scope:
+        if holes(scope.name or ""):
+            issues.append(Issue("E008", None, "scope cannot use parameters"))
+        scope = scope.within
     if not skill.steps:
         issues.append(Issue("E007", None, "skill has no steps"))
     for index, step in enumerate(skill.steps):

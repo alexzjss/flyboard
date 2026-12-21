@@ -10,7 +10,10 @@ from flyboard.core.graph import UIGraph
 from flyboard.dsl import Skill, dumps, errors, loads
 from flyboard.dsl.ast import _HOLE
 from flyboard.router.base import Proposal, Request
+from flyboard.router.rules import _SPLIT
 from flyboard.verifier import resolve
+
+_CLAUSE = re.compile(rf"{_SPLIT.pattern}|,\s", re.I)
 
 
 def trigger_regex(trigger: str) -> re.Pattern:
@@ -42,6 +45,8 @@ class SkillStore:
                 self.stats = json.loads((self.path / "stats.json").read_text(encoding="utf-8"))
             for file in sorted(self.path.glob("*.fly")):
                 for skill in loads(file.read_text(encoding="utf-8")):
+                    if errors(skill):
+                        continue  # hand-edited or shared file that fails the static checks
                     self._index(replace(skill, version=self.stats.get(skill.name, {}).get("version", 1)))
 
     def _index(self, skill: Skill) -> None:
@@ -80,14 +85,16 @@ class SkillStore:
         (self.path / "stats.json").write_text(json.dumps(self.stats, indent=1), encoding="utf-8")
 
     def match(self, utterance: str, graph: UIGraph) -> tuple[Skill, dict[str, str]] | None:
-        text = " ".join(utterance.split()).rstrip(".!")
+        text = utterance.strip()
         for name, skill in self.skills.items():
             if self.stats[name]["streak"] >= self.max_streak:
                 continue
             if skill.scope and not resolve(skill.scope, graph, {}):
                 continue
             for pattern in self._patterns[name]:
-                if found := pattern.fullmatch(text):
+                found = pattern.fullmatch(text)
+                # A slot that swallowed a further clause ("... e clique em X") is a different request.
+                if found and not any(_CLAUSE.search(value) for value in found.groupdict().values()):
                     return skill, found.groupdict()
         return None
 
