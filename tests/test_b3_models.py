@@ -136,6 +136,20 @@ def test_policy_shortlists_large_graph_and_bounds_prompt(server):
     assert len(received) == 1
 
 
+def test_policy_keeps_target_id_when_field_value_does_not_fit(server):
+    client, received, responses = server
+    responses.append((200, "focus @n1", "stop"))
+    value = "長" * MAX_POLICY_BYTES
+    graph = UIGraph({"n1": Node("n1", "textbox", "Message", value=value,
+                                actions=frozenset({"focus"}))})
+    assert HoloPolicy(client).plan("Focus Message", graph)
+    payload = received[0][1]
+    prompt = payload["messages"][1]["content"]
+    assert len(prompt.encode()) <= MAX_POLICY_BYTES
+    assert json.loads(prompt)["ui_graph"] == "@n1 textbox 'Message'"
+    assert '"@n1"' in payload["grammar"]
+
+
 def test_grounder_and_writer_handle_their_own_contracts_and_errors(server):
     client, received, responses = server
     responses.extend([(200, '{"x":1000,"y":500}', "stop"), (200, "null", "stop"),

@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import re
+from dataclasses import replace
 
 from PIL import Image, UnidentifiedImageError
 
@@ -81,7 +82,10 @@ def policy_tree(masked_request: str, graph: UIGraph) -> str | None:
 
     query = norm(masked_request)
     words = set(re.findall(r"[^\W_]+", query))
-    costs = [len(data(ui_graph=line).encode()) - len(data(ui_graph="")) for _, line in rows]
+    overhead = len(data(ui_graph=""))
+
+    def line_cost(line: str) -> int:
+        return len(data(ui_graph=line).encode()) - overhead
 
     def rank(index: int) -> tuple[bool, bool, float, bool]:
         node = rows[index][0]
@@ -90,14 +94,18 @@ def policy_tree(masked_request: str, graph: UIGraph) -> str | None:
         score = max((similarity(word, name) for word in words), default=0.0)
         return matched, "focused" in node.states, score, bool(node.actions)
 
-    selected = []
-    eligible = (index for index, cost in enumerate(costs) if cost <= budget)
-    for index in sorted(eligible, key=rank, reverse=True):
-        cost = costs[index] + (2 if selected else 0)
+    selected = {}
+    for index in sorted(range(len(rows)), key=rank, reverse=True):
+        node, line = rows[index]
+        separator = 2 if selected else 0
+        cost = line_cost(line) + separator
+        if cost > budget and node.value:
+            line = serialize(UIGraph({node.id: replace(node, value=None)}))
+            cost = line_cost(line) + separator
         if cost <= budget:
-            selected.append(index)
+            selected[index] = line
             budget -= cost
-    return "\n".join(rows[index][1] for index in sorted(selected))
+    return "\n".join(selected[index] for index in sorted(selected))
 
 
 def screenshot_image(png: bytes, max_edge: int = MAX_IMAGE_EDGE) -> Image.Image:
