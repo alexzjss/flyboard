@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Protocol
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from flyboard.config import WHISPER_CPP_PORT
+
 SAMPLE_RATE = 16_000
 FRAME_MS = 20
 FRAME_BYTES = SAMPLE_RATE * FRAME_MS // 1000 * 2
@@ -93,7 +95,7 @@ class _NoRedirect(HTTPRedirectHandler):
 class WhisperCpp:
     """Client for a persistent whisper-server bound to local IPv4 loopback."""
 
-    def __init__(self, port: int = 8080) -> None:
+    def __init__(self, port: int = WHISPER_CPP_PORT) -> None:
         self._url = f"http://127.0.0.1:{int(port)}/inference"
         self._http = build_opener(ProxyHandler({}), _NoRedirect())
 

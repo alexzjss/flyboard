@@ -50,24 +50,35 @@ class FakeVAD:
         return any(frame)
 
 
-def test_key_mode_and_overlapping_keys():
+def test_app_ptt_modes_and_overlapping_presses(monkeypatch):
+    monkeypatch.setattr("flyboard.speech.capture.perf_counter", Mock(side_effect=range(1, 10)))
     capture = PushToTalk()
     capture.audio(b"idle")
-    capture.press("f8")
-    capture.press("f9")
-    capture.press("f8")
+    capture.on_ptt(DICTATION, True)
+    capture.on_ptt(COMMAND, True)
+    capture.on_ptt(DICTATION, True)
     capture.audio(b"dictated")
-    capture.release("f9", 1)
-    capture.release("f8", 2)
-    capture.press("f9")
-    capture.release("f9", 3)
-    capture.press("f10")
-    capture.release("f10", 4)
+    capture.on_ptt(COMMAND, False)
+    capture.on_ptt(DICTATION, False)
+    capture.on_ptt(COMMAND, True)
+    capture.on_ptt(COMMAND, False)
+    capture.on_ptt(COMPOSE, True)
+    capture.on_ptt(COMPOSE, False)
     assert [capture.events.get_nowait() for _ in range(7)] == [
-        Press(DICTATION), b"dictated", Release(2), Press(COMMAND), Release(3),
-        Press(COMPOSE), Release(4),
+        Press(DICTATION), b"dictated", Release(5), Press(COMMAND), Release(7),
+        Press(COMPOSE), Release(9),
     ]
     assert capture.events.empty()
+
+
+def test_final_reuses_decode_when_only_digital_silence_was_added():
+    voiced = b"\x01" * FRAME_BYTES
+    events = [Press(DICTATION), voiced, bytes(FRAME_BYTES), Release(perf_counter())]
+    engine = Mock()
+    engine.transcribe.return_value = "Olá!"
+    final, = LocalSpeech(engine, events=events, vad=FakeVAD(), partial_ms=20).utterances()
+    assert final.final and final.text == "Olá!"
+    engine.transcribe.assert_called_once_with(voiced)
 
 
 def test_vad_skips_silence_and_keeps_only_padded_speech():
@@ -129,6 +140,10 @@ def test_only_dictation_opts_in_to_punctuation(mode):
         engine, events=events, vad=FakeVAD(), spoken_punctuation=True,
     ).utterances()
     assert utterance.text == ("Olá, João\nAÇÃO 😀" if mode == DICTATION else phrase)
+
+
+def test_default_dictation_strips_edge_whitespace():
+    assert format_dictation("\nOlá nova linha\n") == "Olá nova linha"
 
 
 @pytest.mark.parametrize(("transcript", "expected"), [

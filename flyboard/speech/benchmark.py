@@ -18,6 +18,7 @@ from pathlib import Path
 from statistics import median
 from time import perf_counter, sleep
 
+from flyboard.config import WHISPER_CPP_PORT
 from flyboard.speech import DICTATION, Utterance, format_dictation
 from flyboard.speech.capture import CaptureEvent, LocalSpeech, Press, Release
 from flyboard.speech.engines import (
@@ -214,7 +215,10 @@ def main() -> None:
     engines = parser.add_mutually_exclusive_group()
     engines.add_argument("--cpp-server", type=Path)
     engines.add_argument("--vosk", action="store_true", help="Use a local Vosk model (CPU only)")
-    parser.add_argument("--port", type=int, default=0, help="whisper-server port (default: automatic)")
+    parser.add_argument(
+        "--port", type=int, default=WHISPER_CPP_PORT,
+        help=f"whisper-server port (default: {WHISPER_CPP_PORT}; 0 selects a free port)",
+    )
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--realtime", action="store_true")

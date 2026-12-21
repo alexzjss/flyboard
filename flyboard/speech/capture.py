@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from queue import SimpleQueue
@@ -11,8 +11,6 @@ from typing import Protocol
 
 from flyboard.speech import COMMAND, COMPOSE, DICTATION, Utterance, format_dictation
 from flyboard.speech.engines import FRAME_BYTES, FRAME_MS, SAMPLE_RATE, Transcriber
-
-DEFAULT_KEYS = {"f8": DICTATION, "f9": COMMAND, "f10": COMPOSE}
 
 
 @dataclass(frozen=True)
@@ -33,34 +31,29 @@ class VoiceActivity(Protocol):
 
 
 class PushToTalk:
-    def __init__(self, keys: Mapping[str, str] | None = None) -> None:
-        self.keys = dict(DEFAULT_KEYS if keys is None else keys)
-        if set(self.keys.values()) != {DICTATION, COMMAND, COMPOSE} or len(self.keys) != 3:
-            raise ValueError("Configure one distinct key per speech mode")
+    def __init__(self) -> None:
         self.events: SimpleQueue[CaptureEvent] = SimpleQueue()
         self._lock = threading.Lock()
         self._active: str | None = None
         self._held: set[str] = set()
 
-    def press(self, key: str | None) -> None:
-        if key is None or key not in self.keys:
+    def on_ptt(self, mode: str, pressed: bool) -> None:
+        if mode not in (DICTATION, COMMAND, COMPOSE):
             return
+        at = perf_counter()
         with self._lock:
-            if key in self._held:
-                return
-            self._held.add(key)
-            if self._active is None:
-                self._active = key
-                self.events.put(Press(self.keys[key]))
-
-    def release(self, key: str | None, at: float) -> None:
-        if key is None:
-            return
-        with self._lock:
-            self._held.discard(key)
-            if key == self._active:
-                self._active = None
-                self.events.put(Release(at))
+            if pressed:
+                if mode in self._held:
+                    return
+                self._held.add(mode)
+                if self._active is None:
+                    self._active = mode
+                    self.events.put(Press(mode))
+            else:
+                self._held.discard(mode)
+                if mode == self._active:
+                    self._active = None
+                    self.events.put(Release(at))
 
     def audio(self, frame: bytes) -> None:
         with self._lock:
@@ -69,18 +62,11 @@ class PushToTalk:
 
     def __iter__(self) -> Iterator[CaptureEvent]:
         import sounddevice
-        from pynput import keyboard
-
-        def pressed(key: keyboard.Key | keyboard.KeyCode | None) -> None:
-            self.press(getattr(key, "name", getattr(key, "char", None)))
-
-        def released(key: keyboard.Key | keyboard.KeyCode | None) -> None:
-            self.release(getattr(key, "name", getattr(key, "char", None)), perf_counter())
 
         def capture(data, frames, time_info, status) -> None:
             self.audio(bytes(data))
 
-        with keyboard.Listener(on_press=pressed, on_release=released), sounddevice.RawInputStream(
+        with sounddevice.RawInputStream(
             samplerate=SAMPLE_RATE, blocksize=FRAME_BYTES // 2, channels=1, dtype="int16",
             callback=capture,
         ):
@@ -117,9 +103,8 @@ class _VoiceBuffer:
 
 class LocalSpeech:
     def __init__(
-        self, engine: Transcriber, *, keys: Mapping[str, str] | None = None,
-        spoken_punctuation: bool = False, partial_ms: int = 1200,
-        events: Iterable[CaptureEvent] | None = None, vad: VoiceActivity | None = None,
+        self, engine: Transcriber, *, events: Iterable[CaptureEvent],
+        spoken_punctuation: bool = False, partial_ms: int = 1200, vad: VoiceActivity | None = None,
     ) -> None:
         if partial_ms <= 0:
             raise ValueError("partial_ms must be positive")
@@ -130,7 +115,7 @@ class LocalSpeech:
         else:
             self._vad = lambda: vad
         self.engine = engine
-        self.events = PushToTalk(keys) if events is None else events
+        self.events = events
         self.spoken_punctuation = spoken_punctuation
         self.partial_ms = partial_ms
 
@@ -154,14 +139,14 @@ class LocalSpeech:
                 elif isinstance(event, Release) and mode:
                     pcm = buffer.voiced()
                     if partial is not None:
-                        if partial_audio == pcm:
-                            last_audio, last_decoded = pcm, partial.result()
+                        if _is_silent_extension(pcm, partial_audio):
+                            last_audio, last_decoded = partial_audio, partial.result()
                         else:
                             partial.cancel()
                         partial = None
                     if pcm:
                         raw = (
-                            last_decoded if pcm == last_audio
+                            last_decoded if _is_silent_extension(pcm, last_audio)
                             else worker.submit(self.engine.transcribe, pcm).result()
                         )
                         formatted = self._text(raw, mode)
@@ -169,6 +154,7 @@ class LocalSpeech:
                             yield Utterance(
                                 formatted, mode, audio_ms=buffer.ms,
                                 stt_ms=(perf_counter() - event.at) * 1000,
+                                spoken_punctuation=mode == DICTATION and self.spoken_punctuation,
                             )
                     mode = ""
                 elif isinstance(event, bytes) and mode:
@@ -179,7 +165,10 @@ class LocalSpeech:
                         formatted = self._text(last_decoded, mode)
                         if formatted and formatted != last_text:
                             last_text = formatted
-                            yield Utterance(formatted, mode, final=False, audio_ms=partial_duration)
+                            yield Utterance(
+                                formatted, mode, final=False, audio_ms=partial_duration,
+                                spoken_punctuation=mode == DICTATION and self.spoken_punctuation,
+                            )
                     if partial is None and buffer.ms >= next_partial:
                         pcm = buffer.voiced()
                         if pcm and pcm != last_audio:
@@ -191,3 +180,7 @@ class LocalSpeech:
         if mode == DICTATION:
             return format_dictation(text, spoken_punctuation=self.spoken_punctuation)
         return text.strip()
+
+
+def _is_silent_extension(current: bytes, previous: bytes) -> bool:
+    return bool(previous) and current.startswith(previous) and not any(current[len(previous):])

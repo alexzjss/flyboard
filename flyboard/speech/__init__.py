@@ -19,6 +19,7 @@ class Utterance:
     final: bool = True       # False: a partial hypothesis, usable only for pre-warming
     audio_ms: float = 0.0    # duration of the audio
     stt_ms: float = 0.0      # key release -> final text
+    spoken_punctuation: bool = False
 
 
 class SpeechSource(Protocol):
@@ -41,11 +42,12 @@ _SPOKEN_PUNCTUATION = re.compile(
 
 
 def format_dictation(text: str, *, spoken_punctuation: bool = False) -> str:
-    """Normalize dictation without trimming line breaks, optionally interpreting spoken punctuation."""
+    """Normalize dictation, optionally interpreting spoken punctuation."""
     text = unicodedata.normalize("NFC", text)
-    if spoken_punctuation:
-        text = _SPOKEN_PUNCTUATION.sub(
-            lambda match: ", " if match[1].lower() == "vírgula" else "\n",
-            text,
-        )
+    if not spoken_punctuation:
+        return text.strip()
+    text = _SPOKEN_PUNCTUATION.sub(
+        lambda match: ", " if match[1].lower() == "vírgula" else "\n",
+        text,
+    )
     return text.strip(" \t")

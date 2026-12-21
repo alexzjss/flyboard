@@ -1,14 +1,17 @@
 # B2 — Fala local
 
 `LocalSpeech` implementa `SpeechSource` com microfone mono de 16 kHz, push-to-talk e VAD
-WebRTC. As teclas padrão são **F8** (ditado), **F9** (comando) e **F10** (composição).
-Segure uma tecla, fale e solte. Uma segunda tecla pressionada durante a gravação não troca o modo.
-As teclas não são bloqueadas no aplicativo em foco; o shell pode fornecer outras teclas via
-`LocalSpeech(engine, keys={...})`. Fora do push-to-talk, os blocos do microfone são descartados.
+WebRTC. O aplicativo é dono das teclas, definidas em `flyboard.config.SPEECH_HOTKEYS`:
+**F8** (ditado), **F9** (comando), **F10** (composição). O app passa mudanças de estado
+por modo a `capture.on_ptt(mode, pressed)`, onde `capture = PushToTalk()`, e monta
+`LocalSpeech(engine, events=capture)`. O módulo de fala não tem gancho de teclado.
+Uma segunda tecla não troca o modo da gravação ativa; fora do push-to-talk, os blocos
+do microfone são descartados.
 
 As hipóteses parciais usam o áudio acumulado e saem com `final=False`; o kernel não as executa.
 Após soltar a tecla, o resultado final usa todo o trecho com voz (mais margens), ou reaproveita a
-última hipótese se os bytes de áudio forem idênticos. Um trecho sem voz não aciona o kernel.
+última hipótese se o áudio for idêntico ou se apenas silêncio digital (amostras zero)
+tiver sido acrescentado. Um trecho sem voz não aciona o kernel.
 O reconhecimento usa o idioma `pt` do Whisper. Não há API externa: faster-whisper carrega
 arquivos locais; whisper.cpp roda num `whisper-server` persistente na interface de loopback.
 
@@ -20,17 +23,16 @@ continuam literais. Comandos e pedidos de composição não são reescritos.
 No checkout do repositório, instale os pacotes de fala separadamente do runtime:
 
 ```sh
-python -m pip install -e . sounddevice pynput webrtcvad-wheels faster-whisper==1.2.1
-python -m flyboard.speech --model /caminho/para/modelo-ctranslate2 --device cpu
+python -m pip install -e ".[speech]"
+python -m flyboard.speech tests/speech/fixtures/fleurs-esqui.wav --model /caminho/para/modelo-ctranslate2 --device cpu
 ```
 
-Em Linux, `sounddevice` requer PortAudio e o backend padrão do `pynput` requer X11;
-compilar a dependência `evdev` do `pynput` pode requerer os cabeçalhos Python. A instalação
-do modelo é separada; a execução não baixa pesos. Para usar o outro motor, inicie o
-`whisper-server` com `--host 127.0.0.1` e use `python -m flyboard.speech --cpp-port 8080`.
-Não exponha o servidor na rede e não use `--convert`. O utilitário só imprime JSON;
-para executar ditado no aplicativo, passe os resultados de `speech.utterances()` ao
-`Kernel.handle` no shell (B5).
+Em Linux, a captura com `sounddevice` requer PortAudio. A instalação do modelo é
+separada; a execução não baixa pesos. Para usar o outro motor, inicie o `whisper-server`
+com `--host 127.0.0.1 --port 8092` e substitua `--model ... --device cpu` por
+`--cpp-port` no comando. Não exponha o servidor na rede e não use `--convert`.
+O diagnóstico reproduz um WAV e só imprime JSON; não usa as teclas nem o microfone.
+O app é que encaminha `speech.utterances()` ao `Kernel.handle` no shell (B5).
 
 ## Como medir
 
@@ -133,15 +135,15 @@ As duas amostras WAV de teste no Git vêm do split `pt_br/test` do
 para PCM16 sem edição da fala.
 
 ```sh
-python -m pytest flyboard/speech tests/test_runtime_units.py tests/test_runtime_browser.py
-ruff check flyboard/speech
+python -m pytest tests/speech tests/test_runtime_units.py tests/test_runtime_browser.py
+ruff check flyboard/speech flyboard/config.py flyboard/kernel.py tests/speech
 ```
 
 O teste WAV com modelo real é habilitado por `FLYBOARD_TEST_TURBO` (pasta do modelo
 `mobiuslabsgmbh/faster-whisper-large-v3-turbo`). Para testar a meta de latência, defina
 `FLYBOARD_B2_CORPUS` e `FLYBOARD_B2_MODEL`, opcionalmente `FLYBOARD_B2_CPP_SERVER`
 e `FLYBOARD_B2_DEVICE=cuda`, e execute
-`python -m pytest flyboard/speech -m slow -k target_latency`.
+`python -m pytest tests/speech -m slow -k target_latency`.
 
 ## Precisa do Alex
 
@@ -154,7 +156,7 @@ driver NVIDIA atualizado e Git. A GPU do faster-whisper requer bibliotecas CUDA
 py -3.11 -m venv .venv-b2
 $PY = "$PWD\.venv-b2\Scripts\python.exe"
 $HF = "$PWD\.venv-b2\Scripts\hf.exe"
-& $PY -m pip install -e ".[test]" "faster-whisper==1.2.1" "vosk==0.3.45" "pyarrow==25.0.1" sounddevice pynput webrtcvad-wheels
+& $PY -m pip install -e ".[speech,test]" "vosk==0.3.45" "pyarrow==25.0.1"
 New-Item -Force -ItemType Directory .b2 | Out-Null
 curl.exe -fL "https://huggingface.co/datasets/gabrielrstan/CORAA-v1.1/resolve/719c91226a79f5f9a8984145f15f29626eabc29a/test.zip?download=true" -o .b2\test.zip
 if ((Get-FileHash .b2\test.zip -Algorithm SHA256).Hash -ne "4dd6cb9e658c83e45496058dbae8f08ade55eafe1ae617094000f6ef042f7238") { throw "SHA-256 do CORAA incorreto" }
@@ -214,20 +216,16 @@ foreach ($corpus in @(".b2\corpus", ".b2\read")) {
 }
 ```
 
-Para validar o microfone e as teclas físicas com o candidato recomendado em CPU,
-deixe o servidor rodando no primeiro terminal e execute o cliente em outro terminal
-PowerShell, na raiz do mesmo checkout. Segure cada tecla e dite uma frase curta,
-por exemplo “João comprou três pães”.
-Confirme os modos do JSON, uma hipótese final ao soltar cada tecla e o campo `stt_ms`.
-`Ctrl+C` encerra o teste. Repita com o motor/modelo vencedor para validar a configuração
-da demo. Esse teste não escreve no aplicativo em foco; a integração com o Bloco de Notas
-e Edge depende de B1/B5.
+Para diagnosticar STT em CPU, deixe o servidor rodando no primeiro terminal e execute
+o cliente em outro PowerShell, na raiz do mesmo checkout. Verifique a transcrição e o
+campo `stt_ms`. O teste de microfone e das teclas físicas deve ser feito no app
+integrado (B5/B6), não neste utilitário.
 
 ```powershell
 # Terminal 1 (na sessão em que $CPP foi definido):
-& $CPP -m "$PWD\.b2\ggml-small-q8_0.bin" --host 127.0.0.1 --port 8080 -l pt --no-gpu
+& $CPP -m "$PWD\.b2\ggml-small-q8_0.bin" --host 127.0.0.1 --port 8092 -l pt --no-gpu
 
 # Terminal 2:
 $env:PYTHONUTF8 = "1"
-& .\.venv-b2\Scripts\python.exe -m flyboard.speech --cpp-port 8080
+& .\.venv-b2\Scripts\python.exe -m flyboard.speech tests\speech\fixtures\fleurs-esqui.wav --cpp-port
 ```
