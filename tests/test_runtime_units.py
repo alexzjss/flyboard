@@ -225,3 +225,7 @@ def test_equal_values_bind_in_request_order_past_nine():
     utterance = " ".join(f"f{n} {env[f'v{n}']}" for n in range(1, 11))
     _, mapping, _ = generalise(utterance, env)
     assert mapping["v2"] == "{p2}" and mapping["v10"] == "{p10}"
+
+
+def test_uppercase_conjunction_inside_a_label_is_not_a_separator():
+    assert RuleLayer._pairs("Name with Ana, City AND State with SP") == [("Name", "Ana"), ("City AND State", "SP")]
