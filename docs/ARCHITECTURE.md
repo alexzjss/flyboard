@@ -299,11 +299,11 @@ medido ainda no Windows nem com modelos reais**.
 
 | Etapa | Meta | Medido |
 |---|---|---|
-| Snapshot do grafo | ≤ 10 ms | 1,8 ms p50, 7 nós, 100 amostras ([PR #7](https://github.com/alexzjss/flyboard/pull/7)) |
+| Snapshot do grafo | ≤ 10 ms | 1,9 ms p50, 7 nós, 100 amostras ([PR #7](https://github.com/alexzjss/flyboard/pull/7)) |
 | Roteamento L0 / L1 | ≤ 1 ms | 0,03 ms / 0,12 ms p50, 1.000 amostras ([PR #7](https://github.com/alexzjss/flyboard/pull/7)) |
-| Passo semântico verificado | ≤ 30 ms | 4,2 ms p50, 30 execuções ([PR #7](https://github.com/alexzjss/flyboard/pull/7)) |
-| Skill de 3 passos (L0), pedido → verificado | ≤ 50 ms | 16,2 ms p50, 26,0 ms máx, 30 execuções ([PR #7](https://github.com/alexzjss/flyboard/pull/7)) |
-| Ditado, texto final → campo verificado | ≤ 50 ms | 6,9 ms p50, 150 caracteres, 30 execuções ([PR #7](https://github.com/alexzjss/flyboard/pull/7)) |
+| Passo semântico verificado | ≤ 30 ms | 3,2 ms p50, 30 execuções ([PR #7](https://github.com/alexzjss/flyboard/pull/7)) |
+| Skill de 3 passos (L0), pedido → verificado | ≤ 50 ms | 17,9 ms p50, 27,1 ms máx, 30 execuções ([PR #7](https://github.com/alexzjss/flyboard/pull/7)) |
+| Ditado, texto final → campo verificado | ≤ 50 ms | 7,0 ms p50, 150 caracteres, 30 execuções ([PR #7](https://github.com/alexzjss/flyboard/pull/7)) |
 | STT, soltar tecla → texto final | ≤ 250 ms | não medido (B2) |
 | **Ditado ponta a ponta** | **≤ 300 ms** | não medido |
 | L2 Holo, pedido → programa | ≤ 600 ms | não medido (B3). Referência não equivalente: benchmark de ação isolada em 120 passos sintéticos, Kaggle Tesla T4 FP32, p50 de 2,2 s no modelo base e 2,6 s no SFT ([PR #1](https://github.com/alexzjss/flyboard/pull/1)) |
