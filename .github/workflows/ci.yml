@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install runtime and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e '.[runtime,test]'
+      - name: Install Chromium
+        run: python -m playwright install chromium --with-deps
+      - name: Ruff
+        run: ruff check .
+      - name: Pytest
+        run: |
+          if python -c 'import importlib.util, sys; sys.exit(0 if importlib.util.find_spec("torch") else 1)'; then
+            python -m pytest -q
+          else
+            python -m pytest -q --ignore=tests/test_training.py
+          fi

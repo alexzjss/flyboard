@@ -7,15 +7,17 @@ name = "flyboard"
 version = "0.1.0"
 description = "Verified synthetic GUI training for Holo 3.1"
 requires-python = ">=3.10"
-dependencies = ["playwright>=1.51,<2", "pillow>=10,<14"]
+dependencies = []
 
 [project.optional-dependencies]
+runtime = ["playwright>=1.51,<2", "pillow>=10,<14"]
 train = [
+  "playwright>=1.51,<2", "pillow>=10,<14",
   "torch>=2.6,<3", "torchvision>=0.21,<1", "transformers==5.10.4",
   "peft>=0.18,<1", "accelerate>=1.1,<2",
 ]
 qlora = ["bitsandbytes>=0.46,<1"]
-test = ["pytest>=8,<10"]
+test = ["pytest>=8,<10", "ruff>=0.14,<1"]
 
 [tool.setuptools.packages.find]
 include = ["datagen*", "train*", "eval*", "export*", "flyboard*"]
@@ -23,3 +25,10 @@ namespaces = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]

@@ -75,16 +75,69 @@ A exportação funde o adaptador com o checkpoint original sem quantização e g
 
 Não há medição de desempenho nesses computadores neste repositório. Para montar o produto, a próxima etapa é conectar captura + UIA/AX, OCR ou imagem como fallback, e STT local em português (por exemplo, whisper.cpp). Para baixa latência, o executor futuro deve inserir o bloco de texto em uma operação, por colagem controlada ou num lote de eventos Unicode do `SendInput` no Windows, sem digitar tecla por tecla. Deve validar a janela e o foco antes de inserir, permitir interrupção imediata e pedir confirmação antes de ações externas como enviar uma mensagem. O pipeline oferece um modelo para testar esse desenho, não esses controles de runtime.
 
-## Runtime (esqueleto)
+## Runtime
 
 O pacote `flyboard/` é o runtime: grafo de UI, linguagem Fly, router em camadas, executor com
 pós-condições, compilador de skills e abstração de plataforma. Hoje só o backend de navegador
-(Chromium via Playwright) foi executado; o backend Windows UIA é um desenho ainda não implementado.
+(Chromium via Playwright) foi executado; o backend Windows UIA é um desenho ainda não implementado
+(ticket B1). Nada nesta seção deve ser lido como validação do backend Windows.
+
+### Instalação local (Linux/macOS)
+
+Python 3.10+ e Git. Em uma cópia limpa do repositório:
 
 ```bash
-pip install -e ".[test]" && playwright install chromium
-pytest tests/test_runtime_units.py tests/test_runtime_browser.py
-python -m flyboard --url tests/pages/form.html --headed
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e '.[runtime]'
+python -m playwright install chromium
+python -m flyboard --url tests/pages/form.html --doctor
+python -m flyboard --url tests/pages/form.html
 ```
+
+No Linux, se o Chromium não abrir por falta de bibliotecas do sistema, use
+`python -m playwright install chromium --with-deps`. Para ver a janela em vez de rodar headless,
+acrescente `--headed` ao último comando. O REPL aceita comandos em linguagem natural, `d: texto`
+para ditado no campo em foco, `:tree`, `:skills` e `:q`.
+
+Para rodar os testes do runtime:
+
+```bash
+python -m pip install -e '.[runtime,test]'
+python -m pytest -q --ignore=tests/test_training.py
+```
+
+`test_training.py` precisa de torch; torch faz parte somente do extra `train`, nunca do extra
+`runtime`. Portanto `python -m pip install -e '.[runtime]'` instala Playwright/Pillow, mas não
+instala torch nem as bibliotecas de treino.
+
+### Windows
+
+Em um PowerShell aberto na raiz do repositório:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1
+```
+
+O script instala Python 3.12 pelo winget se não houver Python 3.10+, cria `.venv`, instala
+`.[runtime,test]`, baixa o Chromium do Playwright e termina rodando `--doctor` no backend
+`browser`. Enquanto B1 não implementa o UIA, isso valida o ambiente do Windows sem afirmar que o
+backend Windows funciona. Depois do B1, a verificação alvo será
+`.\.venv\Scripts\python.exe -m flyboard --doctor --platform windows`.
+
+### Modelos locais
+
+O runtime ainda não consome esses arquivos (B2/B3), mas o download já é reproduzível e verificado:
+
+```bash
+python scripts/fetch_models.py --list
+python scripts/fetch_models.py
+```
+
+O conjunto padrão baixa cerca de 1,3 GiB em `models/`: Holo 3.1 0.8B Q4_K_M, projetor de visão
+F16 e Whisper small para whisper.cpp. Cada arquivo tem SHA-256 fixo no script; uma segunda execução
+verifica os arquivos e imprime `present`, sem baixar nada. Para baixar só um item, use por exemplo
+`python scripts/fetch_models.py --only whisper-small`.
 
 Arquitetura em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); plano até 30/12 em [docs/PLAN.md](docs/PLAN.md).
