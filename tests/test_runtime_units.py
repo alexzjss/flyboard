@@ -229,3 +229,9 @@ def test_equal_values_bind_in_request_order_past_nine():
 
 def test_uppercase_conjunction_inside_a_label_is_not_a_separator():
     assert RuleLayer._pairs("Name with Ana, City AND State with SP") == [("Name", "Ana"), ("City AND State", "SP")]
+
+
+def test_label_match_starts_at_a_word_boundary():
+    from flyboard.router.rules import similarity
+    assert similarity("Sobrenome", "Nome") < 0.6 and similarity("E-mail", "Seu e-mail") == 0.8
+    assert similarity("ZIP", "ZipCode") == similarity("ZIP", "ZIP+4") == 0.8  # a tie stays ambiguous
