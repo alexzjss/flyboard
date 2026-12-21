@@ -1,0 +1,182 @@
+from __future__ import annotations
+
+import csv
+import os
+from dataclasses import replace
+from pathlib import Path
+from threading import Event
+from time import perf_counter, sleep
+from unittest.mock import Mock
+
+import pytest
+
+from flyboard.core.graph import Node, UIGraph
+from flyboard.core.io import ScriptedIO
+from flyboard.kernel import Kernel
+from flyboard.platform.base import Platform
+from flyboard.speech import COMMAND, COMPOSE, DICTATION, format_dictation
+from flyboard.speech.benchmark import (
+    cpp_server,
+    measure,
+    read_pcm,
+    replay,
+    word_errors,
+    words,
+)
+from flyboard.speech.capture import LocalSpeech, Press, PushToTalk, Release
+from flyboard.speech.engines import FRAME_BYTES, SAMPLE_RATE, FasterWhisper
+
+FIXTURES = Path(__file__).with_name("fixtures")
+TRANSCRIPTS = {
+    "fleurs-esqui.wav": "Pense na rota de esqui como uma rota de caminhada.",
+    "fleurs-luna.wav": "Outros lutadores também prestaram homenagem a Luna.",
+}
+
+
+class FakeVAD:
+    def is_speech(self, frame, sample_rate):
+        assert sample_rate == SAMPLE_RATE
+        return any(frame)
+
+
+def test_key_mode_and_overlapping_keys():
+    capture = PushToTalk()
+    capture.audio(b"idle")
+    capture.press("f8")
+    capture.press("f9")
+    capture.press("f8")
+    capture.audio(b"dictated")
+    capture.release("f9", 1)
+    capture.release("f8", 2)
+    capture.press("f9")
+    capture.release("f9", 3)
+    capture.press("f10")
+    capture.release("f10", 4)
+    assert [capture.events.get_nowait() for _ in range(7)] == [
+        Press(DICTATION), b"dictated", Release(2), Press(COMMAND), Release(3),
+        Press(COMPOSE), Release(4),
+    ]
+    assert capture.events.empty()
+
+
+def test_vad_skips_silence_and_keeps_only_padded_speech():
+    silence, voice = bytes(FRAME_BYTES), b"\x01" * FRAME_BYTES
+    engine = Mock()
+    engine.transcribe.return_value = "Olá!"
+    events = [
+        Press(COMMAND), silence, Release(perf_counter()),
+        Press(DICTATION), *([silence] * 20), voice, *([silence] * 20), Release(perf_counter()),
+    ]
+    utterance, = LocalSpeech(engine, events=events, vad=FakeVAD()).utterances()
+    engine.transcribe.assert_called_once_with(silence * 12 + voice + silence * 12)
+    assert (utterance.text, utterance.mode, utterance.audio_ms, utterance.final) == (
+        "Olá!", DICTATION, 820, True,
+    )
+
+
+def test_partial_does_not_replace_final_with_new_audio():
+    voiced = b"\x01" * FRAME_BYTES
+    decoded = Event()
+
+    def transcribe(pcm):
+        if len(pcm) == FRAME_BYTES:
+            decoded.set()
+            return "João"
+        return "João chegará."
+
+    def events():
+        yield Press(COMMAND)
+        yield voiced
+        assert decoded.wait(2)
+        deadline = perf_counter() + 2
+        while not saw_partial.is_set():
+            assert perf_counter() < deadline
+            sleep(0.001)
+            yield voiced
+        yield Release(perf_counter())
+
+    engine = Mock()
+    engine.transcribe.side_effect = transcribe
+    saw_partial = Event()
+    utterances = LocalSpeech(engine, events=events(), vad=FakeVAD(), partial_ms=20).utterances()
+    partial = next(utterances)
+    saw_partial.set()
+    final, = utterances
+    assert [(result.text, result.final) for result in (partial, final)] == [
+        ("João", False), ("João chegará.", True),
+    ]
+
+
+@pytest.mark.parametrize("mode", [DICTATION, COMMAND, COMPOSE])
+def test_only_dictation_opts_in_to_punctuation(mode):
+    phrase = "Olá vírgula João nova linha AÇÃO 😀"
+    assert format_dictation(phrase) == phrase
+    engine = Mock()
+    engine.transcribe.return_value = phrase
+    events = [Press(mode), b"\x01" * FRAME_BYTES, Release(perf_counter())]
+    utterance, = LocalSpeech(
+        engine, events=events, vad=FakeVAD(), spoken_punctuation=True,
+    ).utterances()
+    assert utterance.text == ("Olá, João\nAÇÃO 😀" if mode == DICTATION else phrase)
+
+
+def test_dictation_never_routes_or_acts_on_a_partial():
+    text = "Clique em Enviar — João, 東京 😀"
+    field = Node("text", "textbox", value="", states=frozenset({"focused", "editable"}))
+    platform = Mock(spec=Platform)
+    platform.snapshot.side_effect = lambda: UIGraph({field.id: field})
+
+    def insert(value):
+        nonlocal field
+        field = replace(field, value=field.value + value)
+
+    platform.insert_text.side_effect = insert
+    kernel = Kernel(platform, ScriptedIO())
+    kernel.router.route = Mock(side_effect=AssertionError("dictation called the router"))
+    pcm = read_pcm(FIXTURES / "fleurs-luna.wav")
+    engine = Mock()
+    engine.transcribe.return_value = text
+    final, = LocalSpeech(engine, events=replay(pcm), vad=FakeVAD(), partial_ms=5001).utterances()
+    assert kernel.handle(replace(final, final=False)) is None
+    platform.insert_text.assert_not_called()
+    assert kernel.handle(final).ok
+    platform.insert_text.assert_called_once_with(text)
+    kernel.router.route.assert_not_called()
+
+
+def test_wer_keeps_accents_and_number_rendering():
+    assert words("AÇÂO, 12! João") == ["açâo", "12", "joão"]
+    assert word_errors(words("Avó vinte"), words("Avo 20")) == 2
+    assert word_errors(words("um dois três"), words("um três quatro")) == 2
+
+
+@pytest.mark.slow
+def test_fixed_wav_transcribes_expected_text():
+    model_path = os.getenv("FLYBOARD_TEST_TURBO")
+    if not model_path:
+        pytest.skip("Set FLYBOARD_TEST_TURBO to the local faster-whisper turbo model")
+    engine = FasterWhisper(model_path)
+    for name, expected in TRANSCRIPTS.items():
+        speech = LocalSpeech(engine, events=replay(read_pcm(FIXTURES / name)), partial_ms=5001)
+        final, = speech.utterances()
+        assert final.text == expected
+
+
+@pytest.mark.slow
+def test_target_latency():
+    corpus, model = os.getenv("FLYBOARD_B2_CORPUS"), os.getenv("FLYBOARD_B2_MODEL")
+    if not corpus or not model:
+        pytest.skip("Set FLYBOARD_B2_CORPUS and FLYBOARD_B2_MODEL on the target PC")
+    directory = Path(corpus)
+    with (directory / "manifest.tsv").open(encoding="utf-8", newline="") as file:
+        rows = list(csv.DictReader(file, delimiter="\t"))
+    assert len(rows) == 50
+    device = os.getenv("FLYBOARD_B2_DEVICE", "cpu")
+    server = os.getenv("FLYBOARD_B2_CPP_SERVER")
+    if server:
+        with cpp_server(Path(server), Path(model), device, 4, 0) as engine:
+            result = measure(engine, rows, directory, realtime=True)
+    else:
+        result = measure(FasterWhisper(model, device=device), rows, directory, realtime=True)
+    assert not result["no_final"], result
+    assert result["release_to_final_p50_ms"] <= 250, result

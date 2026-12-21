@@ -1,6 +1,7 @@
-"""Speech contracts. Engines (STT, VAD, push-to-talk capture) are ticket B2."""
+"""Speech contracts and dictation formatting."""
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -34,9 +35,16 @@ class ScriptedSpeech:
         yield from self.items
 
 
-def format_dictation(text: str) -> str:
-    """What gets inserted for dictation: the transcript itself, NFC-normalised, edges trimmed.
+_SPOKEN_PUNCTUATION = re.compile(
+    r"\s*\b(vírgula|nova linha)\b[,.]?[ \t]*", re.IGNORECASE
+)
 
-    Deliberately no rewriting; spoken-punctuation commands are an opt-in formatter in ticket B2.
-    """
+
+def format_dictation(text: str, *, spoken_punctuation: bool = False) -> str:
+    """Normalize dictation, optionally interpreting explicit spoken punctuation."""
+    if spoken_punctuation:
+        text = _SPOKEN_PUNCTUATION.sub(
+            lambda match: ", " if match[1].lower() == "vírgula" else "\n",
+            unicodedata.normalize("NFC", text),
+        )
     return unicodedata.normalize("NFC", text).strip()

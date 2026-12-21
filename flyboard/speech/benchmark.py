@@ -1,0 +1,206 @@
+"""Measure PT-BR WER and key-release to final latency on a fixed WAV corpus."""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import platform
+import re
+import socket
+import subprocess
+import threading
+import unicodedata
+import wave
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from statistics import median
+from time import perf_counter, sleep
+
+from flyboard.speech import DICTATION
+from flyboard.speech.capture import CaptureEvent, LocalSpeech, Press, Release
+from flyboard.speech.engines import (
+    FRAME_BYTES,
+    FRAME_MS,
+    SAMPLE_RATE,
+    FasterWhisper,
+    WhisperCpp,
+)
+
+
+def read_pcm(path: Path) -> bytes:
+    with wave.open(str(path), "rb") as wav:
+        if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, SAMPLE_RATE):
+            raise ValueError(f"{path}: expected mono PCM16 at 16 kHz")
+        return wav.readframes(wav.getnframes())
+
+
+def replay(pcm: bytes, *, realtime: bool = False) -> Iterator[CaptureEvent]:
+    yield Press(DICTATION)
+    start = perf_counter()
+    for index, offset in enumerate(range(0, len(pcm), FRAME_BYTES), 1):
+        if realtime:
+            remaining = start + index * FRAME_MS / 1000 - perf_counter()
+            if remaining > 0:
+                sleep(remaining)
+        yield pcm[offset:offset + FRAME_BYTES].ljust(FRAME_BYTES, b"\x00")
+    yield Release(perf_counter())
+
+
+def words(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", unicodedata.normalize("NFC", text).casefold())
+
+
+def word_errors(reference: list[str], hypothesis: list[str]) -> int:
+    row = list(range(len(hypothesis) + 1))
+    for i, expected in enumerate(reference, 1):
+        next_row = [i]
+        for j, actual in enumerate(hypothesis, 1):
+            next_row.append(min(next_row[-1] + 1, row[j] + 1, row[j - 1] + (expected != actual)))
+        row = next_row
+    return row[-1]
+
+
+class GPUMemory:
+    def __init__(self, gpu_index: int) -> None:
+        self.command = [
+            "nvidia-smi", "-i", str(gpu_index), "--query-gpu=memory.used",
+            "--format=csv,noheader,nounits",
+        ]
+        self.baseline = self.peak = self._read()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._sample)
+
+    def _read(self) -> int:
+        return int(subprocess.check_output(self.command, text=True, timeout=5).strip())
+
+    def _sample(self) -> None:
+        try:
+            while not self._stop.is_set():
+                self.peak = max(self.peak, self._read())
+                self._stop.wait(0.2)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            self.error = error
+
+    def __enter__(self):
+        self.error = None
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc_info):
+        self._stop.set()
+        self._thread.join()
+        if self.error is not None and exc_info[0] is None:
+            raise RuntimeError("GPU sampling failed") from self.error
+
+
+@contextmanager
+def cpp_server(binary: Path, model: Path, device: str, threads: int, port: int):
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", port))
+        port = probe.getsockname()[1]
+    command = [
+        str(binary.resolve()), "-m", str(model.resolve()), "-t", str(threads),
+        "--host", "127.0.0.1", "--port", str(port), "-l", "pt",
+    ]
+    if device == "cpu":
+        command.append("--no-gpu")
+    process = subprocess.Popen(command, cwd=binary.resolve().parent, stdout=subprocess.DEVNULL)
+    try:
+        deadline = perf_counter() + 60
+        while process.poll() is None and perf_counter() < deadline:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                    break
+            except OSError:
+                sleep(0.1)
+        else:
+            raise RuntimeError("whisper-server did not start")
+        yield WhisperCpp(port)
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=10)
+
+
+def measure(engine, rows, directory: Path, realtime: bool) -> dict:
+    engine.transcribe(read_pcm(directory / rows[0]["wav"]))
+    latencies = []
+    errors = total_words = partials = missing = 0
+    for row in rows:
+        pcm = read_pcm(directory / row["wav"])
+        if not pcm or len(pcm) > SAMPLE_RATE * 2 * 5:
+            raise ValueError(f"{row['wav']}: expected between 0 and 5 seconds")
+        speech = LocalSpeech(
+            engine, events=replay(pcm, realtime=realtime), partial_ms=1200 if realtime else 5001,
+        )
+        final = None
+        for result in speech.utterances():
+            if result.final:
+                final = result
+            else:
+                partials += 1
+        reference = words(row["text"])
+        hypothesis = words(final.text if final else "")
+        errors += word_errors(reference, hypothesis)
+        total_words += len(reference)
+        if final:
+            latencies.append(final.stt_ms)
+        else:
+            missing += 1
+    return {
+        "clips": len(rows), "no_final": missing, "partials": partials,
+        "reference_words": total_words, "word_errors": errors, "wer_percent": 100 * errors / total_words,
+        "release_to_final_p50_ms": round(median(latencies), 2) if latencies else None,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("corpus", type=Path, help="Directory containing manifest.tsv and WAVs")
+    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--cpp-server", type=Path)
+    parser.add_argument("--port", type=int, default=0, help="whisper-server port (default: automatic)")
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--realtime", action="store_true")
+    parser.add_argument("--gpu-index", type=int, help="Sample device VRAM via nvidia-smi")
+    args = parser.parse_args()
+    with (args.corpus / "manifest.tsv").open(encoding="utf-8", newline="") as file:
+        rows = list(csv.DictReader(file, delimiter="\t"))
+    if len(rows) != 50:
+        parser.error("expected 50 fixed corpus rows")
+
+    @contextmanager
+    def engine():
+        if args.cpp_server:
+            with cpp_server(args.cpp_server, args.model, args.device, args.threads, args.port) as cpp:
+                yield cpp
+        else:
+            yield FasterWhisper(args.model, device=args.device, threads=args.threads)
+
+    def run():
+        with engine() as stt:
+            return measure(stt, rows, args.corpus, args.realtime)
+
+    vram = {}
+    if args.gpu_index is None:
+        results = run()
+    else:
+        with GPUMemory(args.gpu_index) as gpu:
+            results = run()
+        vram = {
+            "vram_baseline_mib": gpu.baseline, "vram_total_peak_mib": gpu.peak,
+            "vram_delta_peak_mib": gpu.peak - gpu.baseline,
+            "stt_requires_cpu": gpu.peak - gpu.baseline > 1024,
+        }
+    print(json.dumps({
+        "platform": platform.platform(), "engine": "whisper.cpp" if args.cpp_server else "faster-whisper",
+        "model": args.model.name, "device": args.device, "threads": args.threads,
+        "replay": "realtime WAV with partials" if args.realtime else "burst WAV without partials",
+        **results, **vram,
+    }, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
