@@ -219,6 +219,24 @@ def test_unnamed_dialog_button_uses_resolved_ancestry():
         assert classify("invoke", label, "button") == Risk.COMMIT
 
 
+@pytest.mark.parametrize("command", ["press Space", "press Enter"])
+def test_keyboard_activation_of_submit_requires_confirmation(command):
+    class KeyboardDesk(Desk):
+        def press(self, keys):
+            assert keys in {"space", "enter"}
+            self.invoke(self.screen.focused)
+
+    button = replace(control("send", "button", "Submit", "window", "invoke"),
+                     states=frozenset({"focused"}))
+    desk = KeyboardDesk(Node("window", "window", "Demo"), button)
+    proposal = RuleLayer().propose(Request(command), desk.screen)
+    io = ScriptedIO([False])
+    run = Interpreter(desk, io).run(proposal.program)
+
+    assert run.reason == "declined" and run.traces[0].risk == Risk.COMMIT
+    assert not desk.invoked and len(io.prompts) == 1
+
+
 def test_ranking_trains_from_verified_synthetic_and_opt_in_journal():
     full, _ = serialize([SyntheticNode("a", "button", "Save", (1, 2, 3, 4)),
                          SyntheticNode("b", "button", "ave pro", (2, 3, 4, 5))])

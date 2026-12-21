@@ -44,8 +44,12 @@ def classify(op: str, label: str = "", role: str = "", graph: UIGraph | None = N
     if op in {"set", "type", "toggle"}:
         return Risk.EDIT
     if op == "key":
+        focused = graph.focused if graph else None
+        if (focused is not None and (focused.role == "button" or "invoke" in focused.actions)
+                and (label == " " or label.rsplit("+", 1)[-1].strip().lower() == "space")
+                and classify_target("invoke", focused, graph) == Risk.COMMIT):
+            return Risk.COMMIT
         if re.search(r"\b(?:enter|return|delete)\b", label, re.IGNORECASE):
-            focused = graph.focused if graph else None
             plain_newline = (label.lower() in {"enter", "return"} and focused is not None
                              and "multiline" in focused.states)
             return Risk.EDIT if plain_newline else Risk.COMMIT
