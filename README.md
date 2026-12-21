@@ -30,33 +30,29 @@ Os serviços escutam só em `127.0.0.1`. Nenhuma tela, áudio ou texto sai do se
 | Sistema | Windows 10/11 (macOS com Apple Silicon planejado) |
 | GPU | NVIDIA com 4 GB (ex.: GTX 1650 Super); também roda na CPU, mais devagar |
 | Disco | ~2 GB para modelos |
-| Software | Python 3.10+ (o instalador baixa se faltar), llama.cpp `llama-server` |
+| Software | nenhum além do Git: o instalador baixa Python, llama.cpp e modelos |
 
 ## Instalação (Windows)
 
-No PowerShell, na pasta do Flyboard:
+No PowerShell:
 
 ```powershell
 git clone https://github.com/alexzjss/flyboard.git
 cd flyboard
-powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1
-.\.venv\Scripts\python.exe -m pip install -e ".[runtime,windows,speech,app]"
-.\.venv\Scripts\python.exe scripts\fetch_models.py
+powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1
 ```
+
+O instalador:
+- prepara o Python;
+- baixa o modelo Flyboard (~740 MB) e o reconhecimento de voz (~490 MB), conferindo o SHA-256 de cada arquivo;
+- baixa o llama.cpp com CUDA;
+- cria o atalho **Flyboard** na Área de Trabalho.
+
+Sem GPU NVIDIA, acrescente `-Cpu`.
 
 ## Uso
 
-1. Inicie o modelo local (porta 8091):
-
-   ```powershell
-   llama-server -m models\<modelo>.gguf --host 127.0.0.1 --port 8091 -c 2048 -ngl 99
-   ```
-
-2. Abra o Flyboard:
-
-   ```powershell
-   .\.venv\Scripts\python.exe -m flyboard.app --platform windows --stt-model <pasta-do-whisper>
-   ```
+Abra pelo atalho, ou rode `scripts\start_flyboard.ps1`. Isso sobe o modelo local em `127.0.0.1:8091` e abre o Flyboard. Ao sair, o modelo é encerrado.
 
 Ele fica na bandeja do sistema, com um painel discreto que mostra o que está fazendo.
 
@@ -68,7 +64,7 @@ Ele fica na bandeja do sistema, com um painel discreto que mostra o que está fa
 | **F6** / **F7** | Confirmar / recusar uma ação sensível |
 | **Pause** | Parar imediatamente |
 
-Sem microfone, use o modo console: rode `python -m flyboard.app --no-gui` e digite os pedidos.
+Sem microfone, use o modo console: rode `scripts\start_flyboard.ps1 -NoGui` e digite os pedidos.
 
 ## Como funciona
 
@@ -98,7 +94,6 @@ A T4 não é a GTX 1650 Super; as medições no PC-alvo estão pendentes.
 
 - **Windows real:** a validação está em andamento. Os testes automatizados rodam no navegador (Chromium).
 - **Visão (L2v):** vem desligada até atingir ≥ 80% de acerto.
-- **Modelo ajustado:** os pesos ainda não têm download público. `fetch_models.py` baixa o modelo base.
 - **macOS:** planejado.
 
 ## Desenvolvimento
