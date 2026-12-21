@@ -7,7 +7,7 @@ from flyboard.core.io import ScriptedIO
 from flyboard.core.safety import Envelope, Risk
 from flyboard.dsl import loads, loads_program
 from flyboard.executor import Interpreter
-from flyboard.router.model import ModelLayer
+from flyboard.router.model import ModelLayer, uncovered
 from flyboard.kernel import Kernel
 from flyboard.perception import Observer, serialize
 from flyboard.platform.browser import BrowserPlatform
@@ -312,6 +312,10 @@ def test_a_model_plan_that_omits_part_of_the_request_asks_first_and_never_become
     assert k.command('o nome é "Ana"').reason == "incomplete" and '"Ana"' in io.prompts[0]
     k, io = kernel('set @{Nome} = "{{v1}}"')
     assert k.command('preencha Nome com "Ana" e clique').reason == "incomplete" and "clique" in io.prompts[0]
+
+    box = loads_program('toggle checkbox "Aceito os termos" on')  # the opposite of what was said
+    assert uncovered("desmarque Aceito os termos", box, {}, page.snapshot()) == ("desmarque",)
+    assert uncovered("marque Aceito os termos", box, {}, page.snapshot()) == ()
 
     # Approved: it runs, and is not compiled.
     k, io = kernel('set @{Nome} = "{{v1}}"', [True])

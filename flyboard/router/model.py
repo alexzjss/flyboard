@@ -19,9 +19,10 @@ from flyboard.dsl import (
 from flyboard.router.base import Proposal, Request
 from flyboard.router.rules import _CLICK, _FILL, _OFF, _ON, _PATTERNS, _QUOTED, _WRITE
 
-# A verb the request says -> the ops able to carry it out.
+# A verb the request says -> the steps able to carry it out (`op`, or `op arg`).
 _SAID = tuple((re.compile(rf"(?<!\w)(?:{verbs})(?!\w)"), ops) for verbs, ops in (
-    (_CLICK, {"invoke"}), (f"{_WRITE}|{_FILL}", {"set", "type"}), (f"{_OFF}|{_ON}", {"toggle", "invoke"})))
+    (_CLICK, {"invoke"}), (f"{_WRITE}|{_FILL}", {"set", "type"}),
+    (_OFF, {"toggle off", "invoke"}), (_ON, {"toggle on", "invoke"})))
 
 
 class PolicyModel(Protocol):
@@ -71,7 +72,7 @@ def uncovered(request: str, program: Program, env: Mapping[str, str], graph: UIG
             spoken = said.sub(" ", spoken)  # a label is not a verb ("clique em Enter")
             if key not in targets:
                 missing.append(labels[key])
-    free = [step.op for step in program.steps]
+    free = [f"{step.op} {step.arg}".strip() for step in program.steps]
     for pattern, ops in _SAID:
         for verb in pattern.findall(spoken):
             op = next((op for op in free if op in ops), None)
