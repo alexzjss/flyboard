@@ -334,6 +334,29 @@ def test_l8_curriculum_keeps_architect_request_and_form_pairs_held_out(tmp_path)
     assert slots_for('o nome é "João"') == ("o nome é {v1}", {"v1": "João"})
 
 
+def test_l9_replays_l7_and_holds_out_architect_pairs(tmp_path, monkeypatch):
+    target_count = len(fly_data.L9_TARGET_MODES)
+    monkeypatch.setattr(fly_data, "L9_REPLAY_END", 16)
+    monkeypatch.setattr(fly_data, "L9_TARGET_END", 16 + target_count)
+    replay = tmp_path / "replay"
+    mixed = tmp_path / "mixed"
+    generate(replay, count=16, calibration_count=0, test_count=0, curriculum="l7")
+    generate(mixed, count=16 + target_count + 8, calibration_count=0, test_count=0, curriculum="l9")
+    rows = [json.loads(line) for line in (mixed / "train.jsonl").read_text().splitlines()]
+    assert rows[:16] == [json.loads(line) for line in (replay / "train.jsonl").read_text().splitlines()]
+    assert tuple(row["mode"] for row in rows[16:16 + target_count]) == fly_data.L9_TARGET_MODES
+    negatives = rows[-8:]
+    assert {row["language"] for row in negatives} == {"pt", "en"}
+    assert any(row["goal"] == {} and "Mensagem" in row["request"] and "E-mail" in row["html"]
+               for row in negatives)
+    assert any("Send" in row["request"] and "Send<" not in row["html"] for row in negatives)
+    assert all(row["target"] == "-- abstain" and row["steps"] == 0 for row in negatives)
+    html = FORM.read_text(encoding="utf-8")
+    fixed = {(request, html) for _, request, _, _ in policy_cases()}
+    fixed.update((request, html) for request, _ in VISUAL_CASES)
+    assert fixed.isdisjoint((row["request"], row.get("html")) for row in rows)
+
+
 def test_architect_requires_explicit_checkbox_toggle(server):
     client, _, responses = server
     responses.extend([

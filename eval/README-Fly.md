@@ -36,6 +36,11 @@ O runner remove o `torchao`, treina em FP32 e exporta Q4_K_M, Q5_K_M e projetor 
 com o adaptador, `fly-run.json` e `fly-training.jsonl` do treino concluído.
 Sem `--curriculum`, o runner mantém a receita L7.
 
+Use `--curriculum l9` para repetir os 2.560 exemplos L7 completos, com
+1.120 exemplos direcionados do currículo L8 e 160 pedidos com controle ausente
+e vizinhos plausíveis. A mistura é embaralhada pelo SFT e treinada desde o Holo
+base, com 960 atualizações FP32. A suíte fixa do Arquiteto fica separada.
+
 ### Fluxo manual
 
 Em Linux, por exemplo, no Kaggle com GPU e Internet ativadas, a partir desta branch do Flyboard:

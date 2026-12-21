@@ -27,6 +27,12 @@ L7_TRAIN_MODES = ("direct", "literal", "ground", "trajectory", "submit", "ground
 L8_TRAIN_MODES = ("multi_fill", "visual_scene", "check_click", "form_extra", "reverse_fill", "visual_scene",
                   "literal", "multi_fill", "visual_scene", "trajectory", "check_click", "ground",
                   "absent", "reverse_fill", "form_extra", "compose")
+L9_TARGET_MODES = ("multi_fill", "reverse_fill", "check_click", "form_extra",
+                   "multi_fill", "reverse_fill", "check_click", "form_extra",
+                   "multi_fill", "reverse_fill", "check_click", "form_extra",
+                   "form_extra", "visual_scene")
+L9_REPLAY_END = 2560
+L9_TARGET_END = L9_REPLAY_END + 1120
 
 
 def q(text: str) -> str:
@@ -126,7 +132,7 @@ def make_row(platform, rng, split, mode, lang, surface, directory, name, *, l7=F
         graph = platform.snapshot()
         ids = {node.automation_id: node.id for node in graph}
         program = "\n".join(f"{op} @{ids[field]}" + (
-            f" = {arg}" if op == "set" else f" {arg}" if arg else "") for op, field, arg in steps)
+            f" = {arg}" if op == "set" else f" {arg}" if arg else "") for op, field, arg in steps) or "-- abstain"
         row = policy_row(graph, request, program, goal)
         return verified_policy(platform, row, html, name)
     render_mode = {"submit": "literal", "ground": "direct"}.get(mode, mode)
@@ -196,11 +202,21 @@ def generate(directory: Path, *, count: int, calibration_count: int, test_count:
             rng = random.Random(seed + offset)
             with (directory / f"{split}.jsonl").open("w", encoding="utf-8") as stream:
                 for i in range(count_):
+                    j = i
+                    if profile == "l9":
+                        if i == L9_REPLAY_END or i == L9_TARGET_END:
+                            rng = random.Random(seed + offset + i)
+                        if i < L9_REPLAY_END:
+                            modes = L7_TRAIN_MODES
+                        elif i < L9_TARGET_END:
+                            modes, j = L9_TARGET_MODES, i - L9_REPLAY_END
+                        else:
+                            modes, j = ("neighbor_absent",) * 2, i - L9_TARGET_END
                     width, height = rng.choice(VIEWPORTS)
                     page = browser.new_page(viewport={"width": width, "height": height})
                     name = f"{split}-{i:05}"
-                    mode = modes[i % len(modes)]
-                    lang = ("pt", "en")[(i + i // len(modes)) % 2]
+                    mode = modes[j % len(modes)]
+                    lang = ("pt", "en")[(j + j // len(modes)) % 2]
                     row = make_row(BrowserPlatform(page), rng, "train" if split == "train" else "test",
                                    mode, lang, rng.choice(list(SURFACES)), directory, name, l7=profile != "standard")
                     stream.write(json.dumps(dict(row, split=split, id=name, mode=mode, language=lang,
@@ -217,7 +233,7 @@ def main():
     parser.add_argument("--test-count", type=int, default=320)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--browser-path")
-    parser.add_argument("--curriculum", choices=("standard", "l7", "l8"), default="standard")
+    parser.add_argument("--curriculum", choices=("standard", "l7", "l8", "l9"), default="standard")
     args = parser.parse_args()
     generate(args.output, count=args.count, calibration_count=args.calibration_count,
              test_count=args.test_count, seed=args.seed, browser_path=args.browser_path, curriculum=args.curriculum)

@@ -2,7 +2,7 @@ from html import escape
 
 from flyboard.models.prompts import data
 
-FORM_MODES = {"multi_fill", "reverse_fill", "check_click", "form_extra"}
+FORM_MODES = {"multi_fill", "reverse_fill", "check_click", "form_extra", "neighbor_absent"}
 
 
 def form(rng, mode, lang, literal):
@@ -15,7 +15,10 @@ def form(rng, mode, lang, literal):
                         ("Name", "Team name", "Email", "Work email")))
     consent = rng.choice(("Aceito os termos", "Li o regulamento", "Confirmo a autorização") if pt else
                          ("Accept terms", "Read the rules", "Authorize submission"))
-    button = rng.choice(("Próximo", "Enviar", "Continuar") if pt else ("Next", "Send", "Continue"))
+    if mode == "neighbor_absent":
+        button = rng.choice(("Próximo", "Continuar") if pt else ("Next", "Continue"))
+    else:
+        button = rng.choice(("Próximo", "Enviar", "Continuar") if pt else ("Next", "Send", "Continue"))
     fields = list(enumerate(names))
     extra = rng.choice(("click", "paraphrase", "fill_click", "on", "off", "declarative", "equal", "reverse"))
     if rng.randrange(2):
@@ -31,6 +34,15 @@ def form(rng, mode, lang, literal):
             + ('if(!byId("consent").checked)return;' if mode == "check_click" else '')
             + 'byId("status").textContent="OK";byId("submit").dataset.activated="true";};</script>')
     click = (f"clique em {button}" if pt else f"click {button}")
+    if mode == "neighbor_absent":
+        if rng.randrange(2):
+            value = literal(rng, lang, multiline=False)
+            request = rng.choice((f'Escreva «{value}» no campo Mensagem', f'Preencha Mensagem com «{value}»')
+                                 if pt else (f'Write «{value}» in Message', f'Fill Message with «{value}»'))
+        else:
+            request = rng.choice(("Clique em Enviar", "Acione o botão Enviar") if pt else
+                                 ("Click Send", "Activate the Send button"))
+        return html, request, [], {}
     if mode == "check_click":
         request = f"Marque {consent} e {click}" if pt else f"Check {consent} and {click}"
         if pt and rng.randrange(2):
