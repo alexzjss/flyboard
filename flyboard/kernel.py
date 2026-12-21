@@ -179,7 +179,7 @@ class Kernel:
         intent = substitute(step.intent, proposal.env).replace("{{", "{").replace("}}", "}")
         decision = self.router.route(Request(intent), graph, skip={"L0"})
         outcome.attempts += decision.attempts
-        if decision.proposal is None:
+        if decision.proposal is None or decision.proposal.missing:  # half a fix must not be saved
             return False
         fix = decision.proposal
         # The user already approved this step if a `confirm` ran right before it.
