@@ -40,7 +40,8 @@ def generalise(utterance: str, env: Mapping[str, str], literal: frozenset[str] =
     the rest, and every hole in `literal`, are inlined as literals.
     """
     spans: list[tuple[int, int, str]] = []
-    for key in sorted(set(env) - literal, key=lambda k: (-len(env[k]), k)):
+    # Stable sort over request order, so equal values bind to their occurrences left to right.
+    for key in sorted((k for k in env if k not in literal), key=lambda k: -len(env[k])):
         start = 0
         while env[key] and (at := utterance.find(env[key], start)) >= 0:
             end = at + len(env[key])
