@@ -1,0 +1,174 @@
+"""Generate document-level Fly targets from the original synthetic UI generator."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+from datagen.generate import VIEWPORTS
+from datagen.typing_tasks import typing_task
+from datagen.ui import SURFACES, render
+from flyboard.core.io import ScriptedIO
+from flyboard.dsl import loads_program
+from flyboard.executor import Interpreter
+from flyboard.models.prompts import data, policy_prompt, slots_for
+from flyboard.perception import serialize
+from flyboard.platform.browser import BrowserPlatform
+
+UNICODE = ('Coração “aspas” — 東京 😀', 'Cafe\u0301 {rótulo} \\x\n  São Paulo ', 'João: "Bonjour" — مرحبا')
+MODES = ("direct", "literal", "submit", "trajectory", "functional", "absent", "ground", "compose")
+
+
+def q(text: str) -> str:
+    return json.dumps(text, ensure_ascii=False)
+
+
+def _literal(rng, lang: str) -> str:
+    return rng.choice(UNICODE) if rng.randrange(2) else typing_task(rng, lang, False)[1]
+
+
+def _policy(rng, graph, mode, lang, label, function, stage):
+    pt = lang == "pt"
+
+    def ref(automation_id):
+        return "@" + next(node.id for node in graph if node.automation_id == automation_id)
+
+    if mode in {"direct", "functional", "absent"}:
+        request = (f"Acione o controle que {function}." if pt else f"Activate the control that {function}.")
+        if mode != "functional" and not rng.randrange(2):
+            request = (f"Clique em {label}." if pt else f"Click {label}.")
+        program = "-- abstain" if mode == "absent" else f'invoke {ref("target")}'
+        goal = {"activated": "#target"} if mode != "absent" else {}
+    elif mode == "trajectory":
+        project, rename, field, *_ = stage
+        literal = f'{rng.choice(("Aurora", "Maple", "Órbita", "東"))} {rng.randrange(100, 10000)}'
+        request = (f'Abra {project}, escolha {rename}, preencha {field} com {q(literal)} e aplique com Control+Enter.'
+                   if pt else f'Open {project}, choose {rename}, fill {field} with {q(literal)} and apply with Control+Enter.')
+        textbox = f"textbox {q(field)}"
+        menuitem = f"menuitem {q(rename)}"
+        program = (f'invoke {ref("menu")} => exists {menuitem}\n'
+                   f'invoke {menuitem} => focused {textbox}\n'
+                   f'set {textbox} = "{{v1}}"\nkey "Control+Enter" => gone {textbox}')
+        goal = {"values": {"#name": literal, "#status": literal}}
+    else:
+        field = "Mensagem" if pt else "Message"
+        literal = _literal(rng, lang)
+        method = rng.choice(("set", "type")) if mode == "literal" else "type"
+        if method == "set":
+            request = f"Preencha {field} com (JSON): {q(literal)}" if pt else f"Fill {field} with (JSON): {q(literal)}"
+            program = f'set {ref("message")} = "{{v1}}"'
+        else:
+            request = (f'Foque {field} e digite (JSON): {q(literal)}' if pt
+                       else f'Focus {field} and type (JSON): {q(literal)}')
+            program = f'focus {ref("message")}\ntype "{{v1}}"'
+        goal = {"values": {"#message": literal}}
+        if mode == "submit":
+            request += " Depois aplique com Control+Enter." if pt else " Then apply with Control+Enter."
+            program += f'\nkey "Control+Enter" => state {ref("message")} disabled'
+            goal["values"]["#status"] = literal
+    masked, _ = slots_for(request)
+    return {'task': "policy", 'request': request, 'prompt': policy_prompt(masked, serialize(graph)),
+                'target': program, 'goal': goal, 'steps': len(loads_program(program).steps)}
+
+
+def goal_holds(page, goal: dict, *, values_only: bool = False) -> bool:
+    for selector, value in goal.get("values", {}).items():
+        if page.locator(selector).evaluate("(element) => element.value") != value:
+            return False
+    return values_only or not goal.get("activated") or (
+        page.locator(goal["activated"]).get_attribute("data-activated") == "true")
+
+
+def make_row(platform, rng, split, mode, lang, surface, directory, name):
+    page = platform.page
+    render_mode = {"submit": "literal", "ground": "direct"}.get(mode, mode)
+    html, _, _, label, function, stage = render(rng, split, lang, surface, render_mode)
+    page.set_content(html)
+    if mode == "compose":
+        request, target, criteria = typing_task(rng, lang, True)
+        return {'task': "writer", 'request': request, 'prompt': data(request=request, context=""),
+                    'target': target, 'criteria': criteria}
+    if mode == "ground":
+        if rng.randrange(2):
+            page.locator("#target").evaluate("""(button) => {
+                const canvas = document.createElement('canvas');
+                const {width, height} = button.getBoundingClientRect();
+                const style = getComputedStyle(button);
+                canvas.id = button.id;
+                canvas.width = Math.ceil(width);
+                canvas.height = Math.ceil(height);
+                canvas.style.verticalAlign = 'middle';
+                const ctx = canvas.getContext('2d');
+                ctx.strokeStyle = style.borderColor;
+                ctx.strokeRect(0.5, 0.5, canvas.width - 1, canvas.height - 1);
+                ctx.fillStyle = style.color;
+                ctx.font = style.font;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(button.innerText.trim(), canvas.width / 2, canvas.height / 2);
+                button.replaceWith(canvas);
+            }""")
+        box = page.locator("#target").bounding_box()
+        width, height = platform.snapshot().size
+        png = Path("images") / f"{name}.png"
+        (directory / png).write_bytes(platform.screenshot())
+        x, y, w, h = (box[key] for key in ("x", "y", "width", "height"))
+        absent = rng.randrange(4) == 0
+        description = ("controle Compartimento Z-999" if lang == "pt" else "Z-999 compartment control") if absent else label
+        target = "null" if absent else f'{{"x":{round((x + w/2) * 1000 / width)},"y":{round((y + h/2) * 1000 / height)}}}'
+        return {'task': "ground", 'request': description, 'prompt': data(description=description), 'target': target,
+                    'image': png.as_posix(), 'size': [width, height], 'bbox': None if absent else [x, y, x + w, y + h]}
+
+    row = _policy(rng, platform.snapshot(), mode, lang, label, function, stage)
+    _, slots = slots_for(row["request"])
+    if row["steps"]:
+        result = Interpreter(platform, ScriptedIO([True] * 4), default_within_ms=250).run(
+            loads_program(row["target"]), slots)
+        if not (result.ok and all(trace.verified for trace in result.traces) and goal_holds(page, row["goal"])):
+            raise RuntimeError(f"Fly oracle failed for {name}: {result.reason}, {row['target']}")
+    return dict(row, html=html)
+
+
+def generate(directory: Path, *, count: int, calibration_count: int, test_count: int,
+             seed: int = 42, browser_path: str | None = None) -> None:
+    (directory / "images").mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path or os.environ.get("FLYBOARD_BROWSER"))
+        for split, count_, offset in (("train", count, 0), ("calibration", calibration_count, 500_009),
+                                      ("test", test_count, 1_000_003)):
+            rng = random.Random(seed + offset)
+            with (directory / f"{split}.jsonl").open("w", encoding="utf-8") as stream:
+                for i in range(count_):
+                    width, height = rng.choice(VIEWPORTS)
+                    page = browser.new_page(viewport={"width": width, "height": height})
+                    name = f"{split}-{i:05}"
+                    mode = MODES[i % len(MODES)]
+                    lang = ("pt", "en")[(i + i // len(MODES)) % 2]
+                    row = make_row(BrowserPlatform(page), rng, "train" if split == "train" else "test",
+                                   mode, lang, rng.choice(list(SURFACES)), directory, name)
+                    stream.write(json.dumps(dict(row, split=split, id=name, mode=mode, language=lang,
+                                                 viewport=[width, height]), ensure_ascii=False) + "\n")
+                    page.close()
+        browser.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Generate synthetic Fly SFT and held-out rows")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--count", type=int, default=1600)
+    parser.add_argument("--calibration-count", type=int, default=160)
+    parser.add_argument("--test-count", type=int, default=320)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--browser-path")
+    args = parser.parse_args()
+    generate(args.output, count=args.count, calibration_count=args.calibration_count,
+             test_count=args.test_count, seed=args.seed, browser_path=args.browser_path)
+    print(f"Fly data: {args.count} treino, {args.calibration_count} calibração, {args.test_count} teste.")
+
+
+if __name__ == "__main__":
+    main()

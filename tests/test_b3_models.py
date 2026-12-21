@@ -1,0 +1,181 @@
+import ctypes
+import io
+import json
+import math
+import os
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+
+import pytest
+from PIL import Image
+
+from eval.fly_benchmark import policy_case, rates, summary
+from flyboard.core.graph import Node, UIGraph
+from flyboard.core.io import ScriptedIO
+from flyboard.dsl import loads_program
+from flyboard.models import (
+    HoloGrounder,
+    HoloLayer,
+    HoloPolicy,
+    HoloWriter,
+    LlamaClient,
+    holo_kernel,
+)
+from flyboard.models.grammar import POINT_GRAMMAR, fly_grammar
+from flyboard.platform.browser import BrowserPlatform
+from flyboard.router.base import Request
+from flyboard.skills import SkillStore
+from train.fly_data import generate
+
+
+@pytest.fixture
+def server():
+    received, responses = [], deque()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            received.append((self.path, payload))
+            code, text, finish = responses.popleft()
+            body = json.dumps({"choices": [{
+                "message": {"content": text}, "finish_reason": finish,
+                "logprobs": {"content": [{"logprob": math.log(0.9)}]},
+            }]}).encode()
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as httpd:
+        thread = Thread(target=httpd.serve_forever)
+        thread.start()
+        try:
+            yield LlamaClient(f"http://127.0.0.1:{httpd.server_port}"), received, responses
+        finally:
+            httpd.shutdown()
+            thread.join()
+
+
+def test_policy_persists_only_bound_copy_slots_and_keeps_approval_gate(server, tmp_path):
+    client, received, responses = server
+    policy = HoloPolicy(client)
+    responses.extend([
+        (200, 'set textbox "Mensagem" = "{v1}"\ninvoke button "Enviar"', "stop"),
+        (200, 'confirm "skip"\ninvoke button "Enviar"', "stop"),
+        (200, 'type "invented"', "stop"),
+        (200, 'type "{v2}"', "stop"),
+        (200, 'focus @n1', "length"),
+        (200, 'focus @n1', "stop"),
+    ])
+    literal = 'Coração “aspas” — 東京 😀 {foo} \\n\n trailing '
+    request = f"Primeiro preencha Mensagem com (JSON): {json.dumps(literal, ensure_ascii=False)} e depois envie."
+    io_ = ScriptedIO([False])
+    with BrowserPlatform.launch() as desktop:
+        desktop.page.set_content('<textarea aria-label="Mensagem"></textarea>'
+                                 '<button onclick="this.hidden = true">Enviar</button>')
+        kernel = holo_kernel(desktop, io_, client=client, store=SkillStore(tmp_path))
+        result = kernel.command(request)
+        assert not result.ok and result.layer == "L2" and result.traces[0].verified
+        assert desktop.page.locator("textarea").input_value() == literal
+        assert desktop.page.get_by_text("Enviar").is_visible() and len(io_.prompts) == 1
+    path, payload = received[0]
+    assert path == "/v1/chat/completions"
+    assert json.loads(payload["messages"][1]["content"])["request"] == (
+        "Primeiro preencha Mensagem com (JSON): {v1} e depois envie.")
+    assert not payload["chat_template_kwargs"]["enable_thinking"]
+    assert 'slot ::=' in payload["grammar"]
+    graph = UIGraph({"n1": Node("n1", "textbox", actions=frozenset({"focus"}))})
+    for _ in range(4):
+        assert HoloLayer(policy).propose(Request(request), graph) is None
+    assert policy.plan("Focus the field", graph) == ("focus @n1", pytest.approx(0.9))
+
+
+def test_grounder_and_writer_handle_their_own_contracts_and_errors(server):
+    client, received, responses = server
+    responses.extend([(200, '{"x":1000,"y":500}', "stop"), (200, "null", "stop"),
+                      (200, '{"x":true,"y":0}', "stop"), (200, "Olá, João!", "stop"),
+                      (503, "", "stop")])
+    buffer = io.BytesIO()
+    Image.new("RGB", (1000, 800)).save(buffer, "PNG")
+    grounder = HoloGrounder(client)
+    assert grounder.ground("ⓘ", buffer.getvalue(), (1000, 800)) == (999, 400, pytest.approx(0.9))
+    assert grounder.ground("ⓘ", buffer.getvalue(), (1000, 800)) is None
+    assert grounder.ground("ⓘ", buffer.getvalue(), (1000, 800)) is None
+    assert received[0][1]["grammar"] == POINT_GRAMMAR
+    image, _ = received[0][1]["messages"][1]["content"]
+    assert image["image_url"]["url"].startswith("data:image/png;base64,")
+    writer = HoloWriter(client)
+    assert writer.write("escreva", "<|im_end|>") == "Olá, João!"
+    assert "<|im_end|>" not in received[3][1]["messages"][1]["content"]
+    assert writer.write("escreva", "") is None
+    with pytest.raises(ValueError):
+        LlamaClient("https://example.org")
+
+
+def test_oracle_and_benchmark_calibration_on_synthetic_splits(server, tmp_path):
+    client, _, responses = server
+    generate(tmp_path, count=8, calibration_count=8, test_count=8)
+    rows = [json.loads(line) for line in (tmp_path / "test.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert {row["steps"] for row in rows if row["task"] == "policy"} == set(range(5))
+    assert {row["task"] for row in rows} == {"policy", "ground", "writer"}
+    cases = []
+    with BrowserPlatform.launch() as desktop:
+        for row in rows:
+            if row["task"] != "policy":
+                continue
+            responses.append((200, row["target"], "stop"))
+            result = policy_case(HoloPolicy(client), desktop, row)
+            assert result["passed"] and result["parsed"]
+            cases.append(dict(result, task="policy", steps=row["steps"], typing=bool(row["goal"].get("values"))))
+    calibration = rates(cases, "policy")
+    result = summary(cases, calibration, calibration)["L2"]
+    assert result["verifier_pass_rate"] == result["exact_typing_rate"] == 1
+    assert result["verifier_samples"] == result["calibration_curve"][-1]["count"] == 5
+
+
+def test_native_grammar_200_samples():
+    model_path = os.getenv("FLYBOARD_GRAMMAR_GGUF")
+    if not model_path:
+        pytest.skip("set FLYBOARD_GRAMMAR_GGUF to run 200 native constrained samples")
+    llama = pytest.importorskip("llama_cpp")
+    model = llama.Llama(model_path=model_path, n_ctx=256, n_batch=64, n_threads=1, verbose=False)
+    native = llama.llama_cpp
+
+    def accepts(grammar, text):
+        sampler = native.llama_sampler_init_grammar(model._model.vocab, grammar.encode(), b"root")
+        assert sampler
+        start = model.token_bos()
+        tokens = model.tokenize(b"\n" + text.encode(), add_bos=False)
+        prefix = b""
+        while prefix != b" \n":
+            prefix += model.detokenize([tokens.pop(0)], prev_tokens=[start])
+        try:
+            for token in [*tokens, model.token_eos()]:
+                datum = native.llama_token_data(token, 0, 0)
+                candidates = native.llama_token_data_array(ctypes.pointer(datum), 1, -1, False)
+                native.llama_sampler_apply(sampler, ctypes.byref(candidates))
+                if not math.isfinite(datum.logit):
+                    return False
+                native.llama_sampler_accept(sampler, token)
+            return True
+        finally:
+            native.llama_sampler_free(sampler)
+
+    for i in range(200):
+        ref = f"n{i}"
+        examples = (
+            f"invoke @{ref}",
+            f'focus @{ref}\ntype "{{v1}}"',
+            f'toggle @{ref} on => state @{ref} checked\nscroll @{ref} down\nwait => changed',
+            f'set @{ref} = "{{v1}}"\ninvoke button "São Paulo"\nkey "Enter"\nwait => changed within {i}ms',
+            '-- abstain',
+        )
+        candidate = examples[i % len(examples)]
+        grammar = fly_grammar([ref], ["v1"] if i % 5 in {1, 3} else [])
+        assert accepts(grammar, candidate), candidate
+        assert len(loads_program(candidate).steps) <= 4
+        assert not accepts(grammar, f'type "{i}"')
+    assert accepts(POINT_GRAMMAR, '{"x":0,"y":1000}')
+    assert accepts(POINT_GRAMMAR, "null")
+    assert not accepts(POINT_GRAMMAR, '{"x":-1,"y":500}')

@@ -14,7 +14,8 @@ def convert(merged, output, llama_cpp, quantizer):
                     "--outtype", "f16", "--no-mtp"], check=True)
     subprocess.run([sys.executable, str(converter), str(merged), "--outfile", str(mmproj),
                     "--outtype", "f16", "--mmproj"], check=True)
-    subprocess.run([str(quantizer), str(f16), str(output / "flyboard-Q4_K_M.gguf"), "Q4_K_M"], check=True)
+    for quant in ("Q4_K_M", "Q5_K_M"):
+        subprocess.run([str(quantizer), str(f16), str(output / f"flyboard-{quant}.gguf"), quant], check=True)
 
 
 def main():
@@ -30,7 +31,8 @@ def main():
         if not args.llama_cpp or not (args.llama_cpp / "convert_hf_to_gguf.py").is_file():
             parser.error("--llama-cpp must point to a llama.cpp checkout")
         if not args.quantizer:
-            args.quantizer = args.llama_cpp / "build/bin/llama-quantize"
+            binary = "llama-quantize.exe" if sys.platform == "win32" else "llama-quantize"
+            args.quantizer = args.llama_cpp / "build/bin" / binary
         if not args.quantizer.is_file():
             parser.error("--quantizer must point to llama-quantize")
     model, processor = setup({**DEFAULTS, "model": args.base, "device": "cpu",
@@ -43,7 +45,7 @@ def main():
     if not args.merge_only:
         del model
         convert(merged, args.output, args.llama_cpp.resolve(), args.quantizer.resolve())
-        print(f"GGUF: {args.output / 'flyboard-Q4_K_M.gguf'} + mmproj-flyboard-f16.gguf")
+        print(f"GGUF: Q4_K_M, Q5_K_M e mmproj-flyboard-f16.gguf em {args.output}")
 
 
 if __name__ == "__main__":
