@@ -5,6 +5,7 @@ import math
 import os
 import random
 import re
+import sys
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -418,6 +419,18 @@ def test_bare_value_uses_first_separator_and_preserves_following_action():
         "preencha Nome com {v1} e clique em Próximo", {"v1": "Ana"})
     assert slots_for('preencha Nome com Ana, e em seguida clique em "Próximo"') == (
         'preencha Nome com {v1}, e em seguida clique em "Próximo"', {"v1": "Ana"})
+
+
+@pytest.mark.parametrize(("extra_args", "expected_count"), [([], 5440), (["--count", "0"], 0)])
+def test_l10_cli_defaults_to_full_mix(tmp_path, monkeypatch, extra_args, expected_count):
+    calls = []
+    monkeypatch.setattr(fly_data, "generate", lambda directory, **kwargs: calls.append((directory, kwargs)))
+    monkeypatch.setattr(sys, "argv", ["fly_data", "--output", str(tmp_path), "--curriculum", "l10", *extra_args])
+    fly_data.main()
+    assert len(calls) == 1
+    assert calls[0][0] == tmp_path
+    assert calls[0][1]["count"] == expected_count
+    assert calls[0][1]["curriculum"] == "l10"
 
 
 def test_l10_copies_values_in_request_order_and_keeps_architect_held_out(tmp_path, monkeypatch):

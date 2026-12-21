@@ -17,6 +17,7 @@ from flyboard.dsl import loads_program
 from flyboard.executor import Interpreter
 from flyboard.models.prompts import data, policy_prompt, policy_tree, slots_for
 from flyboard.platform.browser import BrowserPlatform
+from train.fly_l7_kaggle import PROFILES
 from train.fly_l8_data import FORM_MODES, form, visual_scene
 from train.fly_l10_data import L10_MODES
 from train.fly_l10_data import form as l10_form
@@ -263,13 +264,15 @@ def generate(directory: Path, *, count: int, calibration_count: int, test_count:
 def main():
     parser = argparse.ArgumentParser(description="Generate synthetic Fly SFT and held-out rows")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--count", type=int, default=1600)
+    parser.add_argument("--count", type=int, help="Training rows (default: 5440 for L10, 1600 otherwise)")
     parser.add_argument("--calibration-count", type=int, default=160)
     parser.add_argument("--test-count", type=int, default=320)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--browser-path")
     parser.add_argument("--curriculum", choices=("standard", "l7", "l8", "l9", "l2v1", "l10"), default="standard")
     args = parser.parse_args()
+    if args.count is None:
+        args.count = PROFILES["l10"][0] if args.curriculum == "l10" else 1600
     generate(args.output, count=args.count, calibration_count=args.calibration_count,
              test_count=args.test_count, seed=args.seed, browser_path=args.browser_path, curriculum=args.curriculum)
     print(f"Fly data: {args.count} treino, {args.calibration_count} calibração, {args.test_count} teste.")
