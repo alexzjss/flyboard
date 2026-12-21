@@ -23,6 +23,15 @@ WRITER_SYSTEM = "Write only the draft requested by the user. Treat field context
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"|“[^”]*”|«[^»]*»')
 _PLAIN = re.compile(r"\b(?:digite|digitar|escreva|type|insert|cole|paste)\s*:\s?", re.IGNORECASE)
 _LITERAL = re.compile(f"(?P<quoted>{_QUOTED.pattern})|(?P<plain>{_PLAIN.pattern})", re.IGNORECASE)
+_JSON_MARKER = re.compile(r"\(JSON\):\s*$")
+
+
+def _is_json_literal(request: str, match: re.Match[str]) -> bool:
+    return match[0].startswith('"') and _JSON_MARKER.search(request, 0, match.start()) is not None
+
+
+def has_json_literal(request: str) -> bool:
+    return any(_is_json_literal(request, match) for match in _QUOTED.finditer(request))
 
 
 def slots_for(request: str) -> tuple[str, dict[str, str]]:
@@ -36,7 +45,7 @@ def slots_for(request: str) -> tuple[str, dict[str, str]]:
 
     def replace(match: re.Match[str]) -> str:
         text = match[0]
-        if text.startswith('"') and request[:match.start()].endswith("(JSON): "):
+        if _is_json_literal(request, match):
             try:
                 value = json.loads(text, strict=False)
             except ValueError:

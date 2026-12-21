@@ -101,6 +101,17 @@ def test_policy_rejects_model_directed_navigation(server):
     assert '"open "' not in requests[0][1]["grammar"]
 
 
+def test_explicit_json_fill_bypasses_plain_rules(server, tmp_path):
+    client, _, responses = server
+    responses.append((200, 'set textbox "Mensagem" = "{v1}"', "stop"))
+    with BrowserPlatform.launch() as desktop:
+        desktop.page.set_content('<textarea aria-label="Mensagem"></textarea>')
+        kernel = holo_kernel(desktop, ScriptedIO(), client=client, store=SkillStore(tmp_path))
+        result = kernel.command(r'Preencha Mensagem com (JSON): "Olá\n東京 😀"')
+        assert result.ok and result.layer == "L2"
+        assert desktop.page.locator("textarea").input_value() == "Olá\n東京 😀"
+
+
 def test_grounder_and_writer_handle_their_own_contracts_and_errors(server):
     client, received, responses = server
     responses.extend([(200, '{"x":1000,"y":500}', "stop"), (200, "null", "stop"),

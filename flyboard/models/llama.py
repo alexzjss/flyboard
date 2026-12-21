@@ -28,6 +28,7 @@ from .prompts import (
     POLICY_SYSTEM,
     WRITER_SYSTEM,
     data,
+    has_json_literal,
     policy_prompt,
     screenshot_image,
     slots_for,
@@ -183,6 +184,13 @@ class HoloLayer:
             return None
 
 
+class _PlainRuleLayer(RuleLayer):
+    def propose(self, request: Request, graph: UIGraph) -> Proposal | None:
+        if has_json_literal(request.text):
+            return None
+        return super().propose(request, graph)
+
+
 class HoloGrounder:
     def __init__(self, client: LlamaClient, calibration: Calibration = Calibration()) -> None:
         self.client, self.calibration = client, calibration
@@ -234,6 +242,6 @@ def holo_kernel(platform: Platform, io: UserIO, *, client: LlamaClient | None = 
     client = client if client is not None else LlamaClient()
     return Kernel(
         platform, io, store=store, journal=journal, cancel=cancel, envelope=envelope,
-        layers=[SkillLayer(store), RuleLayer(), HoloLayer(HoloPolicy(client, policy_calibration)), VisualLayer()],
+        layers=[SkillLayer(store), _PlainRuleLayer(), HoloLayer(HoloPolicy(client, policy_calibration)), VisualLayer()],
         grounder=HoloGrounder(client, ground_calibration), writer=HoloWriter(client),
     )
