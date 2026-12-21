@@ -38,7 +38,7 @@ _VALUE_PREFIX = re.compile(
     r'\b(?:com|with|digite|digitar|escreva|type|write|insert|cole|coloque|paste|put)\s*:?\s*$',
     re.IGNORECASE,
 )
-_PLACE_FIELD = re.compile(r'^\s*(?:e\s+)?em\s+(?!seguida\b)[^"“«\n]+?\s*$', re.IGNORECASE)
+_PLACE_FIELD = re.compile(r'^\s*(?:,\s*)?(?:e\s+)?em\s+(?!seguida\b)[^"“«\n]+?\s*$', re.IGNORECASE)
 _PLACE_CONTROL = re.compile(r'\b(?:clique|click|acione|marque|desmarque)\b', re.IGNORECASE)
 _PLACE_VALUE = re.compile(r'\bem\s+[^"“«\n]+?\s+coloque\s*$', re.IGNORECASE)
 _DECLARATIVE_VALUE = re.compile(r'^\s*(?:o|a)\s+[^"“«\n]+?\s+é\s*$', re.IGNORECASE)

@@ -341,6 +341,8 @@ def test_l8_curriculum_keeps_architect_request_and_form_pairs_held_out(tmp_path)
 
 
 def test_field_first_fill_does_not_bind_quoted_button():
+    request = 'em E-mail coloque "A", e em Nome "B"'
+    assert slots_for(request) == ('em E-mail coloque {v1}, e em Nome {v2}', {"v1": "A", "v2": "B"})
     request = 'em E-mail coloque "Ana" e em seguida clique em "Enviar"'
     assert slots_for(request) == ('em E-mail coloque {v1} e em seguida clique em "Enviar"', {"v1": "Ana"})
     request = 'em E-mail coloque "Ana" e em Nome "B" e clique em "Enviar"'
