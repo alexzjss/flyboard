@@ -35,7 +35,7 @@ _WORD = re.compile(r"[^\W_]+")
 _PLAIN = re.compile(r"\b(?:digite|digitar|escreva|type|insert|cole|paste)\s*:\s?", re.IGNORECASE)
 _LITERAL = re.compile(f"(?P<quoted>{_QUOTED.pattern})|(?P<plain>{_PLAIN.pattern})", re.IGNORECASE)
 _VALUE_PREFIX = re.compile(
-    r'\b(?:com|with|digite|digitar|escreva|type|write|insert|cole|paste)\s*:?\s*$',
+    r'\b(?:com|with|digite|digitar|escreva|type|write|insert|cole|coloque|paste)\s*:?\s*$',
     re.IGNORECASE,
 )
 

@@ -362,6 +362,12 @@ def test_synthetic_fill_keeps_assignment_syntax_inside_literal(monkeypatch):
     assert proposal and len(proposal.program.steps) == 1 and proposal.env == {"v1": literal}
 
 
+def test_coloque_binds_value_without_masking_quoted_field():
+    assert slots_for('coloque "Olá, 東京 😀" em "E-mail"') == (
+        'coloque {v1} em "E-mail"', {"v1": "Olá, 東京 😀"},
+    )
+
+
 def test_literal_markers_do_not_match_inside_quoted_text():
     assert slots_for('Preencha Nome com "digite: texto"') == (
         "Preencha Nome com {v1}", {"v1": "digite: texto"})
