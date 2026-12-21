@@ -158,14 +158,23 @@ class RuleLayer:
                    eligible: Callable[[Node], bool] = lambda _: True, *, within: Selector | None = None) -> Selector | None:
             nonlocal confidence
             query = restore(query.strip())
-            candidates = [
-                node for node in graph if (not need or need in node.actions) and eligible(node)
-                and not {"disabled", "offscreen"} & node.states
-            ]
+            candidates = []
+            unavailable = set()
+            for node in graph:
+                if (not need or need in node.actions) and eligible(node):
+                    if {"disabled", "offscreen"} & node.states:
+                        unavailable.add(norm(node.name))
+                    else:
+                        candidates.append(node)
             ranked = self.ranker.rank(query, candidates, self.min_score)
+            if unavailable and norm(query) in unavailable and (not ranked or ranked[0][1] < 1.0):
+                return None
             unpunctuated = query.rstrip(".!")
             if unpunctuated != query and (not ranked or ranked[0][1] < 1.0):
-                ranked = self.ranker.rank(unpunctuated, candidates, self.min_score) or ranked
+                alternate = self.ranker.rank(unpunctuated, candidates, self.min_score)
+                if unavailable and norm(unpunctuated) in unavailable and (not alternate or alternate[0][1] < 1.0):
+                    return None
+                ranked = alternate or ranked
             if not ranked:
                 return None
             score, best, node = ranked[0]

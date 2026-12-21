@@ -92,6 +92,18 @@ def test_relative_navigation_and_ambiguous_list_options():
     assert resolve(proposal.program.steps[0].selector, screen, {}) == [screen.get("x")]
 
 
+def test_offscreen_exact_label_blocks_visible_partial_match():
+    exact = control("save", "button", "Save", "window", "invoke")
+    draft = control("draft", "button", "Save draft", "window", "invoke")
+    rule = RuleLayer()
+    offscreen = replace(exact, states=frozenset({"offscreen"}))
+
+    assert rule.propose(Request("click Save"), graph(offscreen, draft)) is None
+    visible = graph(exact, draft)
+    proposal = rule.propose(Request("click Save"), visible)
+    assert resolve(proposal.program.steps[0].selector, visible, {}) == [exact]
+
+
 class Desk:
     def __init__(self, *nodes):
         self.show(*nodes)
