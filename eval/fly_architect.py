@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from collections import Counter
 from pathlib import Path
 
 from eval.fly_benchmark import SyntheticDesktop, curve, pass_rate, visual_gate
@@ -102,8 +103,8 @@ def evaluate_policy(policy, desktop, html, case):
     run = None
     all_steps = None if not expected else False
     if proposal:
-        actions = iter(proposed_actions(proposal.program, graph, proposal.env))
-        all_steps = all(action in actions for action in expected) if expected else None
+        actions = Counter(proposed_actions(proposal.program, graph, proposal.env))
+        all_steps = Counter(expected) <= actions if expected else None
         run = Interpreter(desktop, ScriptedIO([True] * 4), default_within_ms=250).run(
             proposal.program, proposal.env)
     after = page.evaluate(state)

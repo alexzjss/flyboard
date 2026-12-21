@@ -360,6 +360,16 @@ def test_architect_type_after_set_uses_the_filled_field():
         ]
 
 
+def test_architect_counts_independent_fills_in_either_order(server):
+    client, _, responses = server
+    responses.append((200, 'set textbox "Nome" = "{v2}"\nset textbox "E-mail" = "{v1}"', "stop"))
+    case = next(case for case in policy_cases() if case[0] == "reversed_fields")
+    html = FORM.read_text(encoding="utf-8")
+    with SyntheticDesktop.launch() as desktop:
+        row = evaluate_policy(HoloPolicy(client), desktop, html, case)
+    assert row["all_steps"] and row["verifier"] and row["passed"]
+
+
 def test_synthetic_fill_keeps_assignment_syntax_inside_literal(monkeypatch):
     literal = 'alpha and Other with "beta"'
     monkeypatch.setattr(fly_data, "_literal", lambda rng, lang: literal)
