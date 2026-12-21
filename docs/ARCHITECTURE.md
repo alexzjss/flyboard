@@ -270,10 +270,13 @@ Camadas em ordem de custo; a primeira que propõe com confiança suficiente venc
 `ModelLayer` só aceita a proposta se toda lacuna usada tiver valor e esse valor for cópia de um
 trecho literal do pedido, sem decodificar escapes (a skill aprendida repete o mesmo trecho cru).
 Um modelo não consegue, por construção, escolher o texto que será digitado.
-`ModelLayer(model, named_targets=True)` aplica a mesma ideia aos alvos: cada alvo tem de ser um
-controle cujo nome aparece no pedido (fora dos valores das lacunas). É uma trava para checkpoints
-cujas escolhas confiantes ainda erram; desligada por padrão porque tira da L2 a paráfrase
-("envie" → botão "Enviar"), que passa a cair em L4.
+`ModelLayer(model, named_targets=True)` aplica a mesma ideia aos alvos: o nome de cada alvo tem de
+aparecer no pedido, fora das lacunas. Os valores são retirados do pedido pela posição de cada lacuna
+(o literal entre aspas, ou a única ocorrência), nunca por substituição global; se a posição é
+ambígua, a camada se abstém. Um alvo não nomeado ("envie" → botão "Enviar") só é aceito para
+`invoke`/`toggle`, com um único controle compatível e confiança ≥ 0,9: o kernel pergunta antes de
+agir ("Acionar “Enviar”?"); recusado, termina com `declined`; aceito, executa e **não compila
+skill**. Escrita em campo não nomeado é sempre recusada.
 
 **Cobertura.** Um programa válido e verificado pode fazer só metade do pedido (o Holo L6 devolveu
 só a marcação para "marque Aceito os termos e clique em Enviar"); a pós-condição não vê o que não
