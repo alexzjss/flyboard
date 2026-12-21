@@ -134,7 +134,12 @@ def _row(scenario: str, outcome: Outcome, ok: bool, parts: str, **extra) -> dict
 
 def demo(*, url: str | None = None, wav: Path | str | None = None, stt_model: Path | str | None = None,
          llama_port: int = config.LLAMA_PORT, headless: bool = True) -> list[dict]:
-    url = url or PAGE.as_uri()
+    if url is None:
+        if not PAGE.exists():  # the page lives in the repository's tests, not in the wheel
+            raise SystemExit(f"página da demo não encontrada em {PAGE}; rode do repositório ou passe --url")
+        url = PAGE.as_uri()
+    elif Path(url).exists():
+        url = Path(url).resolve().as_uri()
     io = ScriptedIO()
     io.confirm = lambda prompt: io.prompts.append(prompt) or True
     with TemporaryDirectory() as skills:

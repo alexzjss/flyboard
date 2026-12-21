@@ -1,9 +1,9 @@
 from flyboard import config
-from flyboard.app.build import ABSENT, DOUBLE, demo
+from flyboard.app.build import ABSENT, DOUBLE, PAGE, demo
 
 
 def test_demo_d1_to_d4_runs_without_model_servers_and_labels_every_part():
-    rows = demo(llama_port=1)  # nothing listens there
+    rows = demo(url=str(PAGE), llama_port=1)  # a local path, as --url takes; nothing listens on the port
     assert [row["cenario"][:2] for row in rows] == ["D1", "D2", "D3", "D4"]
     assert all(row["ok"] for row in rows), rows
     assert rows[0]["texto"].endswith("😀") and DOUBLE in rows[0]["pecas"]
