@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import csv
+import io
 import os
+import sys
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from time import perf_counter, sleep
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -14,7 +17,7 @@ from flyboard.core.graph import Node, UIGraph
 from flyboard.core.io import ScriptedIO
 from flyboard.kernel import Kernel
 from flyboard.platform.base import Platform
-from flyboard.speech import COMMAND, COMPOSE, DICTATION, format_dictation
+from flyboard.speech import COMMAND, COMPOSE, DICTATION, Utterance, format_dictation
 from flyboard.speech.benchmark import (
     GPUMemory,
     cpp_server,
@@ -25,7 +28,14 @@ from flyboard.speech.benchmark import (
     words,
 )
 from flyboard.speech.capture import LocalSpeech, Press, PushToTalk, Release
-from flyboard.speech.engines import FRAME_BYTES, SAMPLE_RATE, FasterWhisper
+from flyboard.speech.engines import (
+    FRAME_BYTES,
+    SAMPLE_RATE,
+    FasterWhisper,
+    VoskSession,
+    WhisperCpp,
+)
+from flyboard.speech.prepare_corpus import common_voice_clips
 
 FIXTURES = Path(__file__).with_name("fixtures")
 TRANSCRIPTS = {
@@ -177,6 +187,64 @@ def test_wer_keeps_accents_and_number_rendering():
     assert words("AÇÂO, 12! João") == ["açâo", "12", "joão"]
     assert word_errors(words("Avó vinte"), words("Avo 20")) == 2
     assert word_errors(words("um dois três"), words("um três quatro")) == 2
+
+
+def test_cpp_request_bounds_audio_context_and_disables_fallback(monkeypatch):
+    engine = WhisperCpp()
+    request = Mock(wraps=lambda request, timeout: io.BytesIO(b'{"text":" resultado "}'))
+    monkeypatch.setattr(engine._http, "open", request)
+    assert engine.transcribe(b"\x00" * FRAME_BYTES * 250) == "resultado"
+    body = request.call_args.args[0].data
+    for key, value in {
+        "language": "pt", "temperature": "0", "temperature_inc": "0", "no_context": "true",
+        "no_timestamps": "true", "suppress_nst": "true", "audio_ctx": "512",
+    }.items():
+        assert f'name="{key}"\r\n\r\n{value}\r\n'.encode() in body
+
+
+def test_vosk_session_keeps_endpointed_segments_and_live_hypotheses():
+    recognizer = Mock()
+    recognizer.AcceptWaveform.side_effect = [True, False]
+    recognizer.Result.return_value = '{"text": "olá"}'
+    recognizer.PartialResult.return_value = '{"partial": "bom"}'
+    recognizer.FinalResult.return_value = '{"text": "bom dia"}'
+    session = VoskSession(recognizer)
+    session.feed(b"first")
+    session.feed(b"second")
+    assert session.partial() == "olá bom"
+    assert session.finish() == "olá bom dia"
+
+
+def test_read_corpus_rejects_unpinned_source(tmp_path, monkeypatch):
+    source = tmp_path / "test.parquet"
+    source.write_bytes(b"wrong source")
+    parquet = Mock()
+    monkeypatch.setitem(sys.modules, "pyarrow", SimpleNamespace(parquet=parquet))
+    monkeypatch.setitem(sys.modules, "pyarrow.parquet", parquet)
+    with pytest.raises(ValueError, match="wrong SHA-256"):
+        list(common_voice_clips(source, []))
+    parquet.ParquetFile.assert_not_called()
+
+
+def test_benchmark_reports_p95_details_and_counts_missing_in_wer(monkeypatch):
+    hypotheses = iter([
+        [Utterance("casa", final=False), Utterance("casa", stt_ms=10)],
+        [Utterance("casa", stt_ms=100)],
+        [],
+    ])
+    monkeypatch.setattr(
+        "flyboard.speech.benchmark.LocalSpeech",
+        lambda *args, **kwargs: SimpleNamespace(utterances=lambda: iter(next(hypotheses))),
+    )
+    row = {"wav": "fleurs-esqui.wav", "text": "casa"}
+    result = measure(Mock(), [row] * 3, FIXTURES, realtime=False, details=True)
+    assert result["release_to_final_p50_ms"] == 55
+    assert result["release_to_final_p95_ms"] == 100
+    assert result["partials"] == result["no_final"] == result["word_errors"] == 1
+    assert result["wer_percent"] == pytest.approx(100 / 3)
+    assert result["samples"][-1] == {
+        "wav": row["wav"], "reference": "casa", "hypothesis": "", "word_errors": 1, "stt_ms": None,
+    }
 
 
 @pytest.mark.parametrize(("baseline", "peak", "requires_cpu"), [

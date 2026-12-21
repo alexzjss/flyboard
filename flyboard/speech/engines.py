@@ -48,6 +48,43 @@ class FasterWhisper:
         return "".join(segment.text for segment in segments).strip()
 
 
+class Vosk:
+    """Offline PT-BR Kaldi model."""
+
+    def __init__(self, model: Path) -> None:
+        from vosk import KaldiRecognizer, Model
+
+        self._recognizer = KaldiRecognizer
+        self._model = Model(str(model))
+
+    def start(self) -> VoskSession:
+        return VoskSession(self._recognizer(self._model, SAMPLE_RATE))
+
+    def transcribe(self, pcm: bytes) -> str:
+        session = self.start()
+        for offset in range(0, len(pcm), 4000):
+            session.feed(pcm[offset:offset + 4000])
+        return session.finish()
+
+
+class VoskSession:
+    def __init__(self, recognizer) -> None:
+        self._recognizer = recognizer
+        self._segments: list[str] = []
+
+    def feed(self, pcm: bytes) -> None:
+        if self._recognizer.AcceptWaveform(pcm):
+            self._segments.append(json.loads(self._recognizer.Result())["text"])
+
+    def partial(self) -> str:
+        live = json.loads(self._recognizer.PartialResult())["partial"]
+        return " ".join(filter(None, (*self._segments, live)))
+
+    def finish(self) -> str:
+        tail = json.loads(self._recognizer.FinalResult())["text"]
+        return " ".join(filter(None, (*self._segments, tail)))
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -64,8 +101,8 @@ class WhisperCpp:
         boundary = "flyboard-whisper"
         fields = {
             "language": "pt", "temperature": "0", "temperature_inc": "0", "best_of": "1",
-            "beam_size": "1", "no_context": "true", "no_timestamps": "true",
-            "audio_ctx": str(min(1500, max(256, ceil(len(pcm) / FRAME_BYTES) + 50))),
+            "beam_size": "1", "no_context": "true", "no_timestamps": "true", "suppress_nst": "true",
+            "audio_ctx": str(min(1500, max(512, ceil(len(pcm) / FRAME_BYTES) + 50))),
             "response_format": "json",
         }
         parts = [

@@ -13,17 +13,19 @@ import unicodedata
 import wave
 from collections.abc import Iterator
 from contextlib import contextmanager
+from math import ceil
 from pathlib import Path
 from statistics import median
 from time import perf_counter, sleep
 
-from flyboard.speech import DICTATION
+from flyboard.speech import DICTATION, Utterance, format_dictation
 from flyboard.speech.capture import CaptureEvent, LocalSpeech, Press, Release
 from flyboard.speech.engines import (
     FRAME_BYTES,
     FRAME_MS,
     SAMPLE_RATE,
     FasterWhisper,
+    Vosk,
     WhisperCpp,
 )
 
@@ -132,35 +134,76 @@ def cpp_server(binary: Path, model: Path, device: str, threads: int, port: int):
             process.wait(timeout=10)
 
 
-def measure(engine, rows, directory: Path, realtime: bool) -> dict:
+def replay_vosk(engine: Vosk, pcm: bytes) -> Iterator[Utterance]:
+    import webrtcvad
+
+    session = engine.start()
+    vad = webrtcvad.Vad(2)
+    voiced = False
+    previous = ""
+    start = perf_counter()
+    for index, offset in enumerate(range(0, len(pcm), FRAME_BYTES), 1):
+        release_at = start + index * FRAME_MS / 1000
+        remaining = release_at - perf_counter()
+        if remaining > 0:
+            sleep(remaining)
+        frame = pcm[offset:offset + FRAME_BYTES].ljust(FRAME_BYTES, b"\x00")
+        voiced |= vad.is_speech(frame, SAMPLE_RATE)
+        session.feed(frame)
+        if voiced and index % (1200 // FRAME_MS) == 0:
+            text = session.partial()
+            if text and text != previous:
+                yield Utterance(text, DICTATION, final=False)
+                previous = text
+    final = format_dictation(session.finish())
+    if voiced and final:
+        yield Utterance(final, DICTATION, stt_ms=(perf_counter() - release_at) * 1000)
+
+
+def measure(engine, rows, directory: Path, realtime: bool, *, details: bool = False) -> dict:
     engine.transcribe(read_pcm(directory / rows[0]["wav"]))
     latencies = []
     errors = total_words = partials = missing = 0
+    samples = []
     for row in rows:
         pcm = read_pcm(directory / row["wav"])
         if not pcm or len(pcm) > SAMPLE_RATE * 2 * 5:
             raise ValueError(f"{row['wav']}: expected between 0 and 5 seconds")
-        speech = LocalSpeech(
-            engine, events=replay(pcm, realtime=realtime), partial_ms=1200 if realtime else 5001,
-        )
+        if realtime and isinstance(engine, Vosk):
+            utterances = replay_vosk(engine, pcm)
+        else:
+            speech = LocalSpeech(
+                engine, events=replay(pcm, realtime=realtime), partial_ms=1200 if realtime else 5001,
+            )
+            utterances = speech.utterances()
         final = None
-        for result in speech.utterances():
+        for result in utterances:
             if result.final:
                 final = result
             else:
                 partials += 1
         reference = words(row["text"])
-        hypothesis = words(final.text if final else "")
-        errors += word_errors(reference, hypothesis)
+        hypothesis = final.text if final else ""
+        edits = word_errors(reference, words(hypothesis))
+        errors += edits
         total_words += len(reference)
         if final:
             latencies.append(final.stt_ms)
         else:
             missing += 1
+        if details:
+            samples.append({
+                "wav": row["wav"], "reference": row["text"], "hypothesis": hypothesis,
+                "word_errors": edits, "stt_ms": round(final.stt_ms, 2) if final else None,
+            })
     return {
         "clips": len(rows), "no_final": missing, "partials": partials,
         "reference_words": total_words, "word_errors": errors, "wer_percent": 100 * errors / total_words,
         "release_to_final_p50_ms": round(median(latencies), 2) if latencies else None,
+        "release_to_final_p95_ms": (
+            round(sorted(latencies)[ceil(0.95 * len(latencies)) - 1], 2) if latencies else None
+        ),
+        **({"samples": samples} if details else {}),
     }
 
 
@@ -168,13 +211,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("corpus", type=Path, help="Directory containing manifest.tsv and WAVs")
     parser.add_argument("--model", type=Path, required=True)
-    parser.add_argument("--cpp-server", type=Path)
+    engines = parser.add_mutually_exclusive_group()
+    engines.add_argument("--cpp-server", type=Path)
+    engines.add_argument("--vosk", action="store_true", help="Use a local Vosk model (CPU only)")
     parser.add_argument("--port", type=int, default=0, help="whisper-server port (default: automatic)")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--realtime", action="store_true")
     parser.add_argument("--gpu-index", type=int, help="Sample device VRAM via nvidia-smi")
+    parser.add_argument("--details", action="store_true", help="Include per-clip hypotheses and timings")
     args = parser.parse_args()
+    if args.vosk and args.device != "cpu":
+        parser.error("Vosk is CPU only")
     with (args.corpus / "manifest.tsv").open(encoding="utf-8", newline="") as file:
         rows = list(csv.DictReader(file, delimiter="\t"))
     if len(rows) != 50:
@@ -185,12 +233,14 @@ def main() -> None:
         if args.cpp_server:
             with cpp_server(args.cpp_server, args.model, args.device, args.threads, args.port) as cpp:
                 yield cpp
+        elif args.vosk:
+            yield Vosk(args.model)
         else:
             yield FasterWhisper(args.model, device=args.device, threads=args.threads)
 
     def run():
         with engine() as stt:
-            return measure(stt, rows, args.corpus, args.realtime)
+            return measure(stt, rows, args.corpus, args.realtime, details=args.details)
 
     vram = {}
     if args.gpu_index is None:
@@ -200,9 +250,15 @@ def main() -> None:
             results = run()
         vram = gpu.report()
     print(json.dumps({
-        "platform": platform.platform(), "engine": "whisper.cpp" if args.cpp_server else "faster-whisper",
+        "platform": platform.platform(),
+        "engine": "whisper.cpp" if args.cpp_server else "vosk" if args.vosk else "faster-whisper",
+        "corpus": args.corpus.name,
         "model": args.model.name, "device": args.device, "threads": args.threads,
-        "replay": "realtime WAV with partials" if args.realtime else "burst WAV without partials",
+        "replay": (
+            "realtime WAV (native Vosk stream)" if args.vosk and args.realtime
+            else "realtime WAV with partials" if args.realtime
+            else "burst WAV without partials"
+        ),
         **results, **vram,
     }, ensure_ascii=False, indent=2))
 
