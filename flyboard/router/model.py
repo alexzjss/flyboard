@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Mapping
 from typing import Protocol
 
@@ -81,10 +82,12 @@ def uncovered(request: str, program: Program, env: Mapping[str, str], graph: UIG
         if (sel := step.selector) and sel.kind in ("ref", "node"):
             node = graph.get(sel.ref) if sel.kind == "ref" else None
             targets.add(norm(node.name if node else render(sel.name or "", env)))
-    written = {render(step.text, env) for step in program.steps if step.text is not None}
+    written = Counter(render(step.text, env) for step in program.steps if step.text is not None)
     for match in _QUOTED.finditer(request):
         value = next(group for group in match.groups() if group is not None)
-        if value not in written:  # every quoted literal is a value here: a quoted label costs a question
+        if written[value]:  # every quoted literal is a value here, and each one needs a write of its own
+            written[value] -= 1
+        else:
             missing.append(f'"{value}"')
     spoken = norm(_QUOTED.sub(" ", _outside(request, env.values()) or request))
     labels = {norm(node.name): node.name for node in graph if node.actions and len(node.name.strip()) > 1}

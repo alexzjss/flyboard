@@ -337,6 +337,8 @@ def test_hole_values_are_taken_out_of_the_request_by_position_not_by_replacement
     assert k.command('o valor deve ser "Nome"').reason == "incomplete"
     k, io = kernel('set @{Nome} = "click here"', {})  # a verb inside the quotes is text, not an action
     assert k.command('preencha Nome com "click here"').ok and not io.prompts
+    k, io = kernel('set @{Nome} = "Próximo"', {})  # said twice, written once: the other one is not covered
+    assert k.command('preencha Nome com "Próximo" e clique em "Próximo"').reason == "incomplete"
     # One hole written twice: neither quoted "Próximo" names the button, so the click is asked about.
     k, io = kernel('set @{Nome} = "{{v1}}"\nset @{Email} = "{{v1}}"\ninvoke @{Próximo}', {"v1": "Próximo"})
     assert k.command('ponha "Próximo" em Nome e "Próximo" em E-mail').reason == "declined"
