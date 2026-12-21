@@ -120,6 +120,19 @@ na mesma VM e com quatro threads; não é uma estimativa de WER.
 O diagnóstico completo com whisper.cpp small Q8_0 em CPU no mesmo WAV também
 produziu “eles que”. A recomendação de small prioriza latência, não ditado exato.
 
+**Ablação do VAD:** no CORAA (50 WAVs, 453 palavras), o faster-whisper small INT8
+com beam 1, aquecido em CPU na mesma VM com quatro threads, obteve:
+
+| Entrada e caminho | WER | Finais ausentes |
+|---|---:|---:|
+| WAV inteiro, direto no motor | 50,11% | 3 |
+| WAV com corte WebRTC VAD modo 2 e margem de 240 ms, direto no motor | 47,68% | 3 |
+| Caminho completo `LocalSpeech` em rajada, sem parciais | 47,68% | 3 |
+
+O VAD não descartou nenhum clipe por completo; os mesmos três WAVs ficaram sem
+texto nas duas chamadas diretas, com ou sem corte. Nesta amostra, retirar o VAD
+não recupera esses três finais e piora a WER agregada.
+
 **CPU:** o padrão recomendado é **whisper.cpp small Q8_0**, com a correção acima:
 em comparação com o faster-whisper small, teve menos finais ausentes e menor p50 em
 rajada no CORAA; também melhora a relação entre latência e WER para frases lidas em
