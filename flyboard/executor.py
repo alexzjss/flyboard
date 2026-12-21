@@ -76,7 +76,7 @@ class Interpreter:
         """Run steps from `start`. Stops at the first failure; nothing is retried here.
 
         `granted` carries a confirmation the user already gave for the step at `start`.
-        `approved` maps a step index to the control name the user already approved it for.
+        `approved` maps a step index to the id of the control the user already approved it for.
         """
         env, envelope = env or {}, envelope or Envelope()
         result = RunResult(ok=True)
@@ -179,7 +179,7 @@ class Interpreter:
         if trace.risk > envelope.ceiling:
             trace.reason = DENIED
             return graph, False
-        named = node is not None and (approved or {}).get(trace.index) == node.name  # asked with its target shown
+        named = node is not None and (approved or {}).get(trace.index) == node.id  # asked with this very control shown
         if trace.risk > envelope.max_risk and not granted and not named:
             prompt = self._prompt(step, node, env)
             if not self._confirm(prompt):

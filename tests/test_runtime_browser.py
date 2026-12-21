@@ -415,6 +415,9 @@ def test_an_unnamed_risky_target_is_asked_about_once_with_the_kill_switch_disarm
     out = k.command("envie o formulário")  # the one approval opens both gates, and nothing is learned
     assert out.ok and not out.compiled and io.prompts == ["Envie o formulário? (Acionar “Enviar”)"]
     assert events == [False, "confirm", True, False]
+    io = ScriptedIO([False])  # an approval given for another element, even one of the same name, opens nothing
+    run = Interpreter(page, io).run(loads_program('invoke button "Enviar"'), approved={0: "not-this-one"})
+    assert run.reason == "declined" and io.prompts == ["Confirmar: acionar “Enviar”?"]
 
 
 def test_a_model_plan_that_omits_part_of_the_request_asks_first_and_never_becomes_a_skill(page):
