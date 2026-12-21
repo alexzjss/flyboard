@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import argparse
 import csv
+import errno
 import json
 import platform
 import re
 import socket
 import subprocess
+import sys
 import threading
 import unicodedata
 import wave
@@ -106,11 +108,41 @@ class GPUMemory:
             raise RuntimeError("GPU sampling failed") from self.error
 
 
+def _wait_for_cpp_port(port: int | None = None, *, timeout: float = 5.0) -> int:
+    prefer_default = port is None
+    if port is None:
+        port = WHISPER_CPP_PORT
+    deadline = perf_counter() + timeout
+    busy_errors = {errno.EADDRINUSE}
+    if sys.platform == "win32":
+        busy_errors.update((errno.EACCES, errno.WSAEADDRINUSE, errno.WSAEACCES))
+    while True:
+        try:
+            with socket.socket() as probe:
+                if sys.platform != "win32":
+                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                probe.bind(("127.0.0.1", port))
+                probe.listen(1)
+                return probe.getsockname()[1]
+        except OSError as error:
+            if port == 0 or (error.errno not in busy_errors and getattr(error, "winerror", None) not in busy_errors):
+                raise
+            remaining = deadline - perf_counter()
+            if remaining <= 0:
+                message = (
+                    f"whisper-server port 127.0.0.1:{port} is busy; "
+                )
+                if prefer_default:
+                    free_port = _wait_for_cpp_port(0)
+                    print(f"{message}using 127.0.0.1:{free_port}", file=sys.stderr)
+                    return free_port
+                raise RuntimeError(message + "stop the other server or pass --cpp-port 0") from error
+            sleep(min(0.1, remaining))
+
+
 @contextmanager
-def cpp_server(binary: Path, model: Path, device: str, threads: int, port: int):
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", port))
-        port = probe.getsockname()[1]
+def cpp_server(binary: Path, model: Path, device: str, threads: int, port: int | None = None):
+    port = _wait_for_cpp_port(port)
     command = [
         str(binary.resolve()), "-m", str(model.resolve()), "-t", str(threads),
         "--host", "127.0.0.1", "--port", str(port), "-l", "pt",
@@ -216,8 +248,8 @@ def main() -> None:
     engines.add_argument("--cpp-server", type=Path)
     engines.add_argument("--vosk", action="store_true", help="Use a local Vosk model (CPU only)")
     parser.add_argument(
-        "--port", type=int, default=WHISPER_CPP_PORT,
-        help=f"whisper-server port (default: {WHISPER_CPP_PORT}; 0 selects a free port)",
+        "--cpp-port", "--port", dest="port", type=int,
+        help=f"whisper-server port (prefers {WHISPER_CPP_PORT} by default; 0 selects a free port)",
     )
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument(

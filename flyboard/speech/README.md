@@ -216,6 +216,9 @@ Confira nos logs que o whisper.cpp carregou o backend CUDA (não contabilize eve
 fallback para CPU como GPU). Em cada JSON registre WER, finais ausentes, p50/p95,
 VRAM basal, pico total e pico incremental. O baseline precisa ser medido antes
 de carregar o STT; para a decisão no PC do Alex, deixe o Holo carregado.
+Se a porta padrão 8092 estiver ocupada, o benchmark espera até 5 s e então usa
+uma porta livre. Use `--cpp-port 0` para escolher uma porta livre sem esperar, ou
+informe uma porta fixa com `--cpp-port PORTA` para não usar outra automaticamente.
 
 ## Precisa do Alex
 

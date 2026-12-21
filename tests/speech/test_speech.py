@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import os
+import socket
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -20,6 +21,7 @@ from flyboard.platform.base import Platform
 from flyboard.speech import COMMAND, COMPOSE, DICTATION, Utterance, format_dictation
 from flyboard.speech.benchmark import (
     GPUMemory,
+    _wait_for_cpp_port,
     cpp_server,
     measure,
     read_pcm,
@@ -217,6 +219,39 @@ def test_cpp_request_bounds_audio_context_and_disables_fallback(monkeypatch):
         "no_timestamps": "true", "suppress_nst": "true", "audio_ctx": "512",
     }.items():
         assert f'name="{key}"\r\n\r\n{value}\r\n'.encode() in body
+
+
+def test_cpp_port_waits_for_listening_server_to_stop(monkeypatch):
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        port = server.getsockname()[1]
+        pause = Mock(side_effect=lambda seconds: server.close())
+        monkeypatch.setattr("flyboard.speech.benchmark.sleep", pause)
+        assert _wait_for_cpp_port(port) == port
+        pause.assert_called_once()
+
+
+def test_cpp_port_reports_busy_port_and_alternative():
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        port = server.getsockname()[1]
+        with pytest.raises(RuntimeError, match=rf"{port} is busy; .*--cpp-port 0"):
+            _wait_for_cpp_port(port, timeout=0)
+        selected = _wait_for_cpp_port(0)
+        assert selected > 0 and selected != port
+
+
+def test_cpp_default_port_falls_back_when_busy(monkeypatch, capsys):
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        port = server.getsockname()[1]
+        monkeypatch.setattr("flyboard.speech.benchmark.WHISPER_CPP_PORT", port)
+        selected = _wait_for_cpp_port(timeout=0)
+        assert selected > 0 and selected != port
+        assert f"port 127.0.0.1:{port} is busy; using 127.0.0.1:{selected}" in capsys.readouterr().err
 
 
 def test_vosk_session_keeps_endpointed_segments_and_live_hypotheses():
