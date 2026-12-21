@@ -17,6 +17,7 @@ from eval.fly_architect import (
     evaluate_policy,
     evaluate_visual,
     policy_cases,
+    proposed_actions,
     summarize,
 )
 from eval.fly_benchmark import SyntheticDesktop, policy_case, rates, summary
@@ -346,6 +347,17 @@ def test_architect_suite_distinguishes_completion_missed_steps_and_wrong_targets
     assert neighbor["verifier"] and not neighbor["passed"] and not neighbor["abstained"]
     assert summarize([good, wrong, omitted, absent, neighbor], visual)["L2v"]["gate"]
     assert sum(row["null"] and row["present"] for row in visual) == 1
+
+
+def test_architect_type_after_set_uses_the_filled_field():
+    with SyntheticDesktop.launch() as desktop:
+        desktop.page.set_content(FORM.read_text(encoding="utf-8"))
+        desktop.page.locator("#nome").focus()
+        graph = desktop.snapshot()
+        program = loads_program('set textbox "E-mail" = "A"\ntype "B"')
+        assert proposed_actions(program, graph, {}) == [
+            ("set", "email", "A"), ("set", "email", "B"),
+        ]
 
 
 def test_synthetic_fill_keeps_assignment_syntax_inside_literal(monkeypatch):

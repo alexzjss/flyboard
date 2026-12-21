@@ -65,6 +65,7 @@ def proposed_actions(program, graph, env):
         if step.op == "type" and focus:
             actions.append(("set", focus.automation_id, render(step.text, env)))
         if node and step.op == "set":
+            focus = node
             actions.append(("set", node.automation_id, render(step.text, env)))
         if node and step.op in {"invoke", "toggle"}:
             if node.role == "checkbox" and (step.op == "invoke" or step.arg == "on"):
