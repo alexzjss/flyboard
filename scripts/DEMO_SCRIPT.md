@@ -29,8 +29,8 @@ nativo da página local (B2/B3 não são usados no ensaio):
 .\.venv\Scripts\python.exe scripts/run_demo.py --platform windows
 ```
 
-O ensaio espera Alt+Y ou Alt+N em D2 e D3, sem tirar o foco do alvo.
-Ctrl+Shift+Esc interrompe a execução. No modo nativo, grave a tela inteira com
+O ensaio espera F6 (sim) ou F7 (não) em D2 e D3, sem tirar o foco do alvo.
+Pause interrompe a execução. No modo nativo, grave a tela inteira com
 Ferramenta de Captura do Windows (`Win+Shift+R`, selecione a área, **Iniciar**);
 salve como `.flyboard\videos\flyboard-windows.mp4`. Antes de gravar, use uma janela
 de Edge limpa, sem outros controles vermelhos na área capturada: o dublê de D4
@@ -38,14 +38,22 @@ procura o vermelho do canvas do fixture, não entende outras telas.
 
 Para a gravação final (B1, B2 e B3 integrados):
 
+```powershell
+.\.venv\Scripts\python.exe -m pip install sounddevice webrtcvad-wheels "faster-whisper==1.2.1"
+.\.venv\Scripts\python.exe -m flyboard.app --platform windows --stt-model .b2\fw-tiny --llama-port 8091
+```
+
+Use a pasta local do modelo de STT no seu checkout e inicie o servidor local llama.cpp
+com o Holo GGUF antes de abrir o shell. F10 é o push-to-talk de composição.
+
 1. **D1 — Ditado.** Foque o Bloco de Notas e depois o campo **Mensagem** da página de teste.
-   Segure Ctrl+Alt+D; dite uma frase com acentos e solte. Mostre o texto final idêntico à
+   Segure F8; dite uma frase com acentos e solte. Mostre o texto final idêntico à
    transcrição nos dois alvos. Na prova de Unicode use também `Coração “aspas” — 東京 😀`.
    Anote soltura da tecla → texto verificado, com o método de medição.
 2. **D2 — Formulário.** Na primeira execução, comece com biblioteca vazia e e-mail
-   `joao@exemplo.com.br` pré-preenchido. Segure Ctrl+Alt+C e peça
+   `joao@exemplo.com.br` pré-preenchido. Segure F9 e peça
    “Faça o cadastro de João Ávila, avance e envie”. Mostre que o envio não acontece enquanto
-   o painel aguarda. Confirme com Alt+Y sem tocar no foco do alvo. Verifique o status
+   o painel aguarda. Confirme com F6 sem tocar no foco do alvo. Verifique o status
    `Enviado: João Ávila <joao@exemplo.com.br>` e a prova de cada ação no diário.
 3. **D3 — Reexecução.** Recarregue a página, pré-preencha o mesmo e-mail e repita o pedido.
    Confirme de novo. Mostre `L0`, nenhuma chamada de modelo e a razão entre as latências

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from threading import Event, RLock
 
+from flyboard import config
 from flyboard.core.safety import CancelToken
 
 
@@ -21,16 +22,6 @@ class OverlayState(str, Enum):
 STATE_LABELS = dict(zip(OverlayState, (
     "Em espera", "Ouvindo", "Agindo", "Confirmação", "Compondo", "Parado",
 )))
-
-
-class RequestCancelToken(CancelToken):
-    def reset(self) -> None:
-        # Kernel also resets before inserting an approved draft. Only a new request may clear a stop.
-        pass
-
-    def begin_request(self) -> bool:
-        super().reset()
-        return True
 
 
 @dataclass
@@ -50,6 +41,7 @@ class OverlayIO:
         self.notifications: list[str] = []
         self._lock = RLock()
         self._pending: _Confirmation | None = None
+        self.stop_generation = 0
 
     def _set_state(self, state: OverlayState) -> None:
         if self.state != state:
@@ -57,17 +49,10 @@ class OverlayIO:
             if self.listener:
                 self.listener(state)
 
-    def set_state(self, state: OverlayState) -> None:
+    def set_state(self, state: OverlayState, *, stopped: bool = False, generation: int | None = None) -> None:
         with self._lock:
-            if not self.cancel.cancelled and self._pending is None:
-                self._set_state(state)
-
-    def begin_request(self, state: OverlayState, prepare: Callable[[], bool]) -> bool:
-        with self._lock:
-            if self._pending is not None or not prepare():
-                return False
-            self._set_state(state)
-            return True
+            if self._pending is None and generation in (None, self.stop_generation):
+                self._set_state(OverlayState.STOPPED if stopped else state)
 
     def confirm(self, prompt: str) -> bool:
         with self._lock:
@@ -100,6 +85,7 @@ class OverlayIO:
 
     def trigger_stop(self) -> None:
         with self._lock:
+            self.stop_generation += 1
             self.cancel.cancel()
             if self._pending is not None:
                 self._pending.done.set()
@@ -147,9 +133,9 @@ class TkOverlayView:
         buttons.pack(fill="x")
         self._button_procs = []
         use_native_buttons = sys.platform == "win32"
-        self.yes = tk.Button(buttons, text="Sim (Alt+Y)", takefocus=False,
+        self.yes = tk.Button(buttons, text=f"Sim ({config.CONFIRM_YES.upper()})", takefocus=False,
                              command=None if use_native_buttons else lambda: io.submit_confirm(True))
-        self.no = tk.Button(buttons, text="Não (Alt+N)", takefocus=False,
+        self.no = tk.Button(buttons, text=f"Não ({config.CONFIRM_NO.upper()})", takefocus=False,
                             command=None if use_native_buttons else lambda: io.submit_confirm(False))
         tk.Button(buttons, text="Parar", takefocus=False, command=io.trigger_stop).pack(side="right")
         if use_native_buttons:

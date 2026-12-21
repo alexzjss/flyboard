@@ -11,6 +11,7 @@ from flyboard.bench import (
     run_benchmark,
     run_scenarios,
 )
+from flyboard.core.safety import Cancelled, CancelToken
 from flyboard.journal import Journal
 
 
@@ -37,6 +38,14 @@ def test_declining_d2_never_sends(tmp_path):
     report = aggregate_journal(path)
     assert report["L2"]["ok_rate"] == 0
     assert "L0" not in report
+
+
+def test_demo_stop_between_requests_preserves_the_shared_token(tmp_path):
+    cancel = CancelToken()
+    path = tmp_path / "journal.jsonl"
+    with browser_desktop() as platform, pytest.raises(Cancelled):
+        run_scenarios(platform, Journal(path), cancel=cancel, on_scenario=lambda *_: cancel.cancel())
+    assert cancel.cancelled and list(aggregate_journal(path)) == ["direct"]
 
 
 def test_aggregate_empty_and_failed_rows(tmp_path):

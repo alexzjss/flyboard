@@ -5,13 +5,13 @@ import sys
 import time
 from pathlib import Path
 
+from flyboard import config
 from flyboard.app import HotkeyManager, OverlayIO, PynputHotkeyBackend
-from flyboard.app.overlay import RequestCancelToken
+from flyboard.app.build import build
 from flyboard.bench import browser_desktop, run_scenarios
 from flyboard.core.safety import Cancelled
 from flyboard.journal import Journal
 from flyboard.kernel import Outcome
-from flyboard.platform import create
 
 
 def _show(name: str, outcome: Outcome, pause: bool = False) -> None:
@@ -25,21 +25,22 @@ def _windows_demo() -> None:
     backend = PynputHotkeyBackend.create()
     if backend is None:
         raise RuntimeError("Teclas globais indisponíveis. Instale pynput antes de rodar a demo nativa.")
-    overlay = OverlayIO(RequestCancelToken())
+    overlay = OverlayIO()
     hotkeys = HotkeyManager(backend, on_ptt=lambda _mode, _pressed: None, on_confirm=overlay.submit_confirm,
                             on_stop=overlay.trigger_stop)
-    platform = create("windows")
+    product = build(overlay, platform="windows", cancel=overlay.cancel)
 
     def confirm(prompt: str) -> bool:
-        print(f"{prompt} Use Alt+Y ou Alt+N sem sair da janela alvo.", flush=True)
+        print(f"{prompt} Use {config.CONFIRM_YES.upper()} ou {config.CONFIRM_NO.upper()} "
+              "sem sair da janela alvo.", flush=True)
         return overlay.confirm(prompt)
 
     try:
         hotkeys.start()
-        run_scenarios(platform, Journal(), on_scenario=_show, confirm=confirm, cancel=overlay.cancel)
+        run_scenarios(product.platform, Journal(), on_scenario=_show, confirm=confirm, cancel=product.cancel)
     finally:
         hotkeys.stop()
-        platform.close()
+        product.close()
 
 
 def main() -> None:

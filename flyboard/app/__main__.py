@@ -3,15 +3,15 @@ from __future__ import annotations
 import argparse
 import sys
 from concurrent.futures import Future
+from functools import partial
 from pathlib import Path
 from queue import SimpleQueue
 from threading import Thread
 
+from flyboard import config
 from flyboard.app import FlyboardApp, OverlayState, PynputHotkeyBackend
-from flyboard.journal import Journal
+from flyboard.app.build import build
 from flyboard.kernel import Outcome
-from flyboard.platform import create
-from flyboard.skills import SkillStore
 from flyboard.speech import COMMAND, COMPOSE, DICTATION, Utterance
 
 
@@ -60,6 +60,9 @@ def main() -> None:
     parser.add_argument("--headed", action="store_true", help="Mostrar a janela do navegador.")
     parser.add_argument("--skills", default=".flyboard/skills", help="Diretório da biblioteca de habilidades.")
     parser.add_argument("--journal", default=".flyboard/journal.jsonl", help="Caminho para o diário local.")
+    parser.add_argument("--llama-port", type=int, default=config.LLAMA_PORT, help="Porta do servidor llama.cpp local.")
+    parser.add_argument("--stt-model", type=Path, help="Pasta do modelo faster-whisper (CTranslate2).")
+    parser.add_argument("--stt-device", choices=("cpu", "cuda"), default="cpu", help="Dispositivo do STT.")
     parser.add_argument("--no-gui", action="store_true", help="Não abrir painel nem bandeja.")
     args = parser.parse_args()
     platform_name = args.platform
@@ -70,9 +73,11 @@ def main() -> None:
         url = args.url and (Path(args.url).resolve().as_uri() if Path(args.url).is_file() else args.url)
         options = {"url": url, "headless": not args.headed}
 
-    app = FlyboardApp(lambda: create(platform_name, **options), gui=not args.no_gui,
-                      hotkey_backend=PynputHotkeyBackend.create(), store=SkillStore(args.skills),
-                      journal=Journal(args.journal))
+    assemble = partial(build, platform=platform_name, platform_options=options, skills=args.skills,
+                       journal=args.journal, llama_port=args.llama_port, stt_model=args.stt_model,
+                       stt_device=args.stt_device)
+    app = FlyboardApp(lambda io, cancel: assemble(io, cancel=cancel), gui=not args.no_gui,
+                      hotkey_backend=PynputHotkeyBackend.create())
     try:
         app.start()
         if sys.stdin.isatty():

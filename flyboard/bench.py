@@ -21,7 +21,7 @@ from flyboard.journal import Journal
 from flyboard.kernel import Kernel, Outcome
 from flyboard.platform.base import Platform
 from flyboard.platform.browser import BrowserPlatform
-from flyboard.router import ModelLayer, Proposal, Request, RuleLayer, VisualLayer
+from flyboard.router import ModelLayer, RuleLayer, VisualLayer
 from flyboard.skills import SkillLayer, SkillStore
 from flyboard.speech import DICTATION, Utterance
 
@@ -38,19 +38,12 @@ class RecordedPolicy:
     def __init__(self) -> None:
         self.calls = 0
 
-    def plan(self, request: str, graph: UIGraph) -> tuple[str, float] | None:
+    def plan(self, request: str, graph: UIGraph) -> tuple[str, float, dict[str, str]] | None:
         self.calls += 1
         if request == FORM_REQUEST:
-            return "\n".join(FORM_STEPS), 1.0
+            name = request.removeprefix("Faça o cadastro de ").removesuffix(", avance e envie")
+            return "\n".join(FORM_STEPS), 1.0, {"name": name}
         return None
-
-
-class _FormLayer(ModelLayer):
-    def propose(self, request: Request, graph: UIGraph) -> Proposal | None:
-        proposal = super().propose(request, graph)
-        if proposal is not None:
-            proposal.env["name"] = request.text.removeprefix("Faça o cadastro de ").removesuffix(", avance e envie")
-        return proposal
 
 
 class RecordedGrounder:
@@ -145,7 +138,7 @@ def run_scenarios(platform: Platform, journal: Journal, *,
     store, policy = SkillStore(), RecordedPolicy()
     form_io = _FormIO(platform, confirm)
     kernel = Kernel(platform, form_io, store=store, journal=journal, cancel=cancel,
-                    layers=[SkillLayer(store), RuleLayer(), _FormLayer(policy)])
+                    layers=[SkillLayer(store), RuleLayer(), ModelLayer(policy)])
     _prepare_form(platform, cancel)
     first = kernel.command(FORM_REQUEST)
     _require(first.layer == "L2" and first.compiled and policy.calls == 1 and _verified_form(first)

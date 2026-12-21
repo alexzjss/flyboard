@@ -1,25 +1,31 @@
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, get_ident
+from types import SimpleNamespace
 
 import pytest
 
+from flyboard import config
 from flyboard.app import (
     FlyboardApp,
     HotkeyManager,
     OverlayIO,
     OverlayState,
+    Product,
+    PynputHotkeyBackend,
     SyntheticHotkeyBackend,
     TkOverlayView,
 )
-from flyboard.app.hotkeys import DEFAULT_BINDINGS
+from flyboard.app.build import build
 from flyboard.bench import PAGE
 from flyboard.core.io import UserIO
 from flyboard.core.safety import CancelToken
-from flyboard.platform.browser import BrowserPlatform
 from flyboard.speech import COMMAND, COMPOSE, DICTATION, ScriptedSpeech, Utterance
 
 
-@pytest.mark.parametrize(("chord", "expected"), [("alt+y", True), ("alt+n", False), ("ctrl+shift+escape", False)])
+@pytest.mark.parametrize(("chord", "expected"), [
+    (config.CONFIRM_YES, True), (config.CONFIRM_NO, False), (config.STOP, False),
+])
 def test_overlay_confirm_can_be_answered_off_thread_without_focus(chord, expected):
     showing = Event()
     token = CancelToken()
@@ -44,7 +50,7 @@ def test_overlay_confirm_can_be_answered_off_thread_without_focus(chord, expecte
                 overlay.trigger_stop()
             hotkeys.stop()
     assert not overlay.pending_prompt and not overlay.draft
-    assert token.cancelled == (chord == DEFAULT_BINDINGS["stop"])
+    assert token.cancelled == (chord == config.STOP)
     assert overlay.state == (OverlayState.STOPPED if token.cancelled else OverlayState.IDLE)
     user_io.notify("Mensagem de teste")
     assert overlay.notifications == ["Mensagem de teste"]
@@ -75,8 +81,11 @@ def test_app_composition_shows_draft_and_only_types_after_approval(approved):
 
     final_text = []
 
-    def factory():
-        platform = BrowserPlatform.launch(url=PAGE)
+    def factory(io, cancel):
+        product = build(io, platform="browser", platform_options={"url": PAGE}, cancel=cancel, llama_port=1,
+                        doubles=lambda _: {"writer": Writer()})
+        assert isinstance(product, Product)
+        platform = product.platform
         platform.page.locator("#next").click()
         platform.page.locator("#msg").focus()
         original_close = platform.close
@@ -86,23 +95,24 @@ def test_app_composition_shows_draft_and_only_types_after_approval(approved):
             original_close()
 
         platform.close = close
-        return platform
+        return product
 
     backend = SyntheticHotkeyBackend()
-    app = FlyboardApp(factory, gui=False, hotkey_backend=backend, writer=Writer())
+    app = FlyboardApp(factory, gui=False, hotkey_backend=backend)
     showing = Event()
     app.overlay.listener = lambda state: showing.set() if state == OverlayState.CONFIRMING else None
     app.start()
     try:
-        backend.emit(DEFAULT_BINDINGS[COMPOSE])
+        compose_key = next(key for key, mode in config.PUSH_TO_TALK.items() if mode == COMPOSE)
+        backend.emit(compose_key)
         assert app.overlay.state == OverlayState.LISTENING
-        backend.emit(DEFAULT_BINDINGS[COMPOSE], False)
+        backend.emit(compose_key, False)
         assert app.overlay.state == OverlayState.IDLE
         result = app.submit(Utterance("escreva uma saudação", COMPOSE))
         assert showing.wait(5)
         assert app.overlay.draft == Writer().write("", "")
         assert app.overlay.pending_prompt.startswith("Inserir este rascunho?")
-        backend.emit(DEFAULT_BINDINGS["yes" if approved else "no"])
+        backend.emit(config.CONFIRM_YES if approved else config.CONFIRM_NO)
         outcome = result.result(timeout=5)
         assert outcome.ok if approved else outcome.reason == "declined"
         assert app.overlay.draft == "" and app.overlay.state == OverlayState.IDLE
@@ -117,13 +127,13 @@ def test_dispatch_push_to_talk_modes_and_ignore_release_for_stop():
     manager = HotkeyManager(backend, on_ptt=lambda mode, down: events.append((mode, down)),
                              on_confirm=lambda _: False, on_stop=lambda: events.append("stop"))
     manager.start()
-    for mode in (DICTATION, COMMAND, COMPOSE):
-        backend.emit(DEFAULT_BINDINGS[mode])
-        backend.emit(DEFAULT_BINDINGS[mode], False)
-    backend.emit(DEFAULT_BINDINGS["stop"], False)
-    backend.emit(DEFAULT_BINDINGS["stop"])
+    for key in config.PUSH_TO_TALK:
+        backend.emit(key)
+        backend.emit(key, False)
+    backend.emit(config.STOP, False)
+    backend.emit(config.STOP)
     manager.stop()
-    backend.emit(DEFAULT_BINDINGS["stop"])
+    backend.emit(config.STOP)
     assert events == [(mode, down) for mode in (DICTATION, COMMAND, COMPOSE) for down in (True, False)] + ["stop"]
 
 
@@ -131,8 +141,10 @@ def test_app_kill_switch_during_platform_action_and_fresh_request_after_stop():
     entered, resume = Event(), Event()
     values, owners = [], []
 
-    def factory():
-        platform = BrowserPlatform.launch(url=PAGE)
+    def factory(io, cancel):
+        product = build(io, platform="browser", platform_options={"url": PAGE}, cancel=cancel, llama_port=1)
+        assert product.cancel is cancel is io.cancel is product.kernel.cancel
+        platform = product.platform
         original_set, original_close = platform.set_value, platform.close
         owners.append(get_ident())
 
@@ -148,7 +160,7 @@ def test_app_kill_switch_during_platform_action_and_fresh_request_after_stop():
             original_close()
 
         platform.set_value, platform.close = block_after_first, close
-        return platform
+        return product
 
     backend = SyntheticHotkeyBackend()
     app = FlyboardApp(factory, gui=False, hotkey_backend=backend)
@@ -158,7 +170,7 @@ def test_app_kill_switch_during_platform_action_and_fresh_request_after_stop():
         active = app.submit(Utterance("preencha Nome com Ana, E-mail com ana@exemplo.com"))
         assert entered.wait(5)
         assert app.submit(Utterance("pedido concorrente")).result() is None
-        backend.emit(DEFAULT_BINDINGS["stop"])
+        backend.emit(config.STOP)
         resume.set()
         assert active.result(timeout=5).reason == "cancelled"
         assert values == ["Ana"] and app.overlay.state == OverlayState.STOPPED
@@ -173,10 +185,10 @@ def test_app_kill_switch_during_platform_action_and_fresh_request_after_stop():
 
 
 def test_app_quits_with_a_pending_confirmation_from_speech():
-    def factory():
-        platform = BrowserPlatform.launch(url=PAGE)
-        platform.page.locator("#next").click()
-        return platform
+    def factory(io, cancel):
+        product = build(io, platform="browser", platform_options={"url": PAGE}, cancel=cancel, llama_port=1)
+        product.platform.page.locator("#next").click()
+        return product
 
     backend = SyntheticHotkeyBackend()
     app = FlyboardApp(factory, gui=False, hotkey_backend=backend,
@@ -187,14 +199,14 @@ def test_app_quits_with_a_pending_confirmation_from_speech():
     try:
         assert showing.wait(5)
         assert "Enviar" in app.overlay.pending_prompt
-        backend.emit(DEFAULT_BINDINGS["stop"])
+        backend.emit(config.STOP)
     finally:
         app.close()
     assert app.cancel.cancelled and not app.overlay.pending_prompt and app.overlay.state == OverlayState.STOPPED
 
 
 def test_app_reports_platform_startup_failure_and_can_close():
-    def factory():
+    def factory(_io, _cancel):
         raise RuntimeError("plataforma indisponível")
 
     app = FlyboardApp(factory, gui=False)
@@ -202,3 +214,108 @@ def test_app_reports_platform_startup_failure_and_can_close():
         app.start()
     assert app.overlay.state == OverlayState.STOPPED
     app.close()
+
+
+def test_win32_hook_swallows_only_bound_keys_and_does_not_dispatch_injected_input():
+    class Suppressed(Exception):
+        pass
+
+    class Listener:
+        def __init__(self, *, win32_event_filter):
+            self.filter = win32_event_filter
+
+        def start(self):
+            pass
+
+        def suppress_event(self):
+            raise Suppressed
+
+    bound = {key: 100 + i for i, key in enumerate((*config.PUSH_TO_TALK, config.CONFIRM_YES, config.STOP))}
+    keys = SimpleNamespace(**{key: SimpleNamespace(value=SimpleNamespace(vk=code)) for key, code in bound.items()})
+    backend = PynputHotkeyBackend(SimpleNamespace(Key=keys, Listener=Listener), "win32")
+    events = []
+    backend.start(tuple(bound), lambda key, pressed: events.append((key, pressed)))
+    ptt = next(iter(config.PUSH_TO_TALK))
+    for key, message, flags in (
+        (ptt, 0x100, 0), (ptt, 0x100, 0), (ptt, 0x101, 0),
+        (config.CONFIRM_YES, 0x100, 0x10), (config.CONFIRM_YES, 0x101, 0x10),
+        (config.STOP, 0x100, 0), (config.STOP, 0x100, 0),
+    ):
+        with pytest.raises(Suppressed):
+            backend.listener.filter(message, SimpleNamespace(vkCode=bound[key], flags=flags))
+    assert backend.listener.filter(0x100, SimpleNamespace(vkCode=65, flags=0)) is True
+    assert events == [(ptt, True), (ptt, False), (config.STOP, True), (config.STOP, True)]
+
+
+def test_darwin_hook_removes_reserved_events_from_the_stream():
+    class Listener:
+        def __init__(self, *, darwin_intercept):
+            self.intercept = darwin_intercept
+
+        def start(self):
+            pass
+
+    key, down, up = next(iter(config.PUSH_TO_TALK)), 10, 11
+    keys = SimpleNamespace(**{key: SimpleNamespace(value=SimpleNamespace(vk=100))})
+    quartz = SimpleNamespace(CGEventGetIntegerValueField=lambda event, field: event[field],
+                            kCGKeyboardEventKeycode="vk", kCGEventSourceUnixProcessID="pid",
+                            kCGEventKeyDown=down, kCGEventKeyUp=up)
+    backend = PynputHotkeyBackend(SimpleNamespace(Key=keys, Listener=Listener), "darwin", quartz)
+    events = []
+    backend.start((key,), lambda *entry: events.append(entry))
+    ordinary = {"vk": 65, "pid": 0}
+    assert backend.listener.intercept(down, ordinary) is ordinary
+    assert backend.listener.intercept(down, {"vk": 100, "pid": 12}) is None
+    assert backend.listener.intercept(down, {"vk": 100, "pid": 0}) is None
+    assert backend.listener.intercept(up, {"vk": 100, "pid": 0}) is None
+    assert events == [(key, True), (key, False)]
+
+
+def test_product_stt_gets_shell_push_to_talk_and_is_closed(monkeypatch):
+    stt = object()
+    received = []
+    listening, closed = Event(), Event()
+
+    class Stream:
+        def __init__(self, *, samplerate, blocksize, channels, dtype, callback):
+            assert (samplerate, blocksize, channels, dtype) == (16000, 320, 1, "int16")
+            self.callback = callback
+
+        def __enter__(self):
+            listening.set()
+
+        def __exit__(self, *_):
+            closed.set()
+
+    class LocalSpeech:
+        def __init__(self, engine, *, events):
+            assert engine is stt
+            self.events = events
+
+        def utterances(self):
+            received.extend(self.events)
+            return iter(())
+
+    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(RawInputStream=Stream))
+    monkeypatch.setitem(sys.modules, "flyboard.speech.capture",
+                        SimpleNamespace(LocalSpeech=LocalSpeech, Press=lambda mode: (mode, True),
+                                        Release=lambda _: "release"))
+    monkeypatch.setitem(sys.modules, "flyboard.speech.engines", SimpleNamespace(SAMPLE_RATE=16000, FRAME_BYTES=640))
+
+    def factory(io, cancel):
+        product = build(io, platform="browser", cancel=cancel, llama_port=1)
+        product.stt = stt
+        return product
+
+    backend = SyntheticHotkeyBackend()
+    app = FlyboardApp(factory, gui=False, hotkey_backend=backend)
+    app.start()
+    try:
+        assert listening.wait(5)
+        key, mode = next(iter(config.PUSH_TO_TALK.items()))
+        backend.emit(key)
+        backend.emit(key, False)
+    finally:
+        app.close()
+    assert closed.wait(5)
+    assert received == [(mode, True), "release"]
