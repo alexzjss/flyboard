@@ -85,8 +85,9 @@ turbo de 506,18% para 118,76%. O turbo ainda repetiu texto: só duas gravações
 372 das 538 edições. Isso não descarta efeitos do áudio ou do VAD nas demais frases.
 Ao omitir `audio_ctx` nessas duas gravações (turbo Q8_0, mesmo WAV cortado pelo VAD,
 quatro threads na mesma VM), as edições caíram de 166 para 6 e de 206 para 4. Isso
-confirma que o contexto reduzido contribuiu para as repetições nesses casos. Não
-generalizamos esse teste dirigido: não há WER de corpus inteiro com contexto completo.
+confirma que o contexto reduzido contribuiu para as repetições nesses casos, mas
+não garante que o contexto completo evite repetições. No small com contexto
+completo, um único clipe CORAA somou 220 das 424 edições.
 
 ### Comparativo em CPU
 
@@ -96,17 +97,24 @@ As rodadas tiveram sobreposição de carga; os tempos são indicativos. Cada cor
 50 gravações: 453 palavras no CORAA e 279 no Common Voice. As colunas de ambos seguem a
 mesma ordem: **WER / soltura simulada → final p50 / p95 / finais ausentes (de 50)**.
 
-| Motor / modelo (CPU) | Replay | CORAA (espontâneo) | Common Voice (lido) |
-|---|---|---|---|
-| faster-whisper tiny INT8 | Rajada | 131,13% / 403 ms / 467 ms / 0 | 53,76% / 480 ms / 603 ms / 0 |
-| faster-whisper base INT8 | Rajada | 71,08% / 957 ms / 1.199 ms / 2 | 30,82% / 1.089 ms / 1.668 ms / 0 |
-| faster-whisper small INT8 | Rajada | 47,68% / 2.434 ms / 3.258 ms / 3 | 13,62% / 2.157 ms / 2.438 ms / 0 |
-| faster-whisper large-v3-turbo INT8 | Rajada | 32,45% / 9.450 ms / 10.884 ms / 0 | 4,66% / 9.088 ms / 10.359 ms / 0 |
-| whisper.cpp small Q8_0 | Rajada | 47,24% / 1.490 ms / 3.071 ms / 0 | 17,20% / 1.303 ms / 1.539 ms / 0 |
-| whisper.cpp small Q8_0 | Tempo real com parciais | 47,24% / 1.818 ms / 2.560 ms / 0 | 17,20% / 1.638 ms / 2.495 ms / 0 |
-| whisper.cpp large-v3-turbo Q8_0 | Rajada | 118,76% / 5.745 ms / 9.247 ms / 0 | 93,19% / 5.857 ms / 7.289 ms / 0 |
-| Vosk small-pt-0.3 | Rajada | 80,57% / 1.884 ms / 2.704 ms / 15 | 35,48% / 1.427 ms / 2.483 ms / 0 |
-| Vosk small-pt-0.3 | Streaming em tempo real | 81,68% / 300 ms / 518 ms / 14 | 34,41% / 157 ms / 301 ms / 0 |
+| Motor / modelo | Dispositivo | Replay | CORAA (espontâneo) | Common Voice (lido) |
+|---|---|---|---|---|
+| faster-whisper tiny INT8 | CPU | Rajada | 131,13% / 403 ms / 467 ms / 0 | 53,76% / 480 ms / 603 ms / 0 |
+| faster-whisper base INT8 | CPU | Rajada | 71,08% / 957 ms / 1.199 ms / 2 | 30,82% / 1.089 ms / 1.668 ms / 0 |
+| faster-whisper small INT8 | CPU | Rajada | 47,68% / 2.434 ms / 3.258 ms / 3 | 13,62% / 2.157 ms / 2.438 ms / 0 |
+| faster-whisper large-v3-turbo INT8 | CPU | Rajada | 32,45% / 9.450 ms / 10.884 ms / 0 | 4,66% / 9.088 ms / 10.359 ms / 0 |
+| whisper.cpp small Q8_0, contexto reduzido | CPU | Rajada | 47,24% / 1.490 ms / 3.071 ms / 0 | 17,20% / 1.303 ms / 1.539 ms / 0 |
+| whisper.cpp small Q8_0, contexto reduzido | CPU | Tempo real com parciais | 47,24% / 1.818 ms / 2.560 ms / 0 | 17,20% / 1.638 ms / 2.495 ms / 0 |
+| whisper.cpp small Q8_0, contexto completo | CPU | Rajada | 93,60% / 6.447 ms / 8.695 ms / 0 | 14,70% / 6.504 ms / 9.324 ms / 0 |
+| whisper.cpp large-v3-turbo Q8_0, contexto reduzido | CPU | Rajada | 118,76% / 5.745 ms / 9.247 ms / 0 | 93,19% / 5.857 ms / 7.289 ms / 0 |
+| whisper.cpp large-v3-turbo Q8_0, contexto completo | CPU | Rajada | 32,01% / 24.847 ms / 30.100 ms / 0 | 4,30% / 26.097 ms / 33.485 ms / 0 |
+| Vosk small-pt-0.3 | CPU | Rajada | 80,57% / 1.884 ms / 2.704 ms / 15 | 35,48% / 1.427 ms / 2.483 ms / 0 |
+| Vosk small-pt-0.3 | CPU | Streaming em tempo real | 81,68% / 300 ms / 518 ms / 14 | 34,41% / 157 ms / 301 ms / 0 |
+
+As rodadas com contexto completo usaram `--full-audio-ctx`: o cliente omite
+`audio_ctx` e o servidor usa as 1.500 posições do encoder. Foram feitas em rajada
+para comparar com as rodadas de contexto reduzido, com quatro vCPUs por processo
+e sobreposição entre rodadas em conjuntos distintos de vCPUs.
 
 Versões: faster-whisper 1.2.1 / CTranslate2 4.9.4 e whisper.cpp 1.8.2. O
 [Distil-Whisper large-v3](https://huggingface.co/distil-whisper/distil-large-v3) é
@@ -136,20 +144,25 @@ não recupera esses três finais e piora a WER agregada.
 **CPU:** o padrão recomendado é **whisper.cpp small Q8_0**, com a correção acima:
 em comparação com o faster-whisper small, teve menos finais ausentes e menor p50 em
 rajada no CORAA; também melhora a relação entre latência e WER para frases lidas em
-comparação com base e tiny. O faster-whisper turbo obteve a menor WER nos dois
-conjuntos, mas o p50 acima de 9 s em rajada não serve ao modo interativo.
+comparação com base e tiny. O turbo Q8_0 com contexto completo ficou com a menor WER
+em CPU nos dois conjuntos, mas seu p50 de cerca de 25–26 s inviabiliza o uso interativo.
+Para transcrição sem exigência interativa, faster-whisper turbo INT8 ficou a menos
+de meio ponto percentual de WER nos dois conjuntos, com p50 de cerca de 9 s.
+Mantenha o contexto reduzido no small: nesse modelo, o contexto completo piorou
+o CORAA, além de multiplicar a latência nos dois conjuntos.
 Em tempo real, o small Q8_0 emitiu 54 parciais no CORAA e 78 no Common Voice, mas
 não chegou à meta de 250 ms p50 em nenhum dos dois.
 O Vosk já decodifica enquanto a pessoa fala: no conjunto
 lido ficou abaixo de 250 ms p50, mas errou cerca do dobro do small Q8_0 e, no CORAA,
 perdeu 14 de 50 finais. Não recomendamos trocá-lo pelo Whisper como padrão geral.
 
-**GTX 1650 Super (4 GB):** mantenha o Holo na GPU e comece com whisper.cpp small Q8_0
-em CPU. Primeiro candidato a CUDA: o mesmo small Q8_0, para aproveitar o equilíbrio
-medido em CPU sem começar pelo turbo, de pesos maiores. Só adote CUDA se a rodagem
-com Holo confirmar ganho em tempo real, VRAM incremental ≤ 1 GiB e pico total ≤
-3,5 GiB. A VM não tinha CUDA; VRAM, latência na 1650 Super e o aceite de 250 ms no
-hardware alvo continuam sem validação.
+**GTX 1650 Super (4 GB):** mantenha o Holo na GPU e o whisper.cpp small Q8_0 com
+contexto reduzido na CPU. A T4 tem mais VRAM e Tensor Cores que a 1650 Super não
+tem: mesmo com a mesma capacidade de computação CUDA 7.5, não extrapole a latência
+nem o pico de memória. O primeiro candidato a testar em CUDA no PC é o mesmo small
+Q8_0, ainda não medido em GPU. Só habilite CUDA se o teste local com Holo mostrar
+ganho em tempo real, VRAM incremental ≤ 1 GiB e pico total ≤ 3,5 GiB. Latência e
+VRAM com Holo no Windows continuam sem validação.
 
 ### Testes
 
@@ -172,6 +185,38 @@ e `FLYBOARD_B2_DEVICE=cuda`, e execute
 
 ## Rodada CUDA em Linux (T4)
 
+Kaggle Linux x86-64, Xeon de 4 vCPUs, uma Tesla T4 de 16 GB em uso (GPU 0 de uma
+sessão com duas T4), driver 580.178.04. Replay em tempo real com parciais a partir
+de 1.200 ms, quatro threads, modelos aquecidos, mesmos 50 WAVs por corpus e sem
+Holo. A latência começa na soltura simulada e os percentis só incluem finais
+emitidos. O benchmark amostrou o uso total da GPU via `nvidia-smi` a cada 200 ms:
+**basal / pico total / incremento**, em MiB.
+
+| Motor / modelo | Dispositivo | Corpus | WER | p50 / p95 | Finais ausentes | VRAM (MiB) |
+|---|---|---|---:|---:|---:|---:|
+| faster-whisper large-v3-turbo FP16 | T4 | CORAA | 31,57% | 340 / 626 ms | 0/50 | 0 / 1.943 / 1.943 |
+| faster-whisper large-v3-turbo FP16 | T4 | Common Voice | 5,02% | 336 / 518 ms | 0/50 | 0 / 1.943 / 1.943 |
+| faster-whisper large-v3-turbo INT8/FP16 | T4 | CORAA | 32,45% | 337 / 589 ms | 0/50 | 0 / 1.143 / 1.143 |
+| faster-whisper large-v3-turbo INT8/FP16 | T4 | Common Voice | 5,02% | 327 / 484 ms | 0/50 | 0 / 1.143 / 1.143 |
+| whisper.cpp large-v3-turbo Q8_0, contexto completo | T4 | CORAA | 30,91% | 251,23 / 416,84 ms | 0/50 | 0 / 1.271 / 1.271 |
+| whisper.cpp large-v3-turbo Q8_0, contexto completo | T4 | Common Voice | 4,30% | 250,12 / 341,03 ms | 0/50 | 0 / 1.271 / 1.271 |
+
+O whisper.cpp turbo com contexto completo foi o mais rápido e teve a menor WER
+na T4, mas ficou acima de 250 ms p50 nos dois corpora, mesmo sem Holo. O
+faster-whisper `int8_float16` economizou 800 MiB frente a `float16`;
+**nenhuma das três configurações** ficou dentro do orçamento incremental de 1 GiB.
+O whisper.cpp 1.8.2 usou o backend CUDA 0, compilado com CUDA 13.0 para a
+arquitetura 7.5, sem VMM (`GGML_CUDA_NO_VMM=ON`).
+
+No Kaggle, selecione GPU T4, ative Internet e mantenha o notebook privado. Na raiz
+do checkout deste PR, com o toolkit CUDA, cuBLAS CUDA 12 e cuDNN 9 para o faster-whisper e
+as dependências de fala e PyArrow disponíveis,
+`python -m flyboard.speech.kaggle_cuda_bench` baixa os artefatos fixados, compila o
+whisper.cpp 1.8.2 com CUDA e grava os JSONs, os logs e as versões em
+`/kaggle/working/flyboard-b2-results`. A rodada usa apenas a GPU 0, mesmo quando o
+Kaggle disponibiliza duas T4. Não carrega o Holo.
+`--only faster-whisper` ou `--only whisper.cpp` repetem só um motor.
+
 Na VM de benchmark, depois de confirmar que o driver NVIDIA e o toolkit CUDA 12
 estão instalados (`nvidia-smi` e `nvcc`), rode na raiz do checkout. Os caminhos abaixo
 reusam os modelos, corpora e a instalação de fala da rodada CPU. Use GPU 0, sem
@@ -189,7 +234,7 @@ nvcc --version | tee -a "$OUT/hardware.txt"
 CUDA_LIBS=$("$PY" -c 'from pathlib import Path; import nvidia.cublas, nvidia.cudnn; print(":".join(str(Path(pkg.__path__[0]) / "lib") for pkg in (nvidia.cublas, nvidia.cudnn)))')
 export LD_LIBRARY_PATH="$CUDA_LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export CUDA_VISIBLE_DEVICES=0
-cmake -S "$WHISPER" -B "$WHISPER/build-cuda" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 -DCMAKE_BUILD_TYPE=Release
+cmake -S "$WHISPER" -B "$WHISPER/build-cuda" -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 -DGGML_CUDA_NO_VMM=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build "$WHISPER/build-cuda" --config Release -j 4 --target whisper-server
 CPP="$WHISPER/build-cuda/bin/whisper-server"
 
@@ -206,8 +251,10 @@ for corpus in flyboard-b2-corpus flyboard-b2-read; do
     done
     run_cuda fw-small-int8_float16 "$corpus" --model "$HOME/flyboard-b2-models/fw-small" --compute-type int8_float16
     for model in small large-v3-turbo; do
+        context=()
+        if [[ $model == large-v3-turbo ]]; then context=(--full-audio-ctx); fi
         run_cuda "cpp-$model-q8_0" "$corpus" --cpp-server "$CPP" \
-            --model "$HOME/flyboard-b2-cpp-models/ggml-$model-q8_0.bin"
+            --model "$HOME/flyboard-b2-cpp-models/ggml-$model-q8_0.bin" "${context[@]}"
     done
 done
 ```
@@ -288,7 +335,9 @@ foreach ($corpus in @(".b2\corpus", ".b2\read")) {
             & $PY -m flyboard.speech.benchmark $corpus --model .b2\fw-turbo --device cuda --compute-type float16 --realtime @VRAM
         }
         foreach ($model in @("ggml-small-q8_0.bin", "ggml-large-v3-turbo-q8_0.bin")) {
-            & $PY -m flyboard.speech.benchmark $corpus --model ".b2\$model" --cpp-server $CPP --device $device --realtime @VRAM
+            $Context = @()
+            if ($model -eq "ggml-large-v3-turbo-q8_0.bin") { $Context = @("--full-audio-ctx") }
+            & $PY -m flyboard.speech.benchmark $corpus --model ".b2\$model" --cpp-server $CPP --device $device --realtime @VRAM @Context
         }
     }
 }
