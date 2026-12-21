@@ -139,6 +139,10 @@ valida o UIA no PC dele.
 Falha para no primeiro passo. O executor não tenta de novo nem improvisa: quem decide o que fazer
 com a falha é o kernel (reparo, outra camada ou parar).
 
+`RunResult.observations` contém os grafos antes/depois dos passos verificados, indexados pelo
+número do passo. O compilador de skills usa esses pares para inferir pós-condições; os grafos
+ficam em memória e não vão para o diário.
+
 ## 5. Linguagem Fly
 
 ### 5.1 Gramática

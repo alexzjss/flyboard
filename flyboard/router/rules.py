@@ -47,7 +47,7 @@ _PATTERNS = (
     ("type", re.compile(rf"(?:{_WRITE})\s+(?P<v>.+)", re.IGNORECASE)),
 )
 _PAIR = re.compile(rf"{_FIELD}(?P<t>.+?)\s+(?:com|with|to|como)\s+(?P<v>.+)", re.IGNORECASE)
-_PAIR_SPLIT = re.compile(r"(\s*,\s*(?:e\s+|and\s+)?|\s+(?:e|and)\s+)")
+_PAIR_SPLIT = re.compile(r"(\s*,\s*(?:e\s+|and\s+)?|\s+(?:e|and)\s+)", re.IGNORECASE)
 _QUOTED = re.compile(r'"([^"]*)"|“([^”]*)”|\'([^\']*)\'')
 _QUOTED_SLOT = re.compile(r"\x00(\d+)\x00")
 _NEED = {"click": "invoke", "write": "set_value", "fill": "set_value", "on": "toggle", "off": "toggle"}
@@ -138,7 +138,7 @@ class RuleLayer:
         from flyboard.router.ranker import ElementRanker
 
         self.min_score, self.margin = min_score, margin
-        self.ranker = ranker if ranker is not None else ElementRanker.configured()
+        self.ranker = ranker if ranker is not None else ElementRanker()
 
     def propose(self, request: Request, graph: UIGraph) -> Proposal | None:
         quoted: list[str] = []
@@ -276,7 +276,11 @@ class RuleLayer:
                 hole = value(match["v"])
                 steps.append(Step("type", text=hole, intent=with_hole(clause, hole)))
                 continue
-            pairs = [(match["t"], match.groupdict().get("v"))] if kind != "fill" else self._pairs(match["pairs"])
+            if kind == "fill":
+                labels = {norm(node.name) for node in graph if "set_value" in node.actions and node.name}
+                pairs = self._pairs(match["pairs"], lambda query: norm(restore(query)) in labels)
+            else:
+                pairs = [(match["t"], match.groupdict().get("v"))]
             if not pairs:
                 return None
             if kind == "fill" and ambiguous_boundary and not _QUOTED_SLOT.fullmatch(pairs[-1][1].strip()):
@@ -300,14 +304,36 @@ class RuleLayer:
         return Proposal(Program(tuple(steps)), confidence, env=env)
 
     @staticmethod
-    def _pairs(text: str) -> list[tuple[str, str]]:
-        pairs: list[tuple[str, str]] = []
-        parts = _PAIR_SPLIT.split(text)
-        for index in range(0, len(parts), 2):
-            if match := _PAIR.fullmatch(parts[index]):
-                pairs.append((match["t"], match["v"]))
-            elif pairs:  # the separator was part of the previous value: put it back untouched
-                pairs[-1] = (pairs[-1][0], pairs[-1][1] + parts[index - 1] + parts[index])
+    def _pairs(text: str, exact_label: Callable[[str], bool]) -> list[tuple[str, str]]:
+        first = _PAIR.fullmatch(text)
+        if first is None:
+            return []
+        label = first["t"]
+        if _PAIR_SPLIT.search(label) and not exact_label(label):
+            return []
+
+        pairs = []
+        parts = _PAIR_SPLIT.split(first["v"])
+        value_start = 0
+        for end in range(2, len(parts), 2):
+            if not _PAIR.fullmatch(parts[end]):
+                continue
+            # Try the longest label before treating earlier conjunctions as part of the value.
+            for begin in range(value_start + 2, end + 1, 2):
+                match = _PAIR.fullmatch("".join(parts[begin:end + 1]))
+                if match and exact_label(match["t"]):
+                    break
+                if any(exact_label("".join(parts[begin:prefix + 1]))
+                       for prefix in range(begin, end, 2)):
+                    return []
             else:
                 return []
+            raw = "".join(parts[value_start:begin - 1])
+            if not raw.strip() or not exact_label(label):
+                return []
+            pairs.append((label, raw))
+            label = match["t"]
+            parts[end] = match["v"]
+            value_start = end
+        pairs.append((label, "".join(parts[value_start:])))
         return pairs

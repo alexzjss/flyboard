@@ -5,7 +5,6 @@ import argparse
 import ast
 import json
 import math
-import os
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -23,26 +22,23 @@ def _features(query: str, name: str, lexical: float) -> tuple[float, ...]:
 
 
 class ElementRanker:
-    def __init__(self, weights: Iterable[float]) -> None:
-        self.weights = tuple(weights)
-        if len(self.weights) != FEATURES or not all(math.isfinite(w) for w in self.weights):
+    def __init__(self, weights: Iterable[float] | None = None) -> None:
+        self.weights = tuple(weights) if weights is not None else None
+        if self.weights is not None and (len(self.weights) != FEATURES or not all(math.isfinite(w) for w in self.weights)):
             raise ValueError("invalid element ranker weights")
 
     @classmethod
-    def configured(cls) -> ElementRanker:
-        from flyboard.router._ranker_weights import WEIGHTS
-
-        path = os.environ.get("FLYBOARD_RANKER")
-        return cls(json.loads(Path(path).read_text(encoding="utf-8")) if path else WEIGHTS)
+    def from_file(cls, path: str | Path) -> ElementRanker:
+        return cls(json.loads(Path(path).read_text(encoding="utf-8")))
 
     def rank(self, query: str, candidates: Iterable[Node], minimum: float) -> list[tuple[float, float, Node]]:
         ranked = []
-        folded = rules._fold(query)
+        folded = rules._fold(query) if self.weights is not None else ""
         for node in candidates:
             lexical = rules.similarity(query, node.name)
             if not node.name or lexical < minimum:
                 continue
-            if lexical >= 0.95:
+            if self.weights is None or lexical >= 0.95:
                 ranked.append((lexical, lexical, node))
                 continue
             features = _features(folded, node.name, lexical)

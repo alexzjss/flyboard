@@ -19,6 +19,9 @@ from flyboard.dsl.ast import render
 from flyboard.executor import Interpreter
 from flyboard.kernel import Kernel
 from flyboard.router import Request, Router, RuleLayer
+from flyboard.router._ranker_weights import WEIGHTS
+from flyboard.router.base import RISK_SHIFT, THRESHOLDS
+from flyboard.router.calibration import journal_thresholds
 from flyboard.router.ranker import ElementRanker, journal_pairs, synthetic_pairs, train
 from flyboard.skills import SkillLayer, SkillStore
 from flyboard.verifier import resolve
@@ -42,6 +45,7 @@ def corpus_graph(portuguese):
         control("save" + suffix, "button", label("Salvar", "Save"), "window", "invoke"),
         control("help" + suffix, "link", label("Ajuda", "Help"), "window", "invoke"),
         control("name" + suffix, "textbox", label("Nome", "Name"), "window", "set_value"),
+        control("location", "textbox", label("Cidade e estado", "City and State"), "window", "set_value"),
         control("remember" + suffix, "checkbox", label("Lembrete", "Reminder"), "window", "toggle"),
         control("colors", "list", label("Cores", "Colors")),
         control("blue" + suffix, "listitem", label("Azul", "Blue"), "colors", "invoke"),
@@ -118,6 +122,35 @@ def test_bare_conjunction_cannot_truncate_a_value_and_launch_an_app():
         explicit = layer.propose(Request(command), screen)
         assert explicit.env == {"v1": "Design"}
         assert [step.op for step in explicit.program.steps] == ["set", "open"]
+
+
+@pytest.mark.parametrize("verb,name,city,state,join,with_", [
+    ("preencha", "Nome", "Cidade", "Estado", " E ", " com "),
+    ("fill", "Name", "City", "State", " AND ", " with "),
+])
+def test_fill_conjunction_consults_labels(verb, name, city, state, join, with_):
+    def field(id_, label):
+        return control(id_, "textbox", label, "window", "set_value")
+
+    compound = f"{city}{join}{state}"
+    separate = graph(field("name", name), field("city", city), field("state", state))
+    both = graph(*separate, field("whole", compound))
+    router = Router([RuleLayer()])
+    joined = f"{compound}{with_}X"
+    separate_pairs = f"{city}{with_}X{join}{state}{with_}Y"
+
+    def check(command, screen, ids, values):
+        proposal = router.route(Request(command), screen).proposal
+        assert proposal is not None
+        assert [resolve(step.selector, screen, proposal.env, step.op)[0].id for step in proposal.program.steps] == ids
+        assert list(proposal.env.values()) == values
+
+    check(f"{verb} {joined}", both, ["whole"], ["X"])
+    check(f'{verb} {name}{with_}"A{join}{city}{with_}Z", {joined}', both, ["name", "whole"],
+          [f"A{join}{city}{with_}Z", "X"])
+    check(f"{verb} {separate_pairs}", separate, ["city", "state"], ["X", "Y"])
+    assert router.route(Request(f"{verb} {joined}"), separate).proposal is None
+    assert router.route(Request(f"{verb} {name}{with_}A{join}{joined}"), separate).proposal is None
 
 
 class Desk:
@@ -323,6 +356,24 @@ def test_unnamed_dialog_button_uses_resolved_ancestry():
         assert classify("invoke", label, "button") == Risk.COMMIT
 
 
+@pytest.mark.parametrize("label", [
+    "Banco", "Banana", "Reports", "Order by name", "Blocks", "Shared files",
+    "Restaurar janela", "Reset zoom", "Cancelar", "Cancel", "Página", "Próxima página",
+])
+def test_non_commit_labels_respect_roles(label):
+    assert classify("invoke", label, "button") == Risk.EDIT
+    assert classify("invoke", label, "tab") == Risk.NAVIGATE
+
+
+@pytest.mark.parametrize("label", [
+    "Enviar", "Salvar", "Excluir", "Pagar", "Pagamento", "Submit", "Delete", "Banir",
+    "Banish", "Share file", "Report abuse", "Place order", "Reset password", "Restore backup",
+])
+def test_commit_labels_override_navigation_roles(label):
+    assert classify("invoke", label, "button") == Risk.COMMIT
+    assert classify("invoke", label, "link") == Risk.COMMIT
+
+
 @pytest.mark.parametrize("command", ["press Space", "press Enter"])
 def test_keyboard_activation_of_submit_requires_confirmation(command):
     class KeyboardDesk(Desk):
@@ -341,7 +392,7 @@ def test_keyboard_activation_of_submit_requires_confirmation(command):
     assert not desk.invoked and len(io.prompts) == 1
 
 
-def test_ranking_trains_from_verified_synthetic_and_opt_in_journal():
+def test_ranking_trains_from_verified_synthetic_and_opt_in_journal(tmp_path, monkeypatch):
     full, _ = serialize([SyntheticNode("a", "button", "Save", (1, 2, 3, 4)),
                          SyntheticNode("b", "button", "ave pro", (2, 3, 4, 5))])
     row = {"kind": "direct", "verified": True, "instruction": 'Click "Save project".',
@@ -360,7 +411,11 @@ def test_ranking_trains_from_verified_synthetic_and_opt_in_journal():
                    control("b", "button", "ave pro", "window", "invoke"))
     proposal = Router([RuleLayer(ranker=learned)]).route(Request("click Save project"), screen).proposal
     assert proposal and proposal.program.steps[0].selector.name == "Save"
-    assert any(ElementRanker.configured().weights)
+    weights_path = tmp_path / "weights.json"
+    weights_path.write_text(json.dumps(WEIGHTS), encoding="utf-8")
+    monkeypatch.setenv("FLYBOARD_RANKER", str(weights_path))
+    assert RuleLayer().ranker.weights is None
+    assert ElementRanker.from_file(weights_path).weights == WEIGHTS
 
 
 def test_router_loads_layer_thresholds_from_verified_journal(tmp_path, monkeypatch):
@@ -375,7 +430,8 @@ def test_router_loads_layer_thresholds_from_verified_journal(tmp_path, monkeypat
     path = tmp_path / "journal.jsonl"
     path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
     monkeypatch.setenv("FLYBOARD_CALIBRATION_JOURNAL", str(path))
-    router = Router([RuleLayer()])
+    assert Router([RuleLayer()]).thresholds == THRESHOLDS
+    router = Router([RuleLayer()], thresholds=journal_thresholds(path, THRESHOLDS, RISK_SHIFT))
     assert router.thresholds == {"L0": 0.9, "L1": 0.92, "L2": 0.6, "L2v": 0.5}
     assert router.threshold("L1", loads_program('key "Enter"')) == 1.0
 

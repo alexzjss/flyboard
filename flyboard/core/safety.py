@@ -17,13 +17,19 @@ class Risk(IntEnum):
     COMMIT = 3    # leaves the machine or cannot be undone: send, delete, pay, publish
 
 
-# Matched against accent-folded word stems of the target's name.
+# Matched against accent-folded action words of the target's name.
 COMMIT_STEMS = re.compile(
-    r"\b(?:envi|mand|exclu|delet|apag|remov|pag|compr|public|post|confirm|finaliz|conclu|submet"
+    r"\b(?:(?:envi|mand|exclu|delet|apag|remov|compr|public|post|confirm|finaliz|conclu|submet"
     r"|transfer|assin|format|desinstal|send|submit|delete|remove|pay|buy|purchas|publish|checkout"
-    r"|sign|uninstall|erase|discard|descart|cancel|revog|revok|denunci|report|bloque|block|ban(?:ir|ish|ned)?"
-    r"|sobrescrev|overwrite|reset|redefin|restaur|restore|wipe|destroy|destru|deploy|implant"
-    r"|execut|autoriza|authoriz|approv|aprov|reserv|encomend|order|doar|donat|upload|compartilh|shar)\w*",
+    r"|sign|uninstall|erase|discard|descart|revog|revok|denunci|bloque|sobrescrev|overwrite"
+    r"|redefin|wipe|destroy|destru|deploy|implant|execut|autoriza|authoriz|approv|aprov|reserv"
+    r"|encomend|doar|donat|upload|compartilh)\w*"
+    r"|(?:pag(?:ar|ue|o|amentos?)|salv(?:ar|e|a)|ban(?:ir|ish|ned)|share)\b"
+    r"|report\s+(?:abuse|spam|fraud|user|post|message)\b"
+    r"|block\s+(?:user|sender|contact|account|number)\b"
+    r"|(?:place\s+order|order\s+now)\b"
+    r"|reset(?:\s*$|\s+(?:password|account|device|data|settings|all|this)\b)"
+    r"|(?:restore|restaurar)\s+(?:backup|data|dados|system|sistema|defaults|padrao)\b)",
     re.IGNORECASE)
 NAVIGATE_ROLES = frozenset({"tab", "menu", "menuitem", "link", "heading", "listitem", "combobox"})
 
