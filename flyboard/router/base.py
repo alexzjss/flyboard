@@ -1,6 +1,7 @@
 """Layered router: cheapest layer that is confident enough wins."""
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -9,6 +10,7 @@ from typing import Protocol
 from flyboard.core.graph import UIGraph
 from flyboard.core.safety import Risk
 from flyboard.dsl import Program, Skill, quote, rewrite, static_risk, substitute
+from flyboard.router.calibration import journal_thresholds
 
 
 @dataclass(frozen=True)
@@ -51,7 +53,6 @@ class Decision:
     attempts: list[Attempt] = field(default_factory=list)
 
 
-# Initial values; ticket B4 recalibrates them per layer from journal outcomes.
 THRESHOLDS: Mapping[str, float] = {"L0": 0.9, "L1": 0.75, "L2": 0.6, "L2v": 0.5}
 RISK_SHIFT: Mapping[Risk, float] = {Risk.OBSERVE: -0.1, Risk.NAVIGATE: -0.1, Risk.EDIT: 0.0, Risk.COMMIT: 0.15}
 
@@ -59,6 +60,8 @@ RISK_SHIFT: Mapping[Risk, float] = {Risk.OBSERVE: -0.1, Risk.NAVIGATE: -0.1, Ris
 class Router:
     def __init__(self, layers: Sequence[Layer], thresholds: Mapping[str, float] = THRESHOLDS,
                  risk_shift: Mapping[Risk, float] = RISK_SHIFT, default_threshold: float = 0.75) -> None:
+        if thresholds is THRESHOLDS and (journal := os.environ.get("FLYBOARD_CALIBRATION_JOURNAL")):
+            thresholds = journal_thresholds(journal, thresholds, risk_shift)
         self.layers, self.thresholds, self.risk_shift = list(layers), thresholds, risk_shift
         self.default_threshold = default_threshold
 

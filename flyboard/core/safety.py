@@ -7,7 +7,7 @@ import unicodedata
 from dataclasses import dataclass
 from enum import IntEnum
 
-from flyboard.core.graph import UIGraph
+from flyboard.core.graph import Node, UIGraph
 
 
 class Risk(IntEnum):
@@ -21,7 +21,10 @@ class Risk(IntEnum):
 COMMIT_STEMS = re.compile(
     r"\b(?:envi|mand|exclu|delet|apag|remov|pag|compr|public|post|confirm|finaliz|conclu|submet"
     r"|transfer|assin|format|desinstal|send|submit|delete|remove|pay|buy|purchas|publish|checkout"
-    r"|sign|uninstall|erase|discard|descart)\w*", re.IGNORECASE)
+    r"|sign|uninstall|erase|discard|descart|cancel|revog|revok|denunci|report|bloque|block|ban(?:ir|ish|ned)?"
+    r"|sobrescrev|overwrite|reset|redefin|restaur|restore|wipe|destroy|destru|deploy|implant"
+    r"|execut|autoriza|authoriz|approv|aprov|reserv|encomend|order|doar|donat|upload|compartilh|shar)\w*",
+    re.IGNORECASE)
 NAVIGATE_ROLES = frozenset({"tab", "menu", "menuitem", "link", "heading", "listitem", "combobox"})
 
 
@@ -52,6 +55,13 @@ def classify(op: str, label: str = "", role: str = "", graph: UIGraph | None = N
             return Risk.COMMIT
         return Risk.NAVIGATE if role in NAVIGATE_ROLES else Risk.EDIT
     return Risk.COMMIT
+
+
+def classify_target(op: str, node: Node, graph: UIGraph) -> Risk:
+    if (op == "invoke" and node.role == "button" and not node.name.strip()
+            and any(parent.role == "dialog" for parent in graph.ancestors(node))):
+        return Risk.COMMIT
+    return classify(op, node.name, node.role, graph)
 
 
 @dataclass

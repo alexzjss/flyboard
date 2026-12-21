@@ -1,0 +1,283 @@
+"""B4 acceptance tests and opt-in CPU routing benchmark; no browser needed."""
+import json
+import os
+import platform
+import statistics
+import time
+from dataclasses import replace
+
+import pytest
+
+from b4_requests import IN_GRAMMAR, OUTSIDE_GRAMMAR
+from datagen.tree import Node as SyntheticNode
+from datagen.tree import serialize
+from flyboard.core.graph import Node, UIGraph
+from flyboard.core.io import ScriptedIO
+from flyboard.core.safety import Risk, classify
+from flyboard.dsl import Cond, Selector, Skill, Step, dumps, loads, loads_program
+from flyboard.dsl.ast import render
+from flyboard.executor import Interpreter
+from flyboard.kernel import Kernel
+from flyboard.router import Request, Router, RuleLayer
+from flyboard.router.ranker import ElementRanker, journal_pairs, synthetic_pairs, train
+from flyboard.skills import SkillLayer, SkillStore
+from flyboard.verifier import resolve
+
+
+def graph(*nodes):
+    return UIGraph({node.id: node for node in nodes})
+
+
+def control(id_, role, name="", parent="window", *actions):
+    return Node(id_, role, name, parent=parent, actions=frozenset(actions))
+
+
+def corpus_graph(portuguese):
+    def label(pt, en):
+        return pt if portuguese else en
+
+    suffix = "" if portuguese else "_en"
+    return graph(
+        Node("window", "window", "Demo"),
+        control("save" + suffix, "button", label("Salvar", "Save"), "window", "invoke"),
+        control("help" + suffix, "link", label("Ajuda", "Help"), "window", "invoke"),
+        control("name" + suffix, "textbox", label("Nome", "Name"), "window", "set_value"),
+        control("remember" + suffix, "checkbox", label("Lembrete", "Reminder"), "window", "toggle"),
+        control("colors", "list", label("Cores", "Colors")),
+        control("blue" + suffix, "listitem", label("Azul", "Blue"), "colors", "invoke"),
+        control("green" + suffix, "listitem", label("Verde", "Green"), "colors", "invoke"),
+        control("feed", "group", label("Histórico", "History"), "window", "scroll"),
+        control("next", "button", label("Próximo", "Next"), "window", "invoke"),
+        control("previous", "button", label("Anterior", "Previous"), "window", "invoke"),
+    )
+
+
+def test_fixed_bilingual_corpus():
+    router = Router([RuleLayer()])
+    assert len(IN_GRAMMAR) == 60 and len(OUTSIDE_GRAMMAR) == 40
+    hits = 0
+    wrong = []
+    for index, (command, expected) in enumerate(IN_GRAMMAR):
+        screen = corpus_graph(index < 30)
+        proposal = router.route(Request(command), screen).proposal
+        if proposal is None:
+            continue
+        actual = []
+        for step in proposal.program.steps:
+            candidates = resolve(step.selector, screen, proposal.env, step.op) if step.selector else []
+            actual.append((step.op, candidates[0].id if len(candidates) == 1 else "",
+                           render(step.text, proposal.env) if step.text is not None else step.arg))
+        if actual == [expected]:
+            hits += 1
+        else:
+            wrong.append((command, actual))
+    outside = [command for index, command in enumerate(OUTSIDE_GRAMMAR)
+               if router.route(Request(command), corpus_graph(index < 20)).proposal is not None]
+    print(f"L1 accuracy: {hits}/60; out-of-grammar abstention: {40 - len(outside)}/40")
+    assert hits >= 48 and not wrong and not outside, (hits, wrong, outside)
+
+
+def test_relative_navigation_and_ambiguous_list_options():
+    layer = RuleLayer()
+    assert layer.propose(Request("next"), graph()).program.steps[0].text == "tab"
+    assert layer.propose(Request("previous"), graph()).program.steps[0].text == "shift+tab"
+    screen = graph(
+        control("a", "list", "Favorites"), control("b", "list", "Categories"),
+        control("x", "listitem", "Blue", "a", "invoke"),
+        control("y", "listitem", "Blue", "b", "invoke"),
+    )
+    router = Router([layer])
+    assert router.route(Request("select Blue"), screen).proposal is None
+    proposal = router.route(Request("select Blue in Favorites"), screen).proposal
+    assert resolve(proposal.program.steps[0].selector, screen, {}) == [screen.get("x")]
+
+
+class Desk:
+    def __init__(self, *nodes):
+        self.show(*nodes)
+
+    def show(self, *nodes):
+        self.invoked = []
+        self.screen = graph(*nodes)
+
+    def snapshot(self):
+        return self.screen
+
+    def wait_settled(self, *_):
+        return True
+
+    def invoke(self, node):
+        self.invoked.append(node.id)
+        self.screen = graph(*self.screen, control("done", "heading", "Done"))
+
+    def set_value(self, node, text):
+        nodes = dict(self.screen.nodes)
+        nodes[node.id] = replace(node, value=text)
+        self.screen = UIGraph(nodes)
+
+
+def test_compile_scope_delta_and_variant_round_trip(tmp_path):
+    window = Node("window", "window", "App")
+    heading = control("heading", "heading", "Screen A")
+    button = control("help", "button", "Informação", "window", "invoke")
+    desk = Desk(window, heading, button)
+    kernel = Kernel(desk, ScriptedIO(), store=SkillStore(tmp_path))
+    first = kernel.command("clique em Informação")
+    assert first.ok and first.compiled
+    skill = kernel.store.skills[first.skill]
+    assert skill.scope == Selector(role="heading", name="Screen A", within=Selector(role="window", name="App"))
+    assert skill.steps[0].expect == (Cond("exists", Selector(role="heading", name="Done")),)
+    assert loads(dumps(skill)) == [skill]
+    desk.show(window, replace(heading, name="Screen B"), button)
+    assert kernel.store.match("clique em Informação", desk.screen) is None
+    desk.show(window, heading, button)
+    assert kernel.command("por favor, clique em Informacao").layer == "L0"
+    desk.show(window, heading, button)
+    second = kernel.command("click Informação")
+    assert second.ok and second.compiled and second.skill == first.skill
+    store = SkillStore(tmp_path)
+    assert len(store.skills) == 1 and len(store.skills[skill.name].triggers) == 2
+    assert store.match("click Informação", graph(window, heading, button))[0] == store.skills[skill.name]
+    assert loads(dumps(store.skills[skill.name])) == [store.skills[skill.name]]
+
+
+def test_skill_replay_preserves_raw_slots():
+    window = Node("window", "window", "Cadastro")
+    field = control("name", "textbox", "Nome", "window", "set_value")
+    desk = Desk(window, field)
+    kernel = Kernel(desk, ScriptedIO())
+    assert kernel.command('escreva  "José"  em Nome').compiled
+    phrase = "Zoë  Mu\u0308ller — 東京 😀 {literal}"
+    outcome = kernel.command(f'please escreva "{phrase}" em Nome')
+    assert outcome.ok and outcome.layer == "L0" and desk.screen.get("name").value == phrase
+    for skill in kernel.store.skills.values():
+        assert loads(dumps(skill)) == [skill]
+
+
+def test_overlapping_scopes_do_not_replay_first_match():
+    a, b = Node("a", "dialog", "Billing"), Node("b", "dialog", "Support")
+    store = SkillStore()
+    template = Skill("ok", triggers=("continue",), scope=Selector(role="dialog", name="Billing"),
+                     steps=(Step("key", text="tab"),))
+    store.add(template)
+    store.add(replace(template, scope=Selector(role="dialog", name="Support"), steps=(Step("key", text="esc"),)))
+    assert len(store.skills) == 2
+    assert store.match("continue", graph(a))[0] == template
+    assert store.match("continue", graph(a, b)) is None
+
+
+@pytest.mark.parametrize("change", ["rename", "move", "role"])
+def test_skill_repair(change):
+    window = Node("window", "window", "Screen A")
+    old = control("target", "button", "Continue", "left", "invoke")
+    left = control("left", "group", "Original")
+    right = control("right", "group", "New")
+    distractor = control("duplicate", "button", "Continue", "right", "invoke")
+    initial = (window, left, right, old, distractor) if change == "move" else (window, left, right, old)
+
+    class Policy:
+        def plan(self, request, screen):
+            return 'invoke button "Continue" in group "Original" -- click Continue', 1.0
+
+    desk = Desk(*initial)
+    kernel = Kernel(desk, ScriptedIO(), policy=Policy() if change == "move" else None)
+    first = kernel.command("click Continue")
+    assert first.ok and first.compiled
+    edited = {
+        "rename": replace(old, name="Continue now"),
+        "move": replace(old, parent="right"),
+        "role": replace(old, role="link"),
+    }[change]
+    desk.show(window, left, right, edited)
+    repaired = kernel.command("click Continue")
+    assert repaired.ok and repaired.repaired and repaired.layer == "L0+L1"
+    assert desk.invoked == [edited.id]
+    skill = kernel.store.skills[first.skill]
+    assert skill.version == 2 and loads(dumps(skill)) == [skill]
+    desk.show(window, left, right, edited)
+    replay = kernel.command("click Continue")
+    assert replay.ok and replay.layer == "L0" and not replay.repaired
+    assert desk.invoked == [edited.id]
+
+
+def test_unnamed_dialog_button_uses_resolved_ancestry():
+    window = Node("window", "window", "Screen A")
+    dialog = control("dialog", "dialog", "Settings")
+    group = control("group", "group", "", "dialog")
+    inside = control("inside", "button", "", "group", "invoke")
+    outside = control("outside", "button", "", "window", "invoke")
+    desk = Desk(window, dialog, group, inside, outside)
+    io = ScriptedIO([False])
+    interpreter = Interpreter(desk, io)
+    declined = interpreter.run(loads_program("invoke @inside"))
+    assert not declined.ok and declined.reason == "declined" and declined.traces[0].risk == Risk.COMMIT
+    assert desk.invoked == [] and len(io.prompts) == 1
+    accepted = interpreter.run(loads_program("invoke @outside"))
+    assert accepted.ok and accepted.traces[0].risk == Risk.EDIT and desk.invoked == ["outside"]
+    assert len(io.prompts) == 1
+    for label in ("Revogar acesso", "Sobrescrever", "Compartilhar", "Wipe disk", "Deploy", "Block user"):
+        assert classify("invoke", label, "button") == Risk.COMMIT
+
+
+def test_ranking_trains_from_verified_synthetic_and_opt_in_journal():
+    full, _ = serialize([SyntheticNode("a", "button", "Save", (1, 2, 3, 4)),
+                         SyntheticNode("b", "button", "ave pro", (2, 3, 4, 5))])
+    row = {"kind": "direct", "verified": True, "instruction": 'Click "Save project".',
+           "tree": full, "verifier": {"bbox": [1, 2, 3, 4]}}
+    pairs = list(synthetic_pairs([row, {**row, "verified": False}]))
+    assert len(pairs) == 1
+    default = {"mode": "command", "ok": True, "layer": "L1"}
+    private = [{**default, "steps": [{"target": f"button {name!r}", "verified": True}]}
+               for name in ("Save", "ave pro")]
+    assert not list(journal_pairs(private))
+    local = list(journal_pairs([{**r, "utterance": f"click {label}"} for r, label in
+                               zip(private, ["Save project", "ave pro"])]))
+    assert len(local) == 2
+    learned = ElementRanker(train(pairs + local))
+    screen = graph(control("a", "button", "Save", "window", "invoke"),
+                   control("b", "button", "ave pro", "window", "invoke"))
+    proposal = Router([RuleLayer(ranker=learned)]).route(Request("click Save project"), screen).proposal
+    assert proposal and proposal.program.steps[0].selector.name == "Save"
+    assert any(ElementRanker.configured().weights)
+
+
+def test_router_loads_layer_thresholds_from_verified_journal(tmp_path, monkeypatch):
+    def sample(confidence, success, reason="", layer="L1"):
+        return {"mode": "command", "ok": success, "layer": layer if success else "", "reason": reason,
+                "attempts": [{"accepted": True, "layer": layer, "confidence": confidence}],
+                "steps": [{"ok": success, "verified": success, "method": "input", "risk": int(Risk.EDIT)}]}
+
+    rows = [sample(0.92, True)] * 24 + [sample(0.78, False, "postcondition")] * 12
+    rows += [sample(0.99, False, "declined")] * 24 + [sample(0.99, False, "cancelled")] * 24
+    rows += [{**sample(0.95, True), "steps": [{"ok": True, "verified": False, "method": "pixel"}]}] * 24
+    path = tmp_path / "journal.jsonl"
+    path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+    monkeypatch.setenv("FLYBOARD_CALIBRATION_JOURNAL", str(path))
+    router = Router([RuleLayer()])
+    assert router.thresholds == {"L0": 0.9, "L1": 0.92, "L2": 0.6, "L2v": 0.5}
+    assert router.threshold("L1", loads_program('key "Enter"')) == 1.0
+
+
+@pytest.mark.skipif(not os.environ.get("FLYBOARD_BENCH_B4"), reason="opt-in CPU benchmark")
+def test_benchmark_l0_l1_500_skills():
+    store = SkillStore()
+    for index in range(500):
+        store.add(Skill(f"saved_{index}", triggers=(f"click saved action {index}",),
+                        scope=Selector(role="window", name="Demo"),
+                        steps=(Step("key", text="tab", within_ms=index + 1),)))
+    screen = corpus_graph(False)
+    router = Router([SkillLayer(store), RuleLayer()])
+    assert len(store.skills) == 500
+    print(f"500 skills, common first word, {platform.platform()}, Python {platform.python_version()}")
+    for label, request, layer in (("L0 hit", Request("click saved action 499"), "L0"),
+                                   ("L0 miss + L1 hit", Request("click Save"), "L1")):
+        for _ in range(100):
+            assert router.route(request, screen).proposal.layer == layer
+        samples = []
+        for _ in range(2000):
+            start = time.perf_counter_ns()
+            decision = router.route(request, screen)
+            samples.append((time.perf_counter_ns() - start) / 1_000_000)
+            assert decision.proposal.layer == layer
+        print(f"{label}: p50 {statistics.median(samples):.4f} ms (2000 iterations)")
+        assert statistics.median(samples) <= 1
