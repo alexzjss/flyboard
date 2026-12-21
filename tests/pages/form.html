@@ -19,6 +19,16 @@ canvas{display:block;margin-top:16px}</style></head>
 <script>
 const q = new URLSearchParams(location.search), $ = id => document.getElementById(id);
 if (q.get('v') === '2') $('lmail').textContent = 'Seu e-mail';
+if (q.get('bench') === '1') {
+  const grid = document.createElement('section');
+  grid.style.cssText = 'display:grid;grid-template-columns:repeat(20, minmax(0, 1fr));gap:2px';
+  for (let i = 0; i < 260; i++) {
+    const field = document.createElement('input');
+    field.setAttribute('aria-label', 'Benchmark ' + i);
+    grid.append(field);
+  }
+  document.body.append(grid);
+}
 $('next').onclick = () => { $('s1').hidden = true; $('s2').hidden = false; };
 $('send').onclick = () => { $('status').textContent = 'Enviado: ' + $('nome').value + ' <' + $('email').value + '>'; };
 // A control that exists only as pixels: no DOM node, no accessible name.

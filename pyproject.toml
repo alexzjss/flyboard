@@ -7,7 +7,7 @@ name = "flyboard"
 version = "0.1.0"
 description = "Verified synthetic GUI training for Holo 3.1"
 requires-python = ">=3.10"
-dependencies = ["playwright>=1.51,<2", "pillow>=10,<14"]
+dependencies = ["playwright>=1.51,<2", "pillow>=10,<14", "comtypes>=1.4,<2; sys_platform == 'win32'"]
 
 [project.optional-dependencies]
 train = [

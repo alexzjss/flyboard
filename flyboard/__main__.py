@@ -40,8 +40,13 @@ def main() -> None:
             began = time.perf_counter()
             graph = platform.snapshot()
             print(f"platform={platform.name} nodes={len(graph)} snapshot_ms={(time.perf_counter() - began) * 1000:.1f}")
+            focused = graph.focused
+            print(f"focus={focused.role} {focused.name!r}" if focused else "focus=none")
+            for node in graph:
+                print(f"{node.id} {node.role} {node.name!r} {sorted(node.states)}")
             return
-        kernel = Kernel(platform, ConsoleIO(), store=SkillStore(args.skills), journal=Journal(args.journal))
+        kernel = Kernel(platform, ConsoleIO(), store=SkillStore(args.skills), journal=Journal(args.journal),
+                        cancel=getattr(platform, "cancel", None))
         while True:
             try:
                 line = input("> ").strip()
