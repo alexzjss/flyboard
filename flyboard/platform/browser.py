@@ -30,6 +30,7 @@ _JS = r"""
     else if (args.op === 'set') {
       el.focus();
       if (el.isContentEditable) el.textContent = args.text;
+      else if (!('value' in el)) return 'unsupported';
       else {
         const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype
           : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
@@ -68,7 +69,7 @@ _JS = r"""
     const text = ownText(el);
     if (!role && text && !(parent && leafy.has(emitted.get(parent)))) role = 'text';
     if (!role) continue;
-    const editable = role === 'textbox' && !el.readOnly && !el.disabled;
+    const editable = role === 'textbox' && (el.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA') && !el.readOnly && !el.disabled;
     const password = el.type === 'password';
     const name = (el.getAttribute('aria-label') || el.labels?.[0]?.innerText
       || (tag === 'INPUT' && inputs[el.type] === 'button' ? el.value : '')
@@ -76,7 +77,7 @@ _JS = r"""
       || el.getAttribute('placeholder') || el.getAttribute('alt') || el.getAttribute('title') || '')
       .replace(/\s+/g, ' ').trim().slice(0, 200);
     const value = password ? null
-      : role === 'textbox' ? (el.isContentEditable ? el.innerText : el.value)
+      : role === 'textbox' ? ('value' in el ? el.value : el.innerText)
       : role === 'combobox' || role === 'slider' ? String(el.value ?? '')
       : role === 'status' ? (el.value ?? el.innerText) : null;
     const style = getComputedStyle(el);
@@ -186,7 +187,7 @@ class BrowserPlatform:
 
     def _dom(self, op: str, node: Node, **extra) -> None:
         if self._call(op=op, id=node.id, **extra) != "ok":
-            raise ActionUnavailable(f"stale node {node.id}")
+            raise ActionUnavailable(f"{op} unavailable on node {node.id}")
 
     def invoke(self, node: Node) -> None:
         self._dom("invoke", node)
