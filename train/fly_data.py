@@ -140,6 +140,8 @@ def generate(directory: Path, *, count: int, calibration_count: int, test_count:
         browser = playwright.chromium.launch(executable_path=browser_path or os.environ.get("FLYBOARD_BROWSER"))
         for split, count_, offset in (("train", count, 0), ("calibration", calibration_count, 500_009),
                                       ("test", test_count, 1_000_003)):
+            if count_ == 0:
+                continue
             rng = random.Random(seed + offset)
             with (directory / f"{split}.jsonl").open("w", encoding="utf-8") as stream:
                 for i in range(count_):

@@ -143,6 +143,15 @@ def test_oracle_and_benchmark_calibration_on_synthetic_splits(server, tmp_path):
     assert result["verifier_samples"] == result["calibration_curve"][-1]["count"] == 5
 
 
+def test_zero_count_leaves_existing_split_untouched(tmp_path):
+    train = tmp_path / "train.jsonl"
+    train.write_text("existing training data", encoding="utf-8")
+    generate(tmp_path, count=0, calibration_count=0, test_count=1)
+    assert train.read_text(encoding="utf-8") == "existing training data"
+    assert not (tmp_path / "calibration.jsonl").exists()
+    assert (tmp_path / "test.jsonl").is_file()
+
+
 def test_native_grammar_200_samples():
     model_path = os.getenv("FLYBOARD_GRAMMAR_GGUF")
     if not model_path:
