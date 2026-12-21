@@ -177,10 +177,15 @@ class Kernel:
             return False
         graph = self.platform.snapshot()
         intent = substitute(step.intent, proposal.env).replace("{{", "{").replace("}}", "}")
-        decision = self.router.route(Request(intent), graph, skip={"L0"})
-        outcome.attempts += decision.attempts
-        if decision.proposal is None or decision.proposal.missing:  # half a fix must not be saved
-            return False
+        skip = {"L0"}
+        while True:
+            decision = self.router.route(Request(intent), graph, skip=skip)
+            outcome.attempts += decision.attempts
+            if decision.proposal is None:
+                return False
+            if not decision.proposal.missing:
+                break
+            skip.add(decision.proposal.layer)  # half a fix must not be saved: let the next layer try
         fix = decision.proposal
         # The user already approved this step if a `confirm` ran right before it.
         granted = index > 0 and skill.steps[index - 1].op == "confirm"
