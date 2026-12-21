@@ -11,6 +11,9 @@ dependencies = []
 
 [project.optional-dependencies]
 runtime = ["playwright>=1.51,<2", "pillow>=10,<14"]
+windows = []
+speech = []
+app = []
 train = [
   "playwright>=1.51,<2", "pillow>=10,<14",
   "torch>=2.6,<3", "torchvision>=0.21,<1", "transformers==5.10.4",
