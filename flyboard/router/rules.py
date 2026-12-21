@@ -163,7 +163,8 @@ class RuleLayer:
             return "{" + key + "}"
 
         def target(query: str, need: str, op: str,
-                   eligible: Callable[[Node], bool] = lambda _: True, *, within: Selector | None = None) -> Selector | None:
+                   eligible: Callable[[Node], bool] = lambda _: True, *, within: Selector | None = None,
+                   require_unique: bool = False) -> Selector | None:
             nonlocal confidence
             query = restore(query.strip())
             candidates = []
@@ -187,6 +188,8 @@ class RuleLayer:
                 return None
             score, best, node = ranked[0]
             tied = len(ranked) > 1 and ranked[1][0] >= score - self.margin
+            if tied and require_unique:
+                return None
             confidence = min(confidence, 0.4 if tied else best)
             return _unique_selector(node, graph, op, within=within)
 
@@ -277,8 +280,8 @@ class RuleLayer:
                 steps.append(Step("type", text=hole, intent=with_hole(clause, hole)))
                 continue
             if kind == "fill":
-                labels = {norm(node.name) for node in graph if "set_value" in node.actions and node.name}
-                pairs = self._pairs(match["pairs"], lambda query: norm(restore(query)) in labels)
+                labels = {_fold(node.name) for node in graph if "set_value" in node.actions and node.name}
+                pairs = self._pairs(match["pairs"], lambda query: _fold(restore(query)) in labels)
             else:
                 pairs = [(match["t"], match.groupdict().get("v"))]
             if not pairs:
@@ -287,7 +290,7 @@ class RuleLayer:
                 return None
             for query, raw in pairs:
                 op = {"click": "invoke", "on": "toggle", "off": "toggle"}.get(kind, "set")
-                selector = target(query, _NEED[kind], op)
+                selector = target(query, _NEED[kind], op, require_unique=len(pairs) > 1)
                 if selector is None:
                     return None
                 if kind == "click":
@@ -316,7 +319,8 @@ class RuleLayer:
         parts = _PAIR_SPLIT.split(first["v"])
         value_start = 0
         for end in range(2, len(parts), 2):
-            if not _PAIR.fullmatch(parts[end]):
+            assignment = _PAIR.fullmatch(parts[end])
+            if assignment is None:
                 continue
             # Try the longest label before treating earlier conjunctions as part of the value.
             for begin in range(value_start + 2, end + 1, 2):
@@ -327,9 +331,9 @@ class RuleLayer:
                        for prefix in range(begin, end, 2)):
                     return []
             else:
-                return []
+                begin, match = end, assignment
             raw = "".join(parts[value_start:begin - 1])
-            if not raw.strip() or not exact_label(label):
+            if not raw.strip():
                 return []
             pairs.append((label, raw))
             label = match["t"]

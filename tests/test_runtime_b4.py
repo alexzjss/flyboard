@@ -153,6 +153,33 @@ def test_fill_conjunction_consults_labels(verb, name, city, state, join, with_):
     assert router.route(Request(f"{verb} {name}{with_}A{join}{joined}"), separate).proposal is None
 
 
+@pytest.mark.parametrize(("command", "ids", "values"), [
+    ("preencha endereco com Rua 1 e Nome com Ana", ["address", "name"], ["Rua 1", "Ana"]),
+    ("preencha Nome com Ana, endereco com Rua 1", ["name", "address"], ["Ana", "Rua 1"]),
+    ("fill Name with Ana and Bia, Email with a@example.org", ["name", "email"], ["Ana and Bia", "a@example.org"]),
+    ("fill Email with a@example.org, Name with Ana", ["email", "name"], ["a@example.org", "Ana"]),
+])
+def test_batch_fill_uses_the_same_label_matching_as_single_fill(command, ids, values):
+    screen = graph(
+        control("address", "textbox", "Endereço", "window", "set_value"),
+        control("name", "textbox", "Nome" if command.startswith("preencha") else "Full Name", "window", "set_value"),
+        control("email", "textbox", "Email", "window", "set_value"),
+    )
+    proposal = Router([RuleLayer()]).route(Request(command), screen).proposal
+    assert proposal is not None
+    assert [resolve(step.selector, screen, proposal.env, step.op)[0].id for step in proposal.program.steps] == ids
+    assert list(proposal.env.values()) == values
+
+
+def test_batch_fill_abstains_on_ambiguous_partial_label():
+    screen = graph(
+        control("full", "textbox", "Full Name", "window", "set_value"),
+        control("user", "textbox", "User Name", "window", "set_value"),
+        control("email", "textbox", "Email", "window", "set_value"),
+    )
+    assert RuleLayer().propose(Request("fill Email with a@example.org, Name with Ana"), screen) is None
+
+
 class Desk:
     def __init__(self, *nodes):
         self.show(*nodes)
