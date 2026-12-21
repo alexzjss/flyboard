@@ -68,6 +68,13 @@ e use `eval.fly_benchmark --data data/l2v1` com o servidor visual. A cena fixa d
 `eval.fly_architect` é uma avaliação separada. O mínimo é 80% de pontos corretos
 e 90% de `null` no sintético, mais 5/5 presentes e 2/2 ausentes na cena fixa.
 Os pesos estão no [dataset privado L2v-1](https://www.kaggle.com/datasets/alexdejesussantana/flyboard-l2v1-gguf).
+
+O teste visual original tinha 312 alvos presentes e 88 ausentes. A correção
+das formas sobrepostas mudou o consumo da semente compartilhada, regenerando
+também cenários de controles. Use o teste corrigido de 400 casos (316 presentes
+e 84 ausentes) para comparar L2v-1 e L2v-2 no mesmo split. Com os pesos L2v-1
+mesclados, o resultado corrigido foi 182/316 pontos e 83/84 respostas `null`,
+contra 191/312 e 85/88 no original. Não é uma comparação pareada.
 A calibração experimental `configs/holo-fly-l2v1-q4_k_m-calibration.json` vale
 somente para o GGUF visual mesclado Q4_K_M e o projetor F16 identificados pelos
 hashes no arquivo. Em CPU, o modelo acertou 191/312 pontos e retornou `null`
