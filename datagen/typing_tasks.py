@@ -10,6 +10,10 @@ SLOTS = {
     "pt": (("amanhã", "amanhã"), ("sexta-feira", "sexta(?: feira)?"), ("segunda-feira", "segunda(?: feira)?")),
     "en": (("tomorrow", "tomorrow"), ("Friday", "friday"), ("Monday", "monday")),
 }
+RESCHEDULING = {
+    "pt": re.compile(r"(?:remarc|remarqu|reagend|reprogram|transfer)\w*|(?:adi|mud)(?:ar|ad[ao]s?|ou|ando|ei|amos|em|e)"),
+    "en": re.compile(r"(?:reschedul|postpon)(?:e|es|ed|ing)|mov(?:e|es|ed|ing)"),
+}
 
 
 def typing_task(rng, language, compose):
@@ -41,12 +45,14 @@ def composition_matches(text, criteria):
     if not criteria["min_words"] <= len(words) <= criteria["max_words"] or len(text) > criteria["max_chars"]:
         return False
     wordset = set(words)
-    if criteria["language"] == "pt":
+    language = criteria["language"]
+    if not any(RESCHEDULING[language].fullmatch(word) for word in wordset):
+        return False
+    if language == "pt":
         if (len(wordset & {"ola", "a", "para", "que", "por", "da", "pelo", "obrigado", "obrigada"}) < 2
-                or "reuniao" not in wordset
-                or not any(word.startswith(("remarc", "reagend", "reprogram")) for word in words)):
+                or "reuniao" not in wordset):
             return False
     elif (len(wordset & {"hi", "hello", "the", "to", "for", "we", "thanks", "please"}) < 2
-          or "meeting" not in wordset or not wordset & {"reschedule", "rescheduling", "move", "moved"}):
+          or "meeting" not in wordset):
         return False
     return re.search(r"\b(?:" + fold(criteria["slot"]) + r")\b", folded) is not None

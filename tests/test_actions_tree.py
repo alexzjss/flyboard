@@ -62,6 +62,23 @@ def test_literal_and_composed_rewards():
         assert binary_reward({"action": "type", "text": text}, rule) == 0
 
 
+@pytest.mark.parametrize(("language", "slot", "text"), [
+    ("en", "friday", "Hi, the meeting has been rescheduled to Friday. Thanks!"),
+    ("en", "friday", "Hi, we are moving the meeting to Friday. Thanks!"),
+    ("en", "friday", "Hello, we postponed the meeting to Friday. Thank you."),
+    ("pt", "sexta(?: feira)?", "Olá, a reunião foi remarcada para sexta-feira. Até lá!"),
+    ("pt", "sexta(?: feira)?", "Olá, remarquei a reunião para sexta-feira. Até lá!"),
+    ("pt", "sexta(?: feira)?", "Olá, a reunião foi adiada para sexta-feira. Até lá!"),
+    ("pt", "sexta(?: feira)?", "Olá, a reunião foi transferida para sexta-feira. Até lá!"),
+    ("pt", "sexta(?: feira)?", "Olá, a reunião mudou para sexta-feira. Até lá!"),
+])
+def test_compose_accepts_common_rescheduling_forms(language, slot, text):
+    rule = {"action": "type", "composition": {
+        "language": language, "slot": slot, "min_words": 8, "max_words": 45, "max_chars": 300,
+    }}
+    assert binary_reward({"action": "type", "text": text}, rule) == 1
+
+
 def test_tree_delta_and_bounds():
     assert normalize_box((-3, 5, 120, 35), 100, 50) == (0, 100, 999, 699)
     before = Node("a", "textbox", "Título", (0, 0, 50, 50))
