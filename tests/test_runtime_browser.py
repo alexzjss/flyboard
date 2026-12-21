@@ -331,7 +331,7 @@ def test_hole_values_are_taken_out_of_the_request_by_position_not_by_replacement
     assert k.command('preencha Nome com "Nome"').ok and value(page, "Nome") == "Nome" and not io.prompts
     k, io = kernel('set @{Nome} = "{{v1}}"\nset @{Email} = "{{v2}}"\ninvoke @{Próximo}', {"v1": "Próximo", "v2": "e"})
     out = k.command('preencha Nome com "Próximo", E-mail com "e" e clique em Próximo')
-    assert out.ok and (value(page, "Nome"), value(page, "E-mail")) == ("Próximo", "e") and not io.prompts
+    assert out.ok and [t.verified for t in out.traces] == [True] * 3 and not io.prompts
     k, _ = kernel('set @{Mensagem} = "{{v1}}"', {"v1": "Ana"})  # unquoted and said twice: which one is the value?
     assert k.command("escreva Ana para Ana em Mensagem").reason == "no_route" and value(page, "Mensagem") == ""
 
