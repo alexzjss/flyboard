@@ -92,6 +92,10 @@ def _fold(text: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", norm(text)) if not unicodedata.combining(c))
 
 
+def _label_words(text: str) -> tuple[str, ...]:
+    return tuple(word for word in re.findall(r"\w+", text) if word not in {"e", "and"})
+
+
 def similarity(query: str, name: str) -> float:
     if not name:
         return 0.0
@@ -162,10 +166,7 @@ class RuleLayer:
             env[key] = restore(fragment.strip())
             return "{" + key + "}"
 
-        def target(query: str, need: str, op: str,
-                   eligible: Callable[[Node], bool] = lambda _: True, *, within: Selector | None = None,
-                   require_unique: bool = False) -> Selector | None:
-            nonlocal confidence
+        def ranked_target(query: str, need: str, eligible: Callable[[Node], bool]) -> tuple[Node, float, bool] | None:
             query = restore(query.strip())
             candidates = []
             unavailable = set()
@@ -188,10 +189,30 @@ class RuleLayer:
                 return None
             score, best, node = ranked[0]
             tied = len(ranked) > 1 and ranked[1][0] >= score - self.margin
-            if tied and require_unique:
+            return node, best, tied
+
+        def target(query: str, need: str, op: str,
+                   eligible: Callable[[Node], bool] = lambda _: True, *, within: Selector | None = None) -> Selector | None:
+            nonlocal confidence
+            match = ranked_target(query, need, eligible)
+            if match is None:
                 return None
+            node, best, tied = match
             confidence = min(confidence, 0.4 if tied else best)
             return _unique_selector(node, graph, op, within=within)
+
+        def fill_target(query: str) -> tuple[Node, Selector, float] | None:
+            match = ranked_target(query, _NEED["fill"], lambda _: True)
+            if match is None:
+                return None
+            node, score, tied = match
+            if _PAIR_SPLIT.search(query):
+                # Fuzzy suffixes alone are not evidence that a longer fragment is a field label.
+                if f" {_fold(restore(query))} " not in f" {_fold(node.name)} ":
+                    return None
+            if not tied and (selector := _unique_selector(node, graph, "set")) is not None:
+                return node, selector, score
+            return None
 
         def with_hole(fragment: str, hole: str) -> str:
             """Intent template: the request fragment with the copied value replaced by its hole."""
@@ -281,63 +302,82 @@ class RuleLayer:
                 continue
             if kind == "fill":
                 labels = {_fold(node.name) for node in graph if "set_value" in node.actions and node.name}
-                pairs = self._pairs(match["pairs"], lambda query: _fold(restore(query)) in labels)
-            else:
-                pairs = [(match["t"], match.groupdict().get("v"))]
-            if not pairs:
-                return None
-            if kind == "fill" and ambiguous_boundary and not _QUOTED_SLOT.fullmatch(pairs[-1][1].strip()):
-                return None
-            for query, raw in pairs:
-                op = {"click": "invoke", "on": "toggle", "off": "toggle"}.get(kind, "set")
-                selector = target(query, _NEED[kind], op, require_unique=len(pairs) > 1)
-                if selector is None:
+                pairs = self._pairs(match["pairs"], fill_target, labels)
+                if not pairs or (ambiguous_boundary and not _QUOTED_SLOT.fullmatch(pairs[-1][1].strip())):
                     return None
-                if kind == "click":
-                    steps.append(Step("invoke", selector, intent=quote(restore(clause))))
-                elif kind in {"on", "off"}:
-                    steps.append(Step("toggle", selector, arg=kind, intent=quote(restore(clause))))
-                else:
+                for query, raw, selector, score in pairs:
                     hole = value(raw)
-                    intent = with_hole(clause, hole) if kind == "write" else \
-                        f"preencha {quote(restore(query.strip()))} com {hole}"
+                    confidence = min(confidence, score)
+                    intent = f"preencha {quote(restore(query.strip()))} com {hole}"
                     steps.append(Step("set", selector, text=hole, intent=intent))
+                continue
+            op = {"click": "invoke", "on": "toggle", "off": "toggle"}.get(kind, "set")
+            selector = target(match["t"], _NEED[kind], op)
+            if selector is None:
+                return None
+            if kind == "click":
+                steps.append(Step("invoke", selector, intent=intent))
+            elif kind in {"on", "off"}:
+                steps.append(Step("toggle", selector, arg=kind, intent=intent))
+            else:
+                hole = value(match["v"])
+                steps.append(Step("set", selector, text=hole, intent=with_hole(clause, hole)))
         if not steps:
             return None
         return Proposal(Program(tuple(steps)), confidence, env=env)
 
     @staticmethod
-    def _pairs(text: str, exact_label: Callable[[str], bool]) -> list[tuple[str, str]]:
+    def _pairs(text: str, target: Callable[[str], tuple[Node, Selector, float] | None],
+               labels: set[str]) -> list[tuple[str, str, Selector, float]]:
         first = _PAIR.fullmatch(text)
-        if first is None:
-            return []
-        label = first["t"]
-        if _PAIR_SPLIT.search(label) and not exact_label(label):
+        if first is None or (current := target(first["t"])) is None:
             return []
 
         pairs = []
+        label = first["t"]
+        seen = {current[0].id}
+        label_words = [_label_words(name) for name in labels]
         parts = _PAIR_SPLIT.split(first["v"])
         value_start = 0
         for end in range(2, len(parts), 2):
-            assignment = _PAIR.fullmatch(parts[end])
-            if assignment is None:
+            if not _PAIR.fullmatch(parts[end]):
                 continue
-            # Try the longest label before treating earlier conjunctions as part of the value.
+            choice = None
             for begin in range(value_start + 2, end + 1, 2):
+                raw = "".join(parts[value_start:begin - 1])
+                # An explicitly quoted value cannot absorb a subsequent fragment.
+                if not raw.strip() or (begin > value_start + 2
+                                      and _QUOTED_SLOT.fullmatch(parts[value_start].strip())):
+                    continue
                 match = _PAIR.fullmatch("".join(parts[begin:end + 1]))
-                if match and exact_label(match["t"]):
-                    break
-                if any(exact_label("".join(parts[begin:prefix + 1]))
-                       for prefix in range(begin, end, 2)):
+                if match is None or (candidate := target(match["t"])) is None:
+                    continue
+                if choice is not None:
+                    _, whole, resolved = choice
+                    # A suffix that only re-ranks the same exact compound is not a second field label.
+                    if candidate[0].id == resolved[0].id and _fold(whole["t"]) == _fold(resolved[0].name):
+                        continue
                     return []
-            else:
-                begin, match = end, assignment
-            raw = "".join(parts[value_start:begin - 1])
-            if not raw.strip():
+                if any(_fold("".join(parts[start:stop + 1])) in labels
+                       for start in range(value_start + 2, begin, 2) for stop in range(start, begin, 2)):
+                    return []
+                # Do not keep a word in the value if it could complete the next field label.
+                tail = _label_words(_fold(raw))
+                query = _label_words(_fold(match["t"]))
+                if tail and query and any(words[i - 1] == tail[-1] and words[i:i + len(query)] == query
+                                          for words in label_words for i in range(1, len(words))):
+                    return []
+                choice = raw, match, candidate
+            if choice is None:
                 return []
-            pairs.append((label, raw))
+            raw, match, candidate = choice
+            if candidate[0].id in seen:
+                return []
+            seen.add(candidate[0].id)
+            pairs.append((label, raw, current[1], current[2]))
             label = match["t"]
+            current = candidate
             parts[end] = match["v"]
             value_start = end
-        pairs.append((label, "".join(parts[value_start:])))
+        pairs.append((label, "".join(parts[value_start:]), current[1], current[2]))
         return pairs

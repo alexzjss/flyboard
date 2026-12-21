@@ -180,6 +180,33 @@ def test_batch_fill_abstains_on_ambiguous_partial_label():
     assert RuleLayer().propose(Request("fill Email with a@example.org, Name with Ana"), screen) is None
 
 
+@pytest.mark.parametrize(("command", "labels"), [
+    ("fill Name with Ana, Work and Email with a@example.org", ["Name", "Work Email"]),
+    ("fill Name with Ana Work, Email with a@example.org", ["Name", "Work Email"]),
+    ("preencha Nome com Ana, Cidade e estado com SP", ["Nome", "Cidade e estado de origem"]),
+    ("fill Name with Ana and City and State with SP", ["Name", "City and State", "State"]),
+    ("fill Email with a@example.org, Work Email with b@example.org", ["Email"]),
+])
+def test_batch_fill_abstains_on_unsafe_assignments(command, labels):
+    screen = graph(*(control(str(index), "textbox", label, "window", "set_value")
+                     for index, label in enumerate(labels)))
+    assert RuleLayer().propose(Request(command), screen) is None
+
+
+def test_batch_fill_can_address_distinct_email_fields():
+    screen = graph(
+        control("personal", "textbox", "Email", "window", "set_value"),
+        control("work", "textbox", "Work Email", "window", "set_value"),
+    )
+    proposal = Router([RuleLayer()]).route(
+        Request("fill Email with a@example.org, Work Email with b@example.org"), screen
+    ).proposal
+    assert [resolve(step.selector, screen, proposal.env, step.op)[0].id for step in proposal.program.steps] == [
+        "personal", "work",
+    ]
+    assert list(proposal.env.values()) == ["a@example.org", "b@example.org"]
+
+
 class Desk:
     def __init__(self, *nodes):
         self.show(*nodes)
