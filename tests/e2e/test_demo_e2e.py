@@ -40,6 +40,19 @@ def test_declining_d2_never_sends(tmp_path):
     assert "L0" not in report
 
 
+def test_demo_reopens_fixture_for_each_scenario(tmp_path):
+    opened = []
+    with browser_desktop() as platform:
+        def open_page(url):
+            opened.append(url)
+            platform.open(url)
+
+        outcomes = run_scenarios(platform, Journal(tmp_path / "journal.jsonl"),
+                                 open_page=open_page, dictation_text="Ditado de uma linha: 東京 😀")
+    assert len(opened) == 4 and len(set(opened)) == 1
+    assert all(outcome.ok for outcome in outcomes.values())
+
+
 def test_demo_stop_between_requests_preserves_the_shared_token(tmp_path):
     cancel = CancelToken()
     path = tmp_path / "journal.jsonl"

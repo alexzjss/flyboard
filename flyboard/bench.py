@@ -94,10 +94,11 @@ def _has_text(platform: Platform, text: str) -> bool:
     return any(text in (node.name, node.value) for node in platform.snapshot())
 
 
-def _prepare_form(platform: Platform, cancel: CancelToken | None = None) -> None:
+def _prepare_form(platform: Platform, cancel: CancelToken | None = None,
+                  open_page: Callable[[str], None] | None = None) -> None:
     if cancel is not None:
         cancel.check()
-    platform.open(PAGE)
+    (open_page or platform.open)(PAGE)
     setup = Interpreter(platform, ScriptedIO(), cancel=cancel).run(
         loads_program('set textbox "E-mail" = "{email}"'), {"email": FORM_EMAIL})
     _require(setup.ok, "preparar e-mail fixo do formulário")
@@ -113,8 +114,11 @@ def _verified_form(outcome: Outcome) -> bool:
 def run_scenarios(platform: Platform, journal: Journal, *,
                   on_scenario: Callable[[str, Outcome], None] | None = None,
                   confirm: Callable[[str], bool] | None = None,
-                  cancel: CancelToken | None = None) -> dict[str, Outcome]:
+                  cancel: CancelToken | None = None,
+                  open_page: Callable[[str], None] | None = None,
+                  dictation_text: str = DICTATION_TEXT) -> dict[str, Outcome]:
     outcomes = {}
+    open_page = open_page or platform.open
 
     def record(name: str, outcome: Outcome) -> None:
         outcomes[name] = outcome
@@ -123,29 +127,29 @@ def run_scenarios(platform: Platform, journal: Journal, *,
 
     if cancel is not None:
         cancel.check()
-    platform.open(PAGE)
+    open_page(PAGE)
     setup = Interpreter(platform, ScriptedIO(), cancel=cancel).run(loads_program(
         'invoke button "Próximo"\nfocus textbox "Mensagem"'))
     _require(setup.ok, "focar o campo de ditado")
     direct = Kernel(platform, ScriptedIO(), journal=journal, cancel=cancel).handle(
-        Utterance(DICTATION_TEXT, DICTATION))
+        Utterance(dictation_text, DICTATION))
     focused = platform.snapshot().focused
     _require(direct is not None and direct.ok and direct.layer == "direct" and not direct.attempts
              and bool(direct.traces) and all(trace.verified for trace in direct.traces)
-             and focused is not None and focused.value == DICTATION_TEXT, "D1: ditado Unicode exato")
+             and focused is not None and focused.value == dictation_text, "D1: ditado Unicode exato")
     record("D1", direct)
 
     store, policy = SkillStore(), RecordedPolicy()
     form_io = _FormIO(platform, confirm)
     kernel = Kernel(platform, form_io, store=store, journal=journal, cancel=cancel,
                     layers=[SkillLayer(store), RuleLayer(), ModelLayer(policy)])
-    _prepare_form(platform, cancel)
+    _prepare_form(platform, cancel, open_page)
     first = kernel.command(FORM_REQUEST)
     _require(first.layer == "L2" and first.compiled and policy.calls == 1 and _verified_form(first)
              and len(form_io.prompts) == 1 and _has_text(platform, FORM_STATUS), "D2: plano e envio aprovado")
     record("D2", first)
 
-    _prepare_form(platform, cancel)
+    _prepare_form(platform, cancel, open_page)
     replay = kernel.command(FORM_REQUEST)
     _require(replay.layer == "L0" and replay.skill == first.skill and policy.calls == 1 and _verified_form(replay)
              and len(form_io.prompts) == 2 and _has_text(platform, FORM_STATUS), "D3: skill sem modelo")
@@ -153,7 +157,7 @@ def run_scenarios(platform: Platform, journal: Journal, *,
 
     if cancel is not None:
         cancel.check()
-    platform.open(PAGE)
+    open_page(PAGE)
     grounder = RecordedGrounder()
     visual = Kernel(platform, ScriptedIO(), journal=journal, grounder=grounder, cancel=cancel,
                     layers=[RuleLayer(), VisualLayer()]).command("clique em gravar")

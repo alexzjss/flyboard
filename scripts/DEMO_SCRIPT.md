@@ -30,6 +30,8 @@ nativo da página local (B2/B3 não são usados no ensaio):
 ```
 
 O ensaio espera F6 (sim) ou F7 (não) em D2 e D3, sem tirar o foco do alvo.
+No Edge via UIA, o D1 usa uma única linha: o controle do Edge não aceita as quebras
+enviadas como texto Unicode. Teste as quebras no Bloco de Notas.
 Pause interrompe a execução. No modo nativo, grave a tela inteira com
 Ferramenta de Captura do Windows (`Win+Shift+R`, selecione a área, **Iniciar**);
 salve como `.flyboard\videos\flyboard-windows.mp4`. Antes de gravar, use uma janela
