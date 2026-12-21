@@ -2,6 +2,7 @@ import ctypes
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from ctypes import wintypes
 from pathlib import Path
 from uuid import uuid4
@@ -71,6 +72,7 @@ def eventually_fixture():
     return eventually
 
 
+@contextmanager
 def edge_page(platform, target):
     from playwright.sync_api import sync_playwright
 
@@ -85,11 +87,21 @@ def edge_page(platform, target):
         page.bring_to_front()
         eventually(lambda: activate_window(title))
         eventually(lambda: any(n.name == "Nome" and n.role == "textbox" for n in platform.snapshot()))
-        yield platform
+        yield page
 
 
 @pytest.fixture
-def form(backend):
+def edge_form():
+    desktop = create("windows")
+    try:
+        with edge_page(desktop, PAGE.as_uri()) as page:
+            yield desktop, page
+    finally:
+        desktop.close()
+
+
+@pytest.fixture
+def form(backend, request):
     name, app = backend
     if app == "notepad":
         pytest.skip("multi-control HTML form contract applies to Chromium and Edge")
@@ -100,11 +112,8 @@ def form(backend):
         finally:
             desktop.close()
         return
-    desktop = create(name)
-    try:
-        yield from edge_page(desktop, PAGE.as_uri())
-    finally:
-        desktop.close()
+    desktop, _ = request.getfixturevalue("edge_form")
+    yield desktop
 
 
 @pytest.fixture
@@ -153,6 +162,7 @@ def benchmark_window(backend):
         pytest.skip("the incremental latency target is measured in Windows Edge")
     desktop = create(name)
     try:
-        yield from edge_page(desktop, PAGE.as_uri() + "?bench=1")
+        with edge_page(desktop, PAGE.as_uri() + "?bench=1"):
+            yield desktop
     finally:
         desktop.close()

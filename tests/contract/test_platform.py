@@ -62,6 +62,31 @@ def test_notepad_multiline_dictation_at_caret(backend, request):
     assert after.value.replace("\r\n", "\n") == text
 
 
+def test_edge_multiline_dictation_replaces_selection_without_touching_clipboard(backend, request, eventually):
+    if backend != ("windows", "edge"):
+        pytest.skip("native textarea dictation is checked in Edge")
+    desktop, page = request.getfixturevalue("edge_form")
+    interpreter = Interpreter(desktop, ScriptedIO())
+    assert interpreter.run(loads_program(
+        'invoke button "Próximo"\nset textbox "Mensagem" = "aXz"\nfocus textbox "Mensagem"'
+    )).ok
+    before = desktop.snapshot().focused
+    assert "multiline" in before.states
+    textarea = page.locator("#msg")
+    textarea.evaluate("(element) => element.setSelectionRange(1, 2)")
+    sequence = ctypes.WinDLL("user32").GetClipboardSequenceNumber
+    sequence.restype = ctypes.c_uint32
+    clipboard = sequence()
+    text = EXACT + "\n\nÚltima linha"
+    outcome = Kernel(desktop, ScriptedIO(), cancel=desktop.cancel).dictate(text)
+    assert outcome.ok and outcome.traces[0].verified, outcome.traces
+    assert desktop.snapshot().get(before.id).value == "a" + text + "z"
+    assert textarea.input_value() == "a" + text + "z"
+    caret = len(("a" + text).encode("utf-16-le")) // 2
+    eventually(lambda: textarea.evaluate("(e) => [e.selectionStart, e.selectionEnd]") == [caret, caret])
+    assert sequence() == clipboard
+
+
 def test_screenshot_and_click_share_window_coordinates(form, eventually):
     graph = form.snapshot()
     button = next(n for n in graph if n.name == "Próximo" and n.role == "button")

@@ -16,7 +16,8 @@ Contract (see docs/ARCHITECTURE.md §4.1 for the reasoning):
   ExpandCollapsePattern / LegacyIAccessible.DoDefaultAction, in that order; `set_value` ->
   ValuePattern.SetValue; `focus` -> SetFocus. Anything missing raises `ActionUnavailable`.
 * Input: `insert_text` -> one `SendInput` batch of KEYEVENTF_UNICODE events (surrogate pairs split).
-  Newlines are text, never Return shortcuts. The clipboard is never touched.
+  Chromium multiline edits use UIA text selection and ValuePattern for line breaks, not Return
+  shortcuts. The clipboard is never touched.
   `press`, `click`, `scroll` -> `SendInput`.
   Bboxes and clicks are in physical pixels relative to the foreground window.
 * Kill switch: a physical stop key always cancels; physical pointer movement cancels only while
@@ -73,6 +74,7 @@ _PASSWORD, _OFFSCREEN = 30019, 30022
 _CLASS, _NATIVE_HWND, _FRAMEWORK = 30012, 30020, 30024
 _VALUE_VALUE, _READONLY, _EXPANDED, _SELECTED, _CHECKED = 30045, 30046, 30070, 30079, 30086
 _LEGACY_DEFAULT_ACTION, _IS_DIALOG = 30100, 30174
+_ARIA_PROPERTIES = 30102
 _SCROLL_GEOMETRY = (30053, 30054, 30055, 30056)  # Scroll percentages and view sizes
 _INVOKE = (10000, 30031, "Invoke")
 _VALUE = (10002, 30043, "Value")
@@ -86,10 +88,11 @@ _INVOKE_PATTERNS = (_INVOKE, _TOGGLE, _SELECT, _EXPAND, _LEGACY)
 _PROPERTIES = (
     _BOUNDS, _TYPE, _NAME, _FOCUSED, _FOCUSABLE, _ENABLED, _AUTOMATION_ID, _PASSWORD,
     _OFFSCREEN, _READONLY, _EXPANDED, _SELECTED, _CHECKED, _LEGACY_DEFAULT_ACTION, _IS_DIALOG,
-    _CLASS, _NATIVE_HWND, _FRAMEWORK,
+    _CLASS, _NATIVE_HWND, _FRAMEWORK, _ARIA_PROPERTIES,
     *(prop for _, prop, _ in (*_INVOKE_PATTERNS, _TEXT, _VALUE, _SCROLL)),
 )
 _ELEMENT, _SUBTREE = 1, 7
+_TEXT_START, _TEXT_END = 0, 1
 _CHILD_ADDED = 0
 _LAYOUT_INVALIDATED = 20008
 _TEXT_CHANGED = 20015
@@ -445,7 +448,7 @@ class _Tree:
         if "password" not in states:
             try:
                 if has_value:
-                    value = self._typed_pattern(element, _VALUE).CurrentValue
+                    value = element.GetCurrentPropertyValue(_VALUE_VALUE)
                 if role == "textbox" and (kind == 50030 or "focused" in states) and prop(_TEXT[1]) is True:
                     document = self._typed_pattern(element, _TEXT).DocumentRange
                     writable = document.GetAttributeValue(40015) is False  # UIA_IsReadOnlyAttributeId
@@ -458,9 +461,13 @@ class _Tree:
                             value = document.GetText(-1)
             except (self.com_error, AttributeError):
                 pass
-        if ("editable" in states and kind == 50004 and prop(_FRAMEWORK) == "Win32" and prop(_CLASS) == "Edit"
-                and isinstance(hwnd := prop(_NATIVE_HWND), int) and hwnd and self.win.multiline_edit(hwnd)):
-            states.add("multiline")
+        if "editable" in states and kind == 50004:
+            framework = prop(_FRAMEWORK)
+            chromium = framework == "Chrome" and "multiline=true" in (prop(_ARIA_PROPERTIES) or "").split(";")
+            win32 = (framework == "Win32" and prop(_CLASS) == "Edit"
+                     and isinstance(hwnd := prop(_NATIVE_HWND), int) and hwnd and self.win.multiline_edit(hwnd))
+            if chromium or win32:
+                states.add("multiline")
         raw = element.CachedBoundingRectangle
         left, top = self.bounds[:2]
         bbox = Rect(raw.left - left, raw.top - top, raw.right - left, raw.bottom - top)
@@ -614,7 +621,7 @@ class _Tree:
             self._rebuild(hwnd, bounds)
         return self._publish()
 
-    def act(self, action: str, node: Node, text: str | None = None) -> None:
+    def act(self, action: str, node: Node, text: str | None = None) -> bool | None:
         if self.win.window()[0] != self.hwnd or node.id not in self.entries:
             raise ActionUnavailable(f"stale UIA node {node.id}")
         element = self.entries[node.id].element
@@ -626,6 +633,11 @@ class _Tree:
                 if not pattern or pattern.CurrentIsReadOnly:
                     raise ActionUnavailable("UIA ValuePattern is not writable")
                 pattern.SetValue(text)
+            elif action == "insert_multiline":
+                inserted = self._insert_multiline(element, text)
+                if inserted:
+                    self.events.mark(node.id)
+                return inserted
             else:
                 for definition in _INVOKE_PATTERNS:
                     if element.GetCachedPropertyValue(definition[1]) is not True:
@@ -646,6 +658,45 @@ class _Tree:
         except self.com_error as exc:
             raise ActionUnavailable(f"UIA {action} failed for {node.id}") from exc
         self.events.mark(node.id, focus=action == "focus")
+        return None
+
+    def _insert_multiline(self, element, text: str) -> bool:
+        if element.GetCachedPropertyValue(_FRAMEWORK) != "Chrome":
+            return False
+        if not element.CurrentHasKeyboardFocus:
+            raise ActionUnavailable("focused UIA element changed before insertion")
+        value = self._typed_pattern(element, _VALUE)
+        pattern = self._typed_pattern(element, _TEXT)
+        if not value or value.CurrentIsReadOnly or not pattern:
+            raise ActionUnavailable("UIA multiline textbox has no writable selection")
+        selection = pattern.GetSelection()
+        if selection.Length != 1:
+            raise ActionUnavailable("expected one UIA text selection")
+        prefix = suffix = ""
+        current = value.CurrentValue
+        if current:
+            selected = selection.GetElement(0)
+            left, right = pattern.DocumentRange, pattern.DocumentRange
+            left.MoveEndpointByRange(_TEXT_END, selected, _TEXT_START)
+            right.MoveEndpointByRange(_TEXT_START, selected, _TEXT_END)
+            prefix, suffix = left.GetText(-1), right.GetText(-1)
+            if prefix + selected.GetText(-1) + suffix != current:
+                raise ActionUnavailable("UIA selection does not match the textbox value")
+        replacement = prefix + text.replace("\r\n", "\n").replace("\r", "\n")
+        updated = replacement + suffix
+        value.SetValue(updated)
+        if suffix:
+            deadline = time.perf_counter() + 0.25
+            while time.perf_counter() < deadline:
+                document = pattern.DocumentRange
+                if document.GetText(-1) == updated:
+                    caret = document.FindText(suffix, True, False)
+                    if caret:
+                        caret.MoveEndpointByRange(_TEXT_END, caret, _TEXT_START)
+                        caret.Select()
+                        break
+                time.sleep(0.005)
+        return True
 
     def close(self) -> None:
         self.api.RemoveAllEventHandlers()
@@ -779,6 +830,13 @@ class UIAPlatform:
         self._events.mark(focus=True)
 
     def insert_text(self, text: str) -> None:
+        if "\n" in text or "\r" in text:
+            node = self.snapshot().focused
+            if node and {"editable", "multiline"} <= node.states and "set_value" in node.actions:
+                self._window()
+                self.cancel.check()
+                if self._call("act", "insert_multiline", node, text):
+                    return
         self._send(_unicode_inputs(text))
 
     def press(self, keys: str) -> None:
