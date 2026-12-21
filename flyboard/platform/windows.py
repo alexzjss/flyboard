@@ -71,6 +71,7 @@ _FOCUSED, _FOCUSABLE, _ENABLED, _AUTOMATION_ID = 30008, 30009, 30010, 30011
 _PASSWORD, _OFFSCREEN = 30019, 30022
 _VALUE_VALUE, _READONLY, _EXPANDED, _SELECTED, _CHECKED = 30045, 30046, 30070, 30079, 30086
 _LEGACY_DEFAULT_ACTION, _IS_DIALOG = 30100, 30174
+_SCROLL_GEOMETRY = (30053, 30054, 30055, 30056)  # Scroll percentages and view sizes
 _INVOKE = (10000, 30031, "Invoke")
 _VALUE = (10002, 30043, "Value")
 _EXPAND = (10005, 30028, "ExpandCollapse")
@@ -87,7 +88,9 @@ _PROPERTIES = (
 )
 _ELEMENT, _SUBTREE = 1, 7
 _CHILD_ADDED = 0
+_LAYOUT_INVALIDATED = 20008
 _TEXT_CHANGED = 20015
+_WATCHED_PROPERTIES = (*_PROPERTIES, _VALUE_VALUE, *_SCROLL_GEOMETRY)
 
 _KEYS = {
     "ctrl": 0x11, "control": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B,
@@ -331,7 +334,7 @@ class _Tree:
             _com_interfaces_ = (uia.IUIAutomationPropertyChangedEventHandler,)
 
             def HandlePropertyChangedEvent(self, sender, prop, value):
-                mark(sender, subtree=prop == _OFFSCREEN)
+                mark(sender, subtree=prop == _OFFSCREEN or prop in _SCROLL_GEOMETRY)
                 return 0
 
         class Focus(com_object):
@@ -341,14 +344,15 @@ class _Tree:
                 events.mark(focus=True)
                 return 0
 
-        class Text(com_object):
+        class Automation(com_object):
             _com_interfaces_ = (uia.IUIAutomationEventHandler,)
 
             def HandleAutomationEvent(self, sender, event_id):
-                mark(sender)
+                mark(sender, subtree=event_id == _LAYOUT_INVALIDATED)
                 return 0
 
-        self.structure, self.property, self.focus, self.text = Structure(), Property(), Focus(), Text()
+        self.structure, self.property, self.focus = Structure(), Property(), Focus()
+        self.automation = Automation()
         self.api.AddFocusChangedEventHandler(self.event_cache, self.focus)
 
     def _cache(self, scope):
@@ -436,15 +440,17 @@ class _Tree:
 
     def _watch(self, element) -> None:
         self.api.AddStructureChangedEventHandler(element, _SUBTREE, self.event_cache, self.structure)
-        props = (ct.c_int * (len(_PROPERTIES) + 1))(*_PROPERTIES, _VALUE_VALUE)
+        props = (ct.c_int * len(_WATCHED_PROPERTIES))(*_WATCHED_PROPERTIES)
         self.api.AddPropertyChangedEventHandlerNativeArray(
             element, _SUBTREE, self.event_cache, self.property, props, len(props))
-        self.api.AddAutomationEventHandler(_TEXT_CHANGED, element, _SUBTREE, self.event_cache, self.text)
+        for event in (_TEXT_CHANGED, _LAYOUT_INVALIDATED):
+            self.api.AddAutomationEventHandler(event, element, _SUBTREE, self.event_cache, self.automation)
 
     def _unwatch(self, element) -> None:
         self.api.RemoveStructureChangedEventHandler(element, self.structure)
         self.api.RemovePropertyChangedEventHandler(element, self.property)
-        self.api.RemoveAutomationEventHandler(_TEXT_CHANGED, element, self.text)
+        for event in (_TEXT_CHANGED, _LAYOUT_INVALIDATED):
+            self.api.RemoveAutomationEventHandler(event, element, self.automation)
 
     def _rebuild(self, hwnd: int, bounds: Rect) -> None:
         different = hwnd != self.hwnd or self.watched is None

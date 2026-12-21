@@ -1,12 +1,14 @@
 import statistics
 import sys
 import time
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
-from flyboard.core.graph import ROLES
+from flyboard.core.graph import ROLES, Node, Rect
 from flyboard.core.safety import CancelToken
-from flyboard.platform.windows import ROLE_MAP, UIAPlatform, _role, _unicode_inputs
+from flyboard.platform.windows import ROLE_MAP, UIAPlatform, _Entry, _Events, _Tree, _role, _unicode_inputs
 
 
 @pytest.mark.parametrize(("control_type", "role"), [
@@ -25,6 +27,47 @@ def test_unicode_batch_uses_utf16_units_without_return_key():
         (0, 0xD83D, 4), (0, 0xD83D, 6), (0, 0xDE00, 4), (0, 0xDE00, 6),
         (0, 0x0A, 4), (0, 0x0A, 6),
     ]
+
+
+@pytest.mark.parametrize(("property_id", "event_id"), [(30055, None), (None, 20008)])
+def test_scroll_and_layout_events_refresh_descendant_geometry(property_id, event_id):
+    api = Mock()
+    client = Mock()
+    client.CreateObject.return_value = api
+    uia = Mock()
+    bounds = Rect(0, 0, 800, 600)
+    tree = _Tree(SimpleNamespace(window=lambda: (1, bounds)), _Events(), client, uia, OSError, object)
+    tree.hwnd, tree.bounds, tree.root = 1, bounds, "1"
+    sender = SimpleNamespace(GetCachedPropertyValue=lambda _: (2,))
+    tree.entries = {
+        "1": _Entry(Node("1", "window"), None, ("2",)),
+        "2": _Entry(Node("2", "group", parent="1"), sender, ("3",)),
+        "3": _Entry(Node("3", "button", bbox=Rect(0, 400, 40, 430), parent="2"), None, ()),
+    }
+    before = tree._publish()
+    tree._watch("root")
+
+    def read(element, parent, dest):
+        dest["2"] = tree.entries["2"]
+        dest["3"] = _Entry(Node("3", "button", bbox=Rect(0, 100, 40, 130), parent="2"), None, ())
+        return "2"
+
+    tree.entries["2"].element = Mock()
+    tree._read = Mock(side_effect=read)
+    if event_id is not None:
+        handler = next(call.args[-1] for call in api.AddAutomationEventHandler.call_args_list
+                       if call.args[0] == event_id)
+        handler.HandleAutomationEvent(sender, event_id)
+    else:
+        *_, handler, props, _ = api.AddPropertyChangedEventHandlerNativeArray.call_args.args
+        assert property_id in props
+        handler.HandlePropertyChangedEvent(sender, property_id, 50)
+    after = tree.snapshot()
+    assert after.get("3").bbox.center == (20, 115)
+    assert before.get("3").bbox.center == (20, 415)
+    assert after.get("1") is before.get("1")
+    tree._unwatch("root")
+    api.RemoveAutomationEventHandler.assert_any_call(20008, "root", tree.automation)
 
 
 def test_incremental_snapshot_latency(benchmark_window):
