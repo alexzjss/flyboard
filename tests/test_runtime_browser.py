@@ -6,7 +6,7 @@ import pytest
 from flyboard.core.io import ScriptedIO
 from flyboard.core.safety import Envelope, Risk
 from flyboard.dsl import loads, loads_program
-from flyboard.executor import Interpreter
+from flyboard.executor import Interpreter, StepTrace
 from flyboard.router.model import ModelLayer, uncovered
 from flyboard.kernel import Kernel
 from flyboard.perception import Observer, serialize
@@ -116,6 +116,21 @@ def test_skill_repairs_itself_when_the_ui_changes(page, tmp_path):
     page.open(PAGE + "?v=2")
     again = kernel.command(FILL.format("Caio", "caio@exemplo.com"))
     assert again.ok and again.layer == "L0" and not again.repaired
+
+
+def test_a_repair_that_acted_and_then_failed_is_not_followed_by_a_retry_from_scratch(page, tmp_path):
+    one = 'preencha E-mail com "{}"'
+    kernel = Kernel(page, ScriptedIO(), store=SkillStore(tmp_path))
+    assert kernel.command(one.format("ana@exemplo.com")).compiled
+    page.open(PAGE + "?v=2")
+
+    def acted_then_failed(proposal, run, outcome):
+        outcome.traces.append(StepTrace(9, "invoke @x", ok=True, risk=Risk.EDIT, method="semantic"))
+        return False
+
+    kernel._repair = acted_then_failed
+    out = kernel.command(one.format("bia@exemplo.com"))
+    assert not out.ok and out.layer == "L0" and value(page, "Seu e-mail") == ""
 
 
 def test_visual_only_control_goes_through_the_grounder(page):

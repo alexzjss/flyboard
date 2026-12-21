@@ -139,10 +139,13 @@ class Kernel:
                     break
                 self.store.record(proposal.skill, ok=False)
             # Another layer may retry from scratch only while nothing has been changed yet.
-            touched = acted or any(t.ok and t.risk >= Risk.EDIT for t in run.traces)
+            # A failed repair counts too: its fix or the steps after it may have acted.
+            last = outcome.traces[-1]
+            touched = acted or last.method not in ("", "none") or any(
+                t.ok and t.risk >= Risk.EDIT for t in outcome.traces)
             if run.reason not in REPAIRABLE or touched:
                 if touched:
-                    self.io.notify(f"Parei no passo {run.failed + 1}: {run.traces[-1].source}")
+                    self.io.notify(f"Parei no passo {run.failed + 1}: {last.source}")
                 break
             skip.add(proposal.layer)
         return self._finish(outcome, began, text, proposal.env if proposal else None)
