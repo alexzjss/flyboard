@@ -278,7 +278,7 @@ ambígua, a camada se abstém. Um alvo não nomeado, em pedido sem verbo explíc
 agir ("Acionar “Enviar”?"); recusado, termina com `declined`; aceito, executa e **não compila
 skill**. Se o alvo também é de risco (enviar, apagar), há uma única pergunta que mostra o pedido e
 o alvo ("Envie o formulário? (Acionar “Enviar”)") e vale para os dois portões; o executor só a
-aceita se o controle resolvido na hora ainda tiver o nome mostrado. O kill switch fica desarmado
+aceita se o controle resolvido na hora for o mesmo elemento mostrado (mesmo `id`). O kill switch fica desarmado
 enquanto a pergunta está aberta. Escrita em campo não nomeado é sempre recusada.
 
 **Cobertura.** Um programa válido e verificado pode fazer só metade do pedido (o Holo L6 devolveu

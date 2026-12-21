@@ -169,13 +169,13 @@ class Kernel:
         return f"O plano não cobre {', '.join(proposal.missing)}. Fazer só isto: {'; '.join(plan)}?"
 
     def _risky(self, proposal: Proposal, graph) -> dict[int, str]:
-        """The unnamed steps the executor would ask about again, with the control each one names."""
+        """The unnamed steps the executor would ask about again, with the id of the control each one shows."""
         risky = {}
         for index in proposal.unnamed:
             step = proposal.program.steps[index]
             nodes = resolve(step.selector, graph, proposal.env, step.op)
             if len(nodes) == 1 and classify(step.op, nodes[0].name, nodes[0].role, graph) > self.envelope.max_risk:
-                risky[index] = nodes[0].name
+                risky[index] = nodes[0].id
         return risky
 
     def _plan(self, proposal: Proposal, graph, indexes) -> list[str]:
