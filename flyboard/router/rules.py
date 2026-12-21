@@ -28,8 +28,10 @@ _ART = r"(?:(?:em|no|na|o|a|on|the)\s+)*"
 _RELATIVE = re.compile(rf"(?:(?:v[aá]|go)\s+(?:para|to)\s+{_ART})?(?P<t>{_NEXT}|{_PREVIOUS})", re.IGNORECASE)
 _FIELD = r"(?:(?:o|a|the)\s+)?(?:(?:campo|field|caixa)\s+)?"
 _SPLIT = re.compile(
-    rf"\s*(?:;|,?\s+e\s+depois\s+|,?\s+depois\s+|,?\s+ent[ãa]o\s+|,?\s+and\s+then\s+|,?\s+then\s+"
-    rf"|,?\s+(?:e|and)\s+(?=(?:{_VERBS})\b))\s*", re.IGNORECASE)
+    rf"(\s*(?:;|,?\s+e\s+depois\s+|,?\s+depois\s+|,?\s+ent[ãa]o\s+|,?\s+and\s+then\s+|,?\s+then\s+"
+    rf"|,?\s+(?:e|and)\s+(?=(?:{_VERBS})\b))\s*)", re.IGNORECASE)
+_BARE_CONJUNCTION = re.compile(r"\s*,?\s*(?:e|and)\s+", re.IGNORECASE)
+_EXPLICIT_CLICK = re.compile(rf"(?:{_CLICK})\s+(?:em|no|na|on)\s+", re.IGNORECASE)
 _PATTERNS = (
     ("select", re.compile(rf"(?:{_SELECT})\s+{_ART}(?P<t>.+?)(?:\s+(?:em|no|na|in|from)\s+(?:(?:a|the|lista|list)\s+)*(?P<scope>.+))?", re.IGNORECASE)),
     ("open", re.compile(rf"(?:{_OPEN})\s+(?:(?:o|a|the|aplicativo|app)\s+)*(?P<t>.+)", re.IGNORECASE)),
@@ -47,6 +49,7 @@ _PATTERNS = (
 _PAIR = re.compile(rf"{_FIELD}(?P<t>.+?)\s+(?:com|with|to|como)\s+(?P<v>.+)", re.IGNORECASE)
 _PAIR_SPLIT = re.compile(r"(\s*,\s*(?:e\s+|and\s+)?|\s+(?:e|and)\s+)")
 _QUOTED = re.compile(r'"([^"]*)"|“([^”]*)”|\'([^\']*)\'')
+_QUOTED_SLOT = re.compile(r"\x00(\d+)\x00")
 _NEED = {"click": "invoke", "write": "set_value", "fill": "set_value", "on": "toggle", "off": "toggle"}
 _MODIFIERS = {"control": "ctrl", "controle": "ctrl", "ctrl": "ctrl", "shift": "shift",
               "alt": "alt", "win": "win", "meta": "win", "cmd": "win"}
@@ -152,7 +155,7 @@ class RuleLayer:
         confidence = 1.0
 
         def restore(fragment: str) -> str:
-            return re.sub(r"\x00(\d+)\x00", lambda m: quoted[int(m[1])], fragment)
+            return _QUOTED_SLOT.sub(lambda m: quoted[int(m[1])], fragment)
 
         def value(fragment: str) -> str:
             key = f"v{len(env) + 1}"
@@ -192,7 +195,13 @@ class RuleLayer:
             literal = quote(env[hole.strip("{}")])
             return quote(restore(fragment)).replace(literal, hole, 1)
 
-        for clause in filter(None, _SPLIT.split(text)):
+        clauses = _SPLIT.split(text)
+        for index in range(0, len(clauses), 2):
+            clause = clauses[index]
+            if not clause:
+                continue
+            ambiguous_boundary = (index + 2 < len(clauses) and _BARE_CONJUNCTION.fullmatch(clauses[index + 1])
+                                  and not _EXPLICIT_CLICK.match(clauses[index + 2]))
             plain = clause.rstrip(".!")
             kind, match = next(((k, m) for k, p in _PATTERNS
                                 if (m := p.fullmatch(clause) or
@@ -262,11 +271,15 @@ class RuleLayer:
                 steps.append(Step("invoke", selector, intent=intent))
                 continue
             if kind == "type":
+                if ambiguous_boundary and not _QUOTED_SLOT.fullmatch(match["v"].strip()):
+                    return None
                 hole = value(match["v"])
                 steps.append(Step("type", text=hole, intent=with_hole(clause, hole)))
                 continue
             pairs = [(match["t"], match.groupdict().get("v"))] if kind != "fill" else self._pairs(match["pairs"])
             if not pairs:
+                return None
+            if kind == "fill" and ambiguous_boundary and not _QUOTED_SLOT.fullmatch(pairs[-1][1].strip()):
                 return None
             for query, raw in pairs:
                 op = {"click": "invoke", "on": "toggle", "off": "toggle"}.get(kind, "set")

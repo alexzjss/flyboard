@@ -104,6 +104,21 @@ def test_offscreen_exact_label_blocks_visible_partial_match():
     assert resolve(proposal.program.steps[0].selector, visible, {}) == [exact]
 
 
+def test_bare_conjunction_cannot_truncate_a_value_and_launch_an_app():
+    screen = corpus_graph(False)
+    layer = RuleLayer()
+    assert layer.propose(Request("fill Name with Design and Open Source"), screen) is None
+    assert layer.propose(Request("type Design and Open Source"), screen) is None
+
+    literal = layer.propose(Request('fill Name with "Design and Open Source"'), screen)
+    assert literal.env == {"v1": "Design and Open Source"}
+    assert [step.op for step in literal.program.steps] == ["set"]
+    for command in ('fill Name with Design and then open Source', 'fill Name with "Design" and open Source'):
+        explicit = layer.propose(Request(command), screen)
+        assert explicit.env == {"v1": "Design"}
+        assert [step.op for step in explicit.program.steps] == ["set", "open"]
+
+
 class Desk:
     def __init__(self, *nodes):
         self.show(*nodes)
