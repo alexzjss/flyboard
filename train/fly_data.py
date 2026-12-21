@@ -18,6 +18,8 @@ from flyboard.executor import Interpreter
 from flyboard.models.prompts import data, policy_prompt, policy_tree, slots_for
 from flyboard.platform.browser import BrowserPlatform
 from train.fly_l8_data import FORM_MODES, form, visual_scene
+from train.fly_l10_data import L10_MODES
+from train.fly_l10_data import form as l10_form
 
 UNICODE = ('Coração “aspas” — 東京 😀', 'Cafe\u0301 {rótulo} \\x\n  São Paulo ', 'João: "Bonjour" — مرحبا')
 MODES = ("direct", "literal", "submit", "trajectory", "functional", "absent", "ground", "compose")
@@ -130,12 +132,13 @@ def make_row(platform, rng, split, mode, lang, surface, directory, name, *, l7=F
         return visual_scene(rng, lang, name, directory, platform, absent=absent, embedded=True)
     if mode == "visual_scene":
         return visual_scene(rng, lang, name, directory, platform)
-    if mode in FORM_MODES:
-        html, request, steps, goal = form(rng, mode, lang, _l7_literal)
+    if mode in FORM_MODES or mode in L10_MODES:
+        html, request, steps, goal = (l10_form(rng, mode, _l7_literal) if mode in L10_MODES else
+                                      form(rng, mode, lang, _l7_literal))
         page.set_content(html)
         graph = platform.snapshot()
         ids = {node.automation_id: node.id for node in graph}
-        program = "\n".join(f"{op} @{ids[field]}" + (
+        program = "\n".join((f"{op} @{ids[field]}" if field else op) + (
             f" = {arg}" if op == "set" else f" {arg}" if arg else "") for op, field, arg in steps) or "-- abstain"
         row = policy_row(graph, request, program, goal)
         return verified_policy(platform, row, html, name)
@@ -218,7 +221,8 @@ def generate(directory: Path, *, count: int, calibration_count: int, test_count:
             if count_ == 0:
                 continue
             profile = curriculum if split == "train" or curriculum == "l2v1" else "standard"
-            modes = {"l7": L7_TRAIN_MODES, "l8": L8_TRAIN_MODES, "l2v1": VISUAL_MODES}.get(profile, MODES)
+            modes = {"l7": L7_TRAIN_MODES, "l8": L8_TRAIN_MODES,
+                     "l2v1": VISUAL_MODES, "l10": L10_MODES}.get(profile, MODES)
             rng = random.Random(seed + offset)
             with (directory / f"{split}.jsonl").open("w", encoding="utf-8") as stream:
                 for i in range(count_):
@@ -240,7 +244,7 @@ def generate(directory: Path, *, count: int, calibration_count: int, test_count:
                         page.set_viewport_size({"width": width, "height": height})
                     name = f"{split}-{i:05}"
                     mode = modes[j % len(modes)]
-                    lang = ("pt", "en")[(j + j // len(modes)) % 2]
+                    lang = "pt" if profile == "l10" else ("pt", "en")[(j + j // len(modes)) % 2]
                     row = make_row(BrowserPlatform(page), rng, "train" if split == "train" else "test",
                                    mode, lang, rng.choice(list(SURFACES)), directory, name,
                                    l7=profile != "standard", absent=rng.randrange(5) == 0 if visual else None)
@@ -259,7 +263,7 @@ def main():
     parser.add_argument("--test-count", type=int, default=320)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--browser-path")
-    parser.add_argument("--curriculum", choices=("standard", "l7", "l8", "l9", "l2v1"), default="standard")
+    parser.add_argument("--curriculum", choices=("standard", "l7", "l8", "l9", "l2v1", "l10"), default="standard")
     args = parser.parse_args()
     generate(args.output, count=args.count, calibration_count=args.calibration_count,
              test_count=args.test_count, seed=args.seed, browser_path=args.browser_path, curriculum=args.curriculum)

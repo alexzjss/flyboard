@@ -42,6 +42,15 @@ _PLACE_FIELD = re.compile(r'^\s*(?:,\s*)?(?:e\s+)?em\s+(?!seguida\b)[^"“«\n]+
 _PLACE_CONTROL = re.compile(r'\b(?:clique|click|acione|marque|desmarque)\b', re.IGNORECASE)
 _PLACE_VALUE = re.compile(r'\bem\s+[^"“«\n]+?\s+coloque\s*$', re.IGNORECASE)
 _DECLARATIVE_VALUE = re.compile(r'^\s*(?:o|a)\s+[^"“«\n]+?\s+é\s*$', re.IGNORECASE)
+_FIELD = r"[\w-]+(?: +[\w-]+)*"
+_BARE_VALUE = r"[^\s,;!\"“”«»]+(?: +[^\s,;!\"“”«»]+)*?"
+_BARE = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    rf"preencha +{_FIELD} +com +(?P<value>{_BARE_VALUE})",
+    rf"digite +(?P<value>{_BARE_VALUE}) +no +campo +{_FIELD}",
+))
+_COMPACT_FIELD = re.compile(rf"\s*(?:,\s*)?{_FIELD}:\s*", re.IGNORECASE)
+_VALUE_DESTINATION = re.compile(rf"\s+(?:em|no|na)\s+{_FIELD}\s+e\s+", re.IGNORECASE)
+_POSITIONAL_FORM = re.compile(r"\s*preencha\s+o\s+formulário\s+com\s*", re.IGNORECASE)
 
 
 def slots_for(request: str) -> tuple[str, dict[str, str]]:
@@ -55,14 +64,28 @@ def slots_for(request: str) -> tuple[str, dict[str, str]]:
 
     parts = []
     end = 0
+    if not _QUOTED.search(request):
+        for pattern in _BARE:
+            if match := pattern.fullmatch(request):
+                start, stop = match.span("value")
+                return request[:start] + slot(match["value"]) + request[stop:], slots
     place_value = False
+    value_first = positional = compact = False
     for match in _LITERAL.finditer(request):
         prefix = request[end:match.start()]
         parts.append(prefix)
         end = match.end()
         if match["quoted"]:
+            if not slots:
+                positional = bool(_POSITIONAL_FORM.fullmatch(prefix))
+                compact = bool(_COMPACT_FIELD.fullmatch(prefix) and not _VALUE_PREFIX.search(prefix))
+                value_first = bool(re.fullmatch(r"\s*coloque\s+", prefix, re.IGNORECASE))
             is_value = (_VALUE_PREFIX.search(prefix)
                         or (place_value and _PLACE_FIELD.fullmatch(prefix) and not _PLACE_CONTROL.search(prefix))
+                        or (compact and _COMPACT_FIELD.fullmatch(prefix))
+                        or (positional and re.fullmatch(r"\s+e\s+", prefix, re.IGNORECASE))
+                        or (value_first and _VALUE_DESTINATION.fullmatch(prefix)
+                            and re.match(rf"\s+(?:em|no|na)\s+{_FIELD}", request[end:], re.IGNORECASE))
                         or (not slots and _DECLARATIVE_VALUE.search(prefix)))
             place_value = bool(_PLACE_VALUE.search(prefix) or (place_value and is_value))
             parts.append(slot(match[0][1:-1]) if is_value else match[0])

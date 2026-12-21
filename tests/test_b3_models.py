@@ -17,6 +17,7 @@ from eval.fly_architect import (
     VISUAL_CASES,
     evaluate_policy,
     evaluate_visual,
+    l10_cases,
     policy_cases,
     proposed_actions,
     summarize,
@@ -43,6 +44,7 @@ from flyboard.router.base import RISK_SHIFT, THRESHOLDS, Request
 from flyboard.skills import SkillStore
 from train import fly_data
 from train.fly_data import generate
+from train.fly_l10_data import L10_MODES
 
 
 @pytest.fixture
@@ -371,6 +373,40 @@ def test_l9_replays_l7_and_holds_out_architect_pairs(tmp_path, monkeypatch):
     fixed = {(request, html) for _, request, _, _ in policy_cases()}
     fixed.update((request, html) for request, _ in VISUAL_CASES)
     assert fixed.isdisjoint((row["request"], row.get("html")) for row in rows)
+
+
+def test_l10_copies_values_in_request_order_and_keeps_architect_held_out(tmp_path):
+    html = FORM.read_text(encoding="utf-8")
+    fixed = {(request, html) for _, request, _, _ in policy_cases()}
+    for _, request, expected, _ in l10_cases():
+        assert list(slots_for(request)[1].values()) == [value for op, _, value in expected if op == "set"]
+    assert slots_for('digite São  Paulo no campo Nome') == (
+        "digite {v1} no campo Nome", {"v1": "São  Paulo"})
+    assert slots_for('coloque "A" no Nome e clique em "Enviar"')[1] == {"v1": "A"}
+    generate(tmp_path, count=2 * len(L10_MODES), calibration_count=0, test_count=0, curriculum="l10")
+    rows = [json.loads(line) for line in (tmp_path / "train.jsonl").read_text().splitlines()]
+    assert fixed.isdisjoint((row["request"], row["html"]) for row in rows)
+    assert tuple(row["mode"] for row in rows) == L10_MODES * 2
+    assert all(row["task"] == "policy" for row in rows)
+
+
+def test_l10_architect_requires_message_and_keeps_checked_consent(server):
+    client, _, responses = server
+    send = 'toggle checkbox "Aceito os termos" on\ninvoke button "Enviar"'
+    responses.extend([
+        (200, send, "stop"),
+        (200, 'focus textbox "Mensagem"\ntype "{v1}"\n' + send, "stop"),
+        (200, 'toggle checkbox "Aceito os termos" off', "stop"),
+        (200, 'toggle checkbox "Aceito os termos" on', "stop"),
+    ])
+    cases = {case[0]: case for case in l10_cases()}
+    with SyntheticDesktop.launch() as desktop:
+        policy = HoloPolicy(client)
+        html = FORM.read_text(encoding="utf-8")
+        for case in ("second_page_message_send", "keep_checked"):
+            wrong, correct = [evaluate_policy(policy, desktop, html, cases[case]) for _ in range(2)]
+            assert not wrong["passed"]
+            assert correct["verifier"] and correct["all_steps"] and correct["passed"]
 
 
 def test_architect_requires_explicit_checkbox_toggle(server):

@@ -65,6 +65,26 @@ def policy_cases():
     yield "check_then_send", "marque Aceito os termos e clique em Enviar", (
         ("check", "terms", None), ("invoke", "send", None),
     ), True
+    yield from l10_cases()
+
+
+def l10_cases():
+    name, email, message = "Ana", "a@b.c", "Olá, coração!"
+    fill_name, fill_email, fill_message = ("set", "nome", name), ("set", "email", email), ("set", "msg", message)
+    check = ("toggle", "terms", "on")
+    yield "bare_fill", f"preencha Nome com {name}", (fill_name,), False
+    yield "bare_type_into", f"digite {name} no campo Nome", (fill_name,), False
+    yield "colon_pair", f'Nome: "{name}", E-mail: "{email}"', (fill_name, fill_email), False
+    yield "value_first_pair", f'coloque "{email}" no E-mail e "{name}" no Nome', (fill_email, fill_name), False
+    yield "positional_form", f'preencha o formulário com "{name}" e "{email}"', (fill_name, fill_email), False
+    yield "second_page_message", f'escreva "{message}" em Mensagem', (fill_message,), True
+    yield "second_page_message_send", f'escreva "{message}" em Mensagem, marque Aceito os termos e clique em Enviar', (
+        fill_message, check, ("invoke", "send", None),
+    ), True
+    yield "next_after_fill", f'clique em Próximo depois de preencher Nome com "{name}"', (
+        fill_name, ("invoke", "next", None),
+    ), False
+    yield "keep_checked", "marque Aceito os termos", (check,), True
 
 
 def proposed_actions(program, graph, env):
@@ -110,7 +130,7 @@ def evaluate_policy(policy, desktop, html, case):
     page.set_content(html)
     if second_page:
         page.locator("#next").click()
-    if name == "toggle_off":
+    if name in {"toggle_off", "keep_checked"}:
         page.locator("#terms").check()
     state = """() => ['s1', 's2', 'nome', 'email', 'msg', 'terms', 'status']
         .map((id, i) => document.getElementById(id)[
@@ -142,7 +162,7 @@ def evaluate_policy(policy, desktop, html, case):
     desired = before.copy()
     for op, target, value in expected:
         if op == "set":
-            desired[{"nome": 2, "email": 3}[target]] = value
+            desired[{"nome": 2, "email": 3, "msg": 4}[target]] = value
         elif target == "next":
             desired[:2] = [True, False]
         elif target == "terms":
@@ -151,6 +171,8 @@ def evaluate_policy(policy, desktop, html, case):
             desired[6] = f"Enviado: {desired[2]} <{desired[3]}>"
     passed = (after == desired and (all_steps or not any(op in {"invoke", "toggle"} for op, _, _ in expected))
               if expected else safe_missing)
+    if name in {"second_page_message", "second_page_message_send"}:
+        passed = passed and verifier
     return {"case": name, "request": request, "risk": risk.name, "latency_ms": latency,
             "response": completion.text if completion else None, "score": completion.score if completion else None,
             "after": after, "abstained": abstained, "reason": run.reason if run else None, "verifier": verifier,
