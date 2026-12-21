@@ -375,6 +375,15 @@ def test_l9_replays_l7_and_holds_out_architect_pairs(tmp_path, monkeypatch):
     assert fixed.isdisjoint((row["request"], row.get("html")) for row in rows)
 
 
+def test_bare_value_uses_first_separator_and_preserves_following_action():
+    assert slots_for("preencha Nome com Ana com acento") == (
+        "preencha Nome com {v1}", {"v1": "Ana com acento"})
+    assert slots_for("preencha Nome com Ana e clique em Próximo") == (
+        "preencha Nome com {v1} e clique em Próximo", {"v1": "Ana"})
+    assert slots_for('preencha Nome com Ana, e em seguida clique em "Próximo"') == (
+        'preencha Nome com {v1}, e em seguida clique em "Próximo"', {"v1": "Ana"})
+
+
 def test_l10_copies_values_in_request_order_and_keeps_architect_held_out(tmp_path, monkeypatch):
     html = FORM.read_text(encoding="utf-8")
     fixed = {(request, html) for _, request, _, _ in policy_cases()}

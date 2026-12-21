@@ -9,7 +9,7 @@ from PIL import Image, UnidentifiedImageError
 
 from flyboard.core.graph import UIGraph, norm
 from flyboard.perception import serialize
-from flyboard.router.rules import similarity
+from flyboard.router.rules import _CLICK, _OFF, _ON, similarity
 
 MAX_IMAGE_EDGE = 640
 MAX_SLOTS = 8
@@ -44,9 +44,10 @@ _PLACE_VALUE = re.compile(r'\bem\s+[^"“«\n]+?\s+coloque\s*$', re.IGNORECASE)
 _DECLARATIVE_VALUE = re.compile(r'^\s*(?:o|a)\s+[^"“«\n]+?\s+é\s*$', re.IGNORECASE)
 _FIELD = r"[\w-]+(?: +[\w-]+)*"
 _BARE_VALUE = r"[^\s,;!\"“”«»]+(?: +[^\s,;!\"“”«»]+)*?"
+_ACTION_TAIL = rf"(?:(?:[,;]\s*| +)(?:(?:e(?: em seguida)?|depois) +)?(?:{_CLICK}|{_ON}|{_OFF})\b.*)?"
 _BARE = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    rf"preencha +{_FIELD} +com +(?P<value>{_BARE_VALUE})",
-    rf"digite +(?P<value>{_BARE_VALUE}) +no +campo +{_FIELD}",
+    rf"preencha +{_FIELD}? +com +(?P<value>{_BARE_VALUE}){_ACTION_TAIL}",
+    rf"digite +(?P<value>{_BARE_VALUE}) +no +campo +{_FIELD}?{_ACTION_TAIL}",
 ))
 _COMPACT_FIELD = re.compile(rf"\s*(?:,\s*)?{_FIELD}:\s*", re.IGNORECASE)
 _VALUE_DESTINATION = re.compile(rf"\s+(?:em|no|na)\s+{_FIELD}\s+e\s+", re.IGNORECASE)
@@ -64,14 +65,14 @@ def slots_for(request: str) -> tuple[str, dict[str, str]]:
 
     parts = []
     end = 0
-    if not _QUOTED.search(request):
-        for pattern in _BARE:
-            if match := pattern.fullmatch(request):
-                start, stop = match.span("value")
-                return request[:start] + slot(match["value"]) + request[stop:], slots
+    for pattern in _BARE:
+        if match := pattern.fullmatch(request):
+            start, end = match.span("value")
+            parts.append(request[:start] + slot(match["value"]))
+            break
     place_value = False
     value_first = positional = compact = False
-    for match in _LITERAL.finditer(request):
+    for match in _LITERAL.finditer(request, end):
         prefix = request[end:match.start()]
         parts.append(prefix)
         end = match.end()
