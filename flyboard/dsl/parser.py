@@ -124,7 +124,7 @@ class _Line:
 
 
 def _lines(text: str):
-    for number, raw in enumerate(text.splitlines(), 1):
+    for number, raw in enumerate(text.split("\n"), 1):  # not splitlines(): U+2028 may sit inside a string
         line = _Line(raw, number)
         if line.tokens and line.tokens[0][0] != "intent":
             yield line
