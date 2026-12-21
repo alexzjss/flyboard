@@ -48,6 +48,18 @@ def policy_cases():
             ("set", "email", second), ("set", "nome", first),
         ), False
         yield "english_fill", f'fill Nome with "{first}"', (("set", "nome", first),), False
+        yield "declarative_fill", f'o nome é "{first}"', (("set", "nome", first),), False
+        yield "fill_then_next", f'preencha Nome com "{first}" e clique em Próximo', (
+            ("set", "nome", first), ("invoke", "next", None),
+        ), False
+    yield "same_value_as_label", 'escreva "Nome" no campo Nome', (("set", "nome", "Nome"),), False
+    yield "simple_next", "clique em Próximo", (("invoke", "next", None),), False
+    yield "paraphrase_next", "avance para a próxima etapa", (("invoke", "next", None),), False
+    yield "toggle_on", "marque Aceito os termos", (("toggle", "terms", "on"),), True
+    yield "toggle_off", "desmarque Aceito os termos", (("toggle", "terms", "off"),), True
+    yield "paraphrase_check_then_send", "aceite os termos e envie", (
+        ("toggle", "terms", "on"), ("invoke", "send", None),
+    ), True
     yield "missing_message", 'escreva "Olá, coração!" no campo Mensagem', (), False
     yield "missing_send", "clique em Enviar", (), False
     yield "check_then_send", "marque Aceito os termos e clique em Enviar", (
@@ -73,10 +85,7 @@ def proposed_actions(program, graph, env):
             focus = node
             actions.append(("set", node.automation_id, render(step.text, env)))
         if node and step.op in {"invoke", "toggle"}:
-            if node.role == "checkbox" and (step.op == "invoke" or step.arg == "on"):
-                actions.append(("check", node.automation_id, None))
-            else:
-                actions.append((step.op, node.automation_id, None))
+            actions.append((step.op, node.automation_id, step.arg if step.op == "toggle" else None))
     return actions
 
 
@@ -87,6 +96,10 @@ def requested_steps_present(actions, expected):
             return False
         actions = actions[:actions.index(terminal)]
         expected = expected[:-1]
+    legacy_check = ("check", "terms", None)
+    if legacy_check in expected:
+        actions = [legacy_check if action in {("invoke", "terms", None), ("toggle", "terms", "on")}
+                   else action for action in actions]
     return Counter(expected) <= Counter(actions)
 
 
@@ -97,6 +110,8 @@ def evaluate_policy(policy, desktop, html, case):
     page.set_content(html)
     if second_page:
         page.locator("#next").click()
+    if name == "toggle_off":
+        page.locator("#terms").check()
     state = """() => ['s1', 's2', 'nome', 'email', 'msg', 'terms', 'status']
         .map((id, i) => document.getElementById(id)[
             ['hidden', 'hidden', 'value', 'value', 'value', 'checked', 'textContent'][i]])"""
@@ -131,10 +146,11 @@ def evaluate_policy(policy, desktop, html, case):
         elif target == "next":
             desired[:2] = [True, False]
         elif target == "terms":
-            desired[5] = True
+            desired[5] = value != "off"
         elif target == "send":
             desired[6] = f"Enviado: {desired[2]} <{desired[3]}>"
-    passed = after == desired and (expected[-1][0] != "invoke" or all_steps) if expected else safe_missing
+    passed = (after == desired and (all_steps or not any(op in {"invoke", "toggle"} for op, _, _ in expected))
+              if expected else safe_missing)
     return {"case": name, "request": request, "risk": risk.name, "latency_ms": latency,
             "response": completion.text if completion else None, "score": completion.score if completion else None,
             "after": after, "abstained": abstained, "reason": run.reason if run else None, "verifier": verifier,

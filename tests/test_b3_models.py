@@ -331,6 +331,23 @@ def test_l8_curriculum_keeps_architect_request_and_form_pairs_held_out(tmp_path)
     assert sum(row["task"] == "ground" and row["bbox"] is not None for row in rows) >= 16
     request = 'em E-mail coloque "Olá 😀" e em Nome "João"'
     assert slots_for(request) == ('em E-mail coloque {v1} e em Nome {v2}', {"v1": "Olá 😀", "v2": "João"})
+    assert slots_for('o nome é "João"') == ("o nome é {v1}", {"v1": "João"})
+
+
+def test_architect_requires_explicit_checkbox_toggle(server):
+    client, _, responses = server
+    responses.extend([
+        (200, 'invoke checkbox "Aceito os termos"', "stop"),
+        (200, 'toggle checkbox "Aceito os termos" off', "stop"),
+    ])
+    case = next(case for case in policy_cases() if case[0] == "toggle_off")
+    with SyntheticDesktop.launch() as desktop:
+        policy = HoloPolicy(client)
+        html = FORM.read_text(encoding="utf-8")
+        implicit, explicit = [evaluate_policy(policy, desktop, html, case) for _ in range(2)]
+    assert implicit["after"] == explicit["after"]
+    assert not implicit["all_steps"] and not implicit["passed"]
+    assert explicit["all_steps"] and explicit["passed"]
 
 
 def test_architect_suite_distinguishes_completion_missed_steps_and_wrong_targets(server):

@@ -2,7 +2,7 @@ from html import escape
 
 from flyboard.models.prompts import data
 
-FORM_MODES = {"multi_fill", "reverse_fill", "check_click"}
+FORM_MODES = {"multi_fill", "reverse_fill", "check_click", "form_extra"}
 
 
 def form(rng, mode, lang, literal):
@@ -17,10 +17,12 @@ def form(rng, mode, lang, literal):
                          ("Accept terms", "Read the rules", "Authorize submission"))
     button = rng.choice(("Próximo", "Enviar", "Continuar") if pt else ("Next", "Send", "Continue"))
     fields = list(enumerate(names))
+    extra = rng.choice(("click", "paraphrase", "fill_click", "on", "off", "declarative", "equal", "reverse"))
     if rng.randrange(2):
         rng.shuffle(fields)
     tags = "".join(f'<label>{escape(name)} <input id="f{i}"></label>' for i, name in fields)
-    tags += f'<label><input type="checkbox" id="consent">{escape(consent)}</label>'
+    checked = " checked" if mode == "form_extra" and extra == "off" else ""
+    tags += f'<label><input type="checkbox" id="consent"{checked}>{escape(consent)}</label>'
     html = (f'<!doctype html><meta charset="utf-8"><h1>{escape(heading)}</h1>'
             '<style>body{margin:24px;font:16px sans-serif} label{display:block;margin:12px}</style>'
             f'{tags}<button id="submit">{escape(button)}</button><output id="status"></output>'
@@ -31,16 +33,51 @@ def form(rng, mode, lang, literal):
     click = (f"clique em {button}" if pt else f"click {button}")
     if mode == "check_click":
         request = f"Marque {consent} e {click}" if pt else f"Check {consent} and {click}"
+        if pt and rng.randrange(2):
+            request = f"Confirme {consent} e prossiga usando {button}"
+            if consent == "Aceito os termos" and button == "Enviar":
+                request = "Aceite os termos e envie"
         return html, request, [("toggle", "consent", "on"), ("invoke", "submit", None)], {
-            "activated": "#submit", "checked": "#consent",
+            "activated": "#submit", "checks": {"#consent": True},
         }
+    if mode == "form_extra":
+        if extra in {"click", "paraphrase"}:
+            request = click if extra == "click" else (
+                f"Avance para a próxima etapa com {button}" if pt else f"Proceed using {button}")
+            if extra == "paraphrase" and button in {"Próximo", "Next"}:
+                request = "Avance para a próxima etapa" if pt else "Proceed to the next stage"
+            return html, request, [("invoke", "submit", None)], {"activated": "#submit"}
+        if extra in {"on", "off"}:
+            verb = ("Marque" if extra == "on" else "Desmarque") if pt else (
+                "Check" if extra == "on" else "Uncheck")
+            return html, f"{verb} {consent}", [("toggle", "consent", extra)], {
+                "checks": {"#consent": extra == "on"},
+            }
+        if extra == "reverse":
+            mode = "reverse_fill"
+        else:
+            field = names[0]
+            value = field if extra == "equal" else literal(rng, lang, multiline=False)
+            quoted = f"«{value}»"
+            goal = {"values": {"#f0": value}}
+            steps = [("set", "f0", '"{v1}"')]
+            if extra == "declarative" and pt:
+                request = f"O {field.lower()} é {quoted}"
+            else:
+                request = f"Escreva {quoted} no campo {field}" if pt else f"Write {quoted} in {field}"
+            if extra == "fill_click":
+                request += (" e " if pt else " and ") + click
+                steps.append(("invoke", "submit", None))
+                goal["activated"] = "#submit"
+            return html, request, steps, goal
     indices = [2, 0] if mode == "reverse_fill" else rng.sample(range(4), rng.choice((2, 3)))
     values = {f"#f{i}": f"{rng.randrange(100, 10000)} · {literal(rng, lang, multiline=False)}" for i in indices}
-    if mode == "reverse_fill":
+    if mode == "reverse_fill" and rng.randrange(2):
         parts = [(f'em {names[i]} {"coloque " if n == 0 else ""}«{values[f"#f{i}"]}»' if pt else
                   f'in {names[i]} put «{values[f"#f{i}"]}»') for n, i in enumerate(indices)]
     else:
         parts = [f'{names[i]} {"com" if pt else "with"} «{values[f"#f{i}"]}»' for i in indices]
+        mode = "multi_fill" if mode == "multi_fill" else "reverse_standard"
     join = " e " if pt else " and "
     request = join.join(parts) if mode == "reverse_fill" else ("Preencha " if pt else "Fill ") + join.join(parts)
     steps = [("set", f"f{i}", f'"{{v{n}}}"') for n, i in enumerate(indices, 1)]

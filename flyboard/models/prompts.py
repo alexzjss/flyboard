@@ -40,6 +40,7 @@ _VALUE_PREFIX = re.compile(
 )
 _PLACE_FIELD = re.compile(r'(?:^|\be\s+)em\s+[^"“«\n]+?\s*$', re.IGNORECASE)
 _PLACE_VALUE = re.compile(r'\bem\s+[^"“«\n]+?\s+coloque\s*$', re.IGNORECASE)
+_DECLARATIVE_VALUE = re.compile(r'^\s*(?:o|a)\s+[^"“«\n]+?\s+é\s*$', re.IGNORECASE)
 
 
 def slots_for(request: str) -> tuple[str, dict[str, str]]:
@@ -59,7 +60,8 @@ def slots_for(request: str) -> tuple[str, dict[str, str]]:
         parts.append(prefix)
         end = match.end()
         if match["quoted"]:
-            is_value = _VALUE_PREFIX.search(prefix) or (place_value and _PLACE_FIELD.search(prefix))
+            is_value = (_VALUE_PREFIX.search(prefix) or (place_value and _PLACE_FIELD.search(prefix))
+                        or (not slots and _DECLARATIVE_VALUE.search(prefix)))
             place_value = bool(_PLACE_VALUE.search(prefix) or (place_value and is_value))
             parts.append(slot(match[0][1:-1]) if is_value else match[0])
         else:

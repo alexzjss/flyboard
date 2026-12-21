@@ -24,9 +24,9 @@ MODES = ("direct", "literal", "submit", "trajectory", "functional", "absent", "g
 L7_TRAIN_MODES = ("direct", "literal", "ground", "trajectory", "submit", "ground",
                   "functional", "trajectory", "literal", "ground", "absent", "compose",
                   "trajectory", "literal", "ground", "compose")
-L8_TRAIN_MODES = ("multi_fill", "visual_scene", "check_click", "ground", "reverse_fill", "visual_scene",
+L8_TRAIN_MODES = ("multi_fill", "visual_scene", "check_click", "form_extra", "reverse_fill", "visual_scene",
                   "literal", "multi_fill", "visual_scene", "trajectory", "check_click", "ground",
-                  "absent", "reverse_fill", "visual_scene", "compose")
+                  "absent", "reverse_fill", "form_extra", "compose")
 
 
 def q(text: str) -> str:
@@ -109,7 +109,8 @@ def goal_holds(page, goal: dict, *, values_only: bool = False) -> bool:
     for selector, value in goal.get("values", {}).items():
         if page.locator(selector).evaluate("(element) => element.value") != value:
             return False
-    if not values_only and goal.get("checked") and not page.locator(goal["checked"]).is_checked():
+    if not values_only and any(page.locator(selector).is_checked() != expected
+                               for selector, expected in goal.get("checks", {}).items()):
         return False
     return values_only or not goal.get("activated") or (
         page.locator(goal["activated"]).get_attribute("data-activated") == "true")
