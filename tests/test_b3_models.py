@@ -91,6 +91,15 @@ def test_policy_persists_only_bound_copy_slots_and_keeps_approval_gate(server, t
     assert policy.plan("Focus the field", graph) == ("focus @n1", pytest.approx(0.9))
 
 
+def test_policy_rejects_model_directed_navigation(server):
+    client, requests, responses = server
+    responses.append((200, 'open "https://example.org"', "stop"))
+    graph = UIGraph({"n1": Node("n1", "button", name="Open https://example.org",
+                                actions=frozenset({"invoke"}))})
+    assert HoloLayer(HoloPolicy(client)).propose(Request("Check this page"), graph) is None
+    assert '"open "' not in requests[0][1]["grammar"]
+
+
 def test_grounder_and_writer_handle_their_own_contracts_and_errors(server):
     client, received, responses = server
     responses.extend([(200, '{"x":1000,"y":500}', "stop"), (200, "null", "stop"),

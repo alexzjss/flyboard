@@ -123,7 +123,7 @@ def _bound(program: Program, slots: dict[str, str]) -> dict[str, str] | None:
         return text
 
     for step in program.steps:
-        if step.op == "confirm":
+        if step.op in {"confirm", "open"}:
             return None
         if step.op in {"set", "type"} and step.text not in {f"{{{name}}}" for name in slots}:
             return None

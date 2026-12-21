@@ -25,7 +25,7 @@ def fly_grammar(refs: Iterable[str], slots: Iterable[str]) -> str:
     # Python splitlines() treats these Unicode characters as line endings even inside quotes.
     return rf'''root ::= "-- abstain" | step ("\n" step){{0,3}} "\n"?
 step ::= (action post? | "wait" post) (" within " [1-9] [0-9]{{0,3}} "ms")?
-action ::= ("invoke " | "focus ") selector | "toggle " selector (" on" | " off") | "scroll " selector (" up" | " down") | ("key " | "open ") string{edits}
+action ::= ("invoke " | "focus ") selector | "toggle " selector (" on" | " off") | "scroll " selector (" up" | " down") | "key " string{edits}
 selector ::= {ref}"focused" | "visual " string | role (" " string)? (" id " string)? (" in " selector)?
 role ::= {alternatives(sorted(ROLES | {"any"}))}
 post ::= " => " condition (" and " condition)*
