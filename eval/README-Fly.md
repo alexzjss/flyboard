@@ -28,11 +28,13 @@ com as coordenadas em 0–1000 e converte o resultado para pixels do grafo.
 
 ## Treino e GGUF
 
-Para reproduzir a L7, rode `python -m train.fly_l7_kaggle` a partir do repo num
-notebook privado do Kaggle com T4 e Internet. O runner remove o `torchao`, treina
-em FP32 com o currículo `l7` e exporta Q4_K_M, Q5_K_M e projetor F16 para
+Para reproduzir a L8, rode `python -m train.fly_l7_kaggle --curriculum l8` a partir
+do repo num notebook privado do Kaggle com T4 e Internet. A L8 treina com formulários
+variados de preenchimento e consentimento e com cenas visuais de múltiplos alvos.
+O runner remove o `torchao`, treina em FP32 e exporta Q4_K_M, Q5_K_M e projetor F16 para
 `/kaggle/working`. Para retomar só a exportação, use `--resume-export DIRETÓRIO`
 com o adaptador, `fly-run.json` e `fly-training.jsonl` do treino concluído.
+Sem `--curriculum`, o runner mantém a receita L7.
 
 ### Fluxo manual
 
