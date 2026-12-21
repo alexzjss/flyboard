@@ -270,6 +270,10 @@ Camadas em ordem de custo; a primeira que propõe com confiança suficiente venc
 `ModelLayer` só aceita a proposta se toda lacuna usada tiver valor e esse valor for cópia de um
 trecho literal do pedido, sem decodificar escapes (a skill aprendida repete o mesmo trecho cru).
 Um modelo não consegue, por construção, escolher o texto que será digitado.
+`ModelLayer(model, named_targets=True)` aplica a mesma ideia aos alvos: cada alvo tem de ser um
+controle cujo nome aparece no pedido (fora dos valores das lacunas). É uma trava para checkpoints
+cujas escolhas confiantes ainda erram; desligada por padrão porque tira da L2 a paráfrase
+("envie" → botão "Enviar"), que passa a cair em L4.
 
 **Confiança** é uma estimativa de P(verificador passa), não um logit. Aceita-se quando
 `confidence >= threshold[layer] + risk_shift[risk]`:

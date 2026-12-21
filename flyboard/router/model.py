@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Protocol
 
-from flyboard.core.graph import UIGraph
+from flyboard.core.graph import UIGraph, norm
 from flyboard.dsl import FlySyntaxError, Program, Selector, Step, holes, loads_program, rewrite
 from flyboard.router.base import Proposal, Request
 from flyboard.router.rules import _PATTERNS
@@ -20,11 +20,22 @@ class PolicyModel(Protocol):
         ...
 
 
+def _named(selector: Selector, graph: UIGraph, spoken: str) -> bool:
+    """The user said the target's name. A model picks among named targets; it does not guess one."""
+    if selector.kind == "focused":
+        return True
+    node = graph.get(selector.ref) if selector.kind == "ref" else None
+    name = norm((node.name if node else selector.name) or "")
+    return bool(name) and "{" not in name and name in spoken
+
+
 class ModelLayer:
     name = "L2"
 
-    def __init__(self, model: PolicyModel) -> None:
-        self.model = model
+    def __init__(self, model: PolicyModel, named_targets: bool = False) -> None:
+        """`named_targets`: accept only targets whose name the request says (no paraphrase), for a
+        checkpoint whose confident picks are not yet trustworthy."""
+        self.model, self.named_targets = model, named_targets
 
     def propose(self, request: Request, graph: UIGraph) -> Proposal | None:
         answer = self.model.plan(request.text, graph)
@@ -40,6 +51,11 @@ class ModelLayer:
         for step in program.steps:
             rewrite(step, lambda part: used.update(holes(part)) or part)
         if not used <= env.keys() or not all(env[name] in request.text for name in used):
+            return None
+        spoken = request.text
+        for name in used:  # a value that happens to spell a label names no target
+            spoken = spoken.replace(env[name], " ")
+        if self.named_targets and not all(_named(step.selector, graph, norm(spoken)) for step in program.steps if step.selector):
             return None
         return Proposal(program, confidence, env={name: env[name] for name in used})
 

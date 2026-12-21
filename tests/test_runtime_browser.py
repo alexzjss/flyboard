@@ -7,6 +7,7 @@ from flyboard.core.io import ScriptedIO
 from flyboard.core.safety import Envelope, Risk
 from flyboard.dsl import loads, loads_program
 from flyboard.executor import Interpreter
+from flyboard.router.model import ModelLayer
 from flyboard.kernel import Kernel
 from flyboard.perception import Observer, serialize
 from flyboard.platform.browser import BrowserPlatform
@@ -273,3 +274,16 @@ def test_set_on_a_node_without_a_value_fails_instead_of_typing_into_the_focused_
     cell = next(n for n in page.snapshot() if n.role == "cell")
     assert Interpreter(page, ScriptedIO()).run(loads_program(f'set @{cell.id} = "novo"')).ok
     assert page.page.inner_text("#c") == "novo"
+
+
+def test_named_targets_gate_drops_a_confident_pick_the_request_never_named(page):
+    def kernel(field, text="Olá"):
+        class Policy:
+            def plan(self, request, graph):
+                node = next(n for n in graph if n.name == field and n.role == "textbox")
+                return f'set @{node.id} = "{{v1}}"', 0.99, {"v1": text}
+        return Kernel(page, ScriptedIO(), layers=[ModelLayer(Policy(), named_targets=True)])
+
+    assert kernel("E-mail").command('ponha "Olá" em Mensagem').reason == "no_route" and value(page, "E-mail") == ""
+    assert kernel("Nome", "Nome").command('ponha "Nome"').reason == "no_route"  # a value spelling a label names nothing
+    assert kernel("E-mail").command('ponha "Olá" em e-mail').ok and value(page, "E-mail") == "Olá"
