@@ -179,6 +179,9 @@ class BrowserPlatform:
                 actions=frozenset(raw["actions"]), automation_id=raw["automation_id"])
         return UIGraph(nodes, tuple(data["size"]), self._epoch)
 
+    def app_context(self) -> tuple[int, str, str]:
+        return id(self.page), "chromium", self.page.title()
+
     def wait_settled(self, quiet_ms: int = 30, timeout_ms: int = 1500) -> bool:
         deadline = time.perf_counter() + timeout_ms / 1000
         while True:

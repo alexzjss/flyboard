@@ -59,6 +59,7 @@ def main() -> None:
     parser.add_argument("--headed", action="store_true", help="Mostrar a janela do navegador.")
     parser.add_argument("--skills", default=".flyboard/skills", help="Diretório da biblioteca de habilidades.")
     parser.add_argument("--journal", default=".flyboard/journal.jsonl", help="Caminho para o diário local.")
+    parser.add_argument("--trajectories", type=Path, help="Ativa o registro redigido de trajetórias em JSONL.")
     parser.add_argument("--llama-port", type=int, default=config.LLAMA_PORT, help="Porta do servidor de texto.")
     parser.add_argument("--vision-port", type=int, default=config.VISION_PORT, help="Porta do servidor de visão.")
     parser.add_argument("--single-server", action="store_true", help="Usa um único servidor com LoRAs por requisição.")
@@ -79,7 +80,8 @@ def main() -> None:
     assemble = partial(build, platform=platform_name, platform_options=options, skills=args.skills,
                        journal=args.journal, llama_port=args.llama_port, stt_model=args.stt_model,
                        stt_device=args.stt_device, calibration=args.calibration,
-                       vision_port=args.vision_port, single_server=args.single_server)
+                       vision_port=args.vision_port, single_server=args.single_server,
+                       trajectories=args.trajectories)
     app = FlyboardApp(lambda io, cancel: assemble(io, cancel=cancel), gui=not args.no_gui,
                       hotkey_backend=PynputHotkeyBackend.create())
     try:

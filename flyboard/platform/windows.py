@@ -939,6 +939,10 @@ class UIAPlatform:
         graph, self._hwnd, self._bounds = self._call("snapshot")
         return graph
 
+    def app_context(self) -> tuple[int, str, str]:
+        hwnd, _ = self._win.window()
+        return hwnd, self._win.process_name(hwnd) or "", self._win.title(hwnd)
+
     def wait_settled(self, quiet_ms: int = 30, timeout_ms: int = 1500) -> bool:
         return self._events.wait(quiet_ms, timeout_ms, self.cancel)
 

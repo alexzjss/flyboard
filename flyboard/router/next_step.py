@@ -1,0 +1,218 @@
+"""Bounded, verified in-app navigation using semantic controls."""
+from __future__ import annotations
+
+import json
+import re
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Protocol
+from uuid import uuid4
+
+from flyboard.core.graph import UIGraph, diff
+from flyboard.core.safety import Cancelled
+from flyboard.dsl import Program, Selector, Step
+from flyboard.executor import RunResult
+from flyboard.platform.base import ActionUnavailable
+from flyboard.router.model import _outside
+
+_RESULT_ROLES = {"listitem", "row", "tab", "option", "link", "treeitem"}
+_KEYS = {"ctrl+t", "ctrl+l", "enter", "esc", "tab", "shift+tab", "up", "down", "alt+enter"}
+_GOAL = re.compile(r"(?:ent(?:re|rar)|navegue|v[aá] at[eé]|open|abra|go (?:to|into)|search|find|procure|pesquise"
+                   r"|busque|play|toque|d[aá](?:\s+(?:o|um))?\s+play|reproduza|switch|mude|troque)\b", re.I)
+_FOLLOW_UP = re.compile(r"\b(?:nel[ae]|nisso|it|that (?:one|result)|primeir[oa] resultad[oa]|first result)\b", re.I)
+
+
+def in_app_goal(text: str) -> bool:
+    return bool(_GOAL.match(text.strip()))
+
+
+@dataclass(frozen=True)
+class AppContext:
+    process: str
+    title: str
+    focused: str
+    nodes: tuple[tuple[str, str, str, tuple[str, ...], tuple[str, ...]], ...]
+    previous_goal: str = ""
+    previous_result: str = ""
+    completed: tuple[str, ...] = ()
+
+    @classmethod
+    def capture(cls, process: str, title: str, graph: UIGraph, previous_goal="", previous_result="", completed=()):
+        focused = graph.focused
+        eligible = [node for node in graph if not {"disabled", "offscreen", "password"} & node.states
+                    and (node.actions or node.role in _RESULT_ROLES)]
+        eligible.sort(key=lambda node: (node != focused, not node.actions, node.role not in _RESULT_ROLES))
+        nodes = []
+        for node in eligible:
+            entry = (node.id, node.role, node.name[:110], tuple(sorted(node.actions)), tuple(sorted(node.states)))
+            nodes.append(entry)
+            context = cls(process[:96], title[:160], focused.id if focused and focused in eligible else "",
+                          tuple(nodes), previous_goal[:180], previous_result[:120], tuple(completed))
+            if len(context.encode().encode()) > 3600:
+                nodes.pop()
+                break
+        return cls(process[:96], title[:160], focused.id if focused and focused in eligible else "",
+                   tuple(nodes), previous_goal[:180], previous_result[:120], tuple(completed))
+
+    def encode(self) -> str:
+        return json.dumps(self.__dict__, ensure_ascii=False, separators=(",", ":"))
+
+
+@dataclass(frozen=True)
+class NextDecision:
+    kind: str
+    step: Step | None = None
+    env: Mapping[str, str] = field(default_factory=dict)
+
+
+class NextStepPolicy(Protocol):
+    def next_step(self, request: str, context: AppContext) -> NextDecision: ...
+
+
+class Trajectories:
+    def __init__(self, path: Path | str) -> None:
+        self.path = Path(path)
+
+    def write(self, run_id: str, context: AppContext, step: Step | None, reason: str, verified: bool,
+              *, terminal: bool = False) -> None:
+        controls = [(node_id, role, actions, states) for node_id, role, _, actions, states in context.nodes]
+        row = {"run": run_id, "context": {"process": context.process, "focused": context.focused, "nodes": controls},
+               "step": {"op": step.op, "target": step.selector.ref if step.selector else None,
+                        "arg": step.arg, "text": "[redacted]" if step.text is not None else None} if step else None,
+               "reason": reason, "verified": verified, "terminal": terminal}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as out:
+            out.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def _validated(decision, request, context, graph):
+    step, env = decision.step, dict(decision.env)
+    if not step or step.expect or step.intent or step.within_ms or step.op not in {
+        "invoke", "focus", "set", "type", "toggle", "scroll", "key",
+    }:
+        return None
+    if step.op in {"type", "key"}:
+        if step.selector or step.arg:
+            return None
+    else:
+        selector = step.selector
+        if not selector or selector.kind != "ref" or selector.ref not in {node[0] for node in context.nodes}:
+            return None
+        node = graph.get(selector.ref)
+        need = "set_value" if step.op == "set" else step.op
+        if node is None or need not in node.actions:
+            return None
+        step = replace(step, selector=Selector("ref", ref=selector.ref))
+    if step.arg not in ({"on", "off"} if step.op == "toggle" else {"up", "down"} if step.op == "scroll" else {""}):
+        return None
+    if step.op in {"set", "type"}:
+        if step.op == "type" and (not graph.focused or graph.focused.id != context.focused
+                                  or "editable" not in graph.focused.states):
+            return None
+        if not re.fullmatch(r"\{v[1-8]\}", step.text or ""):
+            return None
+        key = step.text[1:-1]
+        if (set(env) != {key} or not env[key].strip() or not env[key].isprintable()
+                or _outside(request, env.values()) is None):
+            return None
+    elif env or (step.text not in _KEYS if step.op == "key" else step.text is not None):
+        return None
+    return step, env
+
+
+class InAppLoop:
+    def __init__(self, platform, interpreter, policy: NextStepPolicy, *, trajectories=None, max_steps=12):
+        self.platform, self.interpreter, self.policy = platform, interpreter, policy
+        self.trajectories, self.max_steps = trajectories, max_steps
+        self.memory = None
+
+    def run(self, request, envelope):
+        run_id = uuid4().hex
+        result = RunResult(ok=False, reason="step_budget")
+        steps, bindings, latency = [], {}, []
+        cancel = self.interpreter.cancel
+        identity, process, title = self.platform.app_context()
+        graph = initial = self.platform.snapshot()
+        context = AppContext.capture(process, title, graph)
+        previous_goal = previous_result = ""
+        if self.memory and self.memory[0] == identity and _FOLLOW_UP.search(request):
+            _, previous_goal, previous_result = self.memory
+        completed = []
+        result_label = previous_result
+        seen = set()
+        self.interpreter._arm(True)
+        try:
+            for index in range(self.max_steps + 1):
+                cancel.check()
+                current, process, title = self.platform.app_context()
+                if current != identity:
+                    result.reason = "app_changed"
+                    break
+                graph = self.platform.snapshot()
+                context = AppContext.capture(process, title, graph, previous_goal, previous_result, completed)
+                began = time.perf_counter()
+                decision = self.policy.next_step(request, context)
+                cancel.check()
+                if decision.kind == "done":
+                    result.ok, result.reason = bool(steps), "" if steps else "no_verified_steps"
+                    if result.ok:
+                        self.memory = identity, request, result_label
+                    break
+                if decision.kind == "ask":
+                    result.reason = "ask"
+                    break
+                if index == self.max_steps:
+                    break
+                validated = _validated(decision, request, context, graph) if decision.kind == "step" else None
+                if validated is None:
+                    result.reason = "invalid_next_step"
+                    break
+                step, env = validated
+                fresh = self.platform.snapshot()
+                if self.platform.app_context()[0] != identity or fresh.nodes != graph.nodes or fresh.focused != graph.focused:
+                    result.reason = "app_changed"
+                    break
+                marker = (title, context.nodes, step, tuple(env.items()))
+                if marker in seen:
+                    result.reason = "stalled"
+                    break
+                seen.add(marker)
+                run = self.interpreter.run(Program((step,)), env, envelope=envelope)
+                self.interpreter._arm(True)
+                latency.append((time.perf_counter() - began) * 1000)
+                result.traces.extend(replace(trace, index=index) for trace in run.traces)
+                observation = run.observations.get(0)
+                verified = run.ok and observation is not None and self.platform.app_context()[0] == identity
+                stalled = verified and not diff(*observation) and observation[0].focused == observation[1].focused
+                reason = run.reason or ("stalled" if stalled else "" if verified else "unverified")
+                if self.trajectories:
+                    self.trajectories.write(run_id, context, step, reason, verified and not stalled)
+                if not verified or stalled:
+                    result.reason = reason
+                    break
+                result.observations[index] = run.observations[0]
+                for key, value in env.items():
+                    name = next((k for k, v in bindings.items() if v == value), None) or f"v{len(bindings) + 1}"
+                    bindings[name] = value
+                    step = replace(step, text="{" + name + "}")
+                steps.append(step)
+                node = graph.get(step.selector.ref) if step.selector else None
+                completed.append(step.op + (f" @{node.id}" if node else ""))
+                if node and node.role in _RESULT_ROLES:
+                    result_label = node.name
+                else:
+                    before, after = run.observations[0]
+                    if visible := next((n for n in after if n.role in _RESULT_ROLES and n.name
+                                        and "offscreen" not in n.states and before.get(n.id) != n), None):
+                        result_label = visible.name
+        except Cancelled:
+            result.reason = "cancelled"
+        except ActionUnavailable:
+            result.reason = "app_changed"
+        finally:
+            self.interpreter._arm(False)
+        if self.trajectories:
+            self.trajectories.write(run_id, context, None, result.reason or "done", result.ok, terminal=True)
+        return result, Program(tuple(steps)), bindings, initial, latency

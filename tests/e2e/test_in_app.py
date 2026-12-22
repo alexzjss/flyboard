@@ -1,0 +1,122 @@
+from collections import deque
+from dataclasses import replace
+from statistics import median
+
+import pytest
+
+from flyboard.core.graph import Node, UIGraph
+from flyboard.core.io import ScriptedIO
+from flyboard.core.system import SystemResult
+from flyboard.dsl import Selector, Step
+from flyboard.kernel import Kernel
+from flyboard.router.next_step import NextDecision, Trajectories
+
+
+class Script:
+    def __init__(self, *steps):
+        self.steps = deque(steps)
+        self.contexts = []
+
+    def next_step(self, request, context):
+        self.contexts.append(context)
+        return self.steps.popleft()
+
+
+class Desktop:
+    def __init__(self, process, screens, *, title="Test app"):
+        self.process, self.title, self.screens = process, title, screens
+        self.index = 0
+        self.actions = []
+
+    def app_context(self):
+        return 1, self.process, self.title
+
+    def snapshot(self):
+        nodes = (Node("window", "window", self.title), *self.screens[self.index])
+        return UIGraph({node.id: node for node in nodes})
+
+    def invoke(self, node):
+        self.actions.append(node.id)
+        self.index += 1
+
+    def set_value(self, node, text):
+        self.actions.append(text)
+        self.screens[self.index] = [replace(item, value=text) if item.id == node.id else item
+                                    for item in self.screens[self.index]]
+
+    def press(self, key):
+        self.actions.append(key)
+        self.index += 1
+
+    def wait_settled(self, *_):
+        return True
+
+    def system_action(self, action):
+        self.actions.append(action.op.value)
+        return SystemResult.VERIFIED
+
+
+def control(id_, name, *, role="button"):
+    return Node(id_, role, name, parent="window", actions=frozenset({"invoke"}))
+
+
+def invoke(id_):
+    return NextDecision("step", Step("invoke", Selector("ref", ref=id_)))
+
+
+def key(chord):
+    return NextDecision("step", Step("key", text=chord))
+
+
+def set_text(value):
+    return NextDecision("step", Step("set", Selector("ref", ref="search"), "{v1}"), {"v1": value})
+
+
+def search_box():
+    return Node("search", "textbox", "Buscar", parent="window", value="",
+                states=frozenset({"editable", "focused"}), actions=frozenset({"set_value"}))
+
+
+def test_spotify_search_then_play_remembers_result_and_redacts_log(tmp_path):
+    song = "Minha Faixa Privada"
+    desktop = Desktop("spotify.exe", [[control("find", "Search")], [search_box()],
+                                      [control("result", song, role="listitem")], [Node("status", "status", "Playing")]])
+    script = Script(invoke("find"), set_text(song), key("enter"), NextDecision("done"),
+                    invoke("result"), NextDecision("done"))
+    path = tmp_path / "trajectory.jsonl"
+    kernel = Kernel(desktop, ScriptedIO([True]), next_step=script, trajectories=Trajectories(path))
+    assert kernel.command("abre o Spotify").ok
+    result = kernel.command(f'pesquise "{song}"')
+    assert result.ok and result.compiled
+    assert kernel.command("dá play nela").ok
+    assert script.contexts[-2].previous_result == song
+    assert desktop.actions == ["open_app", "find", song, "enter", "result"]
+    assert song not in path.read_text(encoding="utf-8")
+    assert '"text": "[redacted]"' in path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("request_text", "screens", "steps"), [
+    ("entre em Documentos/Projetos", [[control("a", "Documentos", role="listitem")],
+                                      [control("b", "Projetos", role="listitem")], []],
+     (invoke("a"), invoke("b"))),
+    ("abra nova aba e pesquise Flyboard", [[], [search_box()], [control("page", "Flyboard", role="link")]],
+     (key("ctrl+t"), set_text("Flyboard"), key("enter"))),
+    ('mude para o chat "Flyboard"', [[control("history", "Chats")], [control("chat", "Flyboard", role="listitem")],
+                                    [Node("heading", "heading", "Flyboard")]], (invoke("history"), invoke("chat"))),
+])
+def test_in_app_workflows(request_text, screens, steps, record_property):
+    desktop = Desktop("app.exe", screens)
+    kernel = Kernel(desktop, ScriptedIO([True]), next_step=Script(*steps, NextDecision("done")))
+    run, _, _, _, times = kernel.in_app.run(request_text, kernel.envelope)
+    assert run.ok
+    assert all(trace.verified for trace in run.traces)
+    record_property("fake_step_ms", median(times))
+    print(f"{request_text}: fake median {median(times):.3f} ms/step")
+
+
+def test_model_cannot_type_a_value_from_the_app():
+    desktop = Desktop("spotify.exe", [[search_box()]])
+    kernel = Kernel(desktop, ScriptedIO(), next_step=Script(set_text("invented")))
+    run, *_ = kernel.in_app.run("pesquise outra coisa", kernel.envelope)
+    assert run.reason == "invalid_next_step"
+    assert not desktop.actions

@@ -150,10 +150,10 @@ def _system_step(clause: str, *, explorer: bool = False, restore: Callable[[str]
         profile = match[1].strip()
         if 0 < len(profile) <= 128 and profile.isprintable() and '"' not in profile:
             return Step("wifi_connect", text=quote(profile), intent=quote(text))
-    if match := re.fullmatch(r"(?:abra|abrir|open|launch|foque|focus|va para|switch to) (?:o |a |the )?(.+)", folded):
+    if match := re.fullmatch(r"(?:abra|abre|abrir|open|launch|foque|focus|va para|switch to) (?:o |a |the )?(.+)", folded):
         label = match[1].strip('"\'')
         if app := next((app for app, names in APP_ALIASES.items() if any(_fold(name) == label for name in names)), None):
-            mode = "open_app" if folded.split()[0] in {"abra", "abrir", "open", "launch"} else "focus_app"
+            mode = "open_app" if folded.split()[0] in {"abra", "abre", "abrir", "open", "launch"} else "focus_app"
             return Step(mode, text=app, intent=quote(text))
     if match := _SEARCH.fullmatch(clause):
         destination = _SEARCH_DESTINATION.search(match[1])

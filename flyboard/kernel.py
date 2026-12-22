@@ -26,6 +26,7 @@ from flyboard.router import (
     RuleLayer,
     VisualLayer,
 )
+from flyboard.router.next_step import InAppLoop, NextStepPolicy, Trajectories, in_app_goal
 from flyboard.skills import SkillLayer, SkillStore, compile_skill, patch
 from flyboard.skills.compiler import learned_steps
 from flyboard.speech import COMMAND, COMPOSE, CONTINUOUS, DICTATION, Utterance, format_dictation
@@ -57,7 +58,8 @@ class Kernel:
                  policy: PolicyModel | None = None, grounder: Grounder | None = None,
                  writer: Writer | None = None, journal: Journal | None = None,
                  cancel: CancelToken | None = None, layers: Sequence[Layer] | None = None,
-                 envelope: Envelope | None = None) -> None:
+                 envelope: Envelope | None = None, next_step: NextStepPolicy | None = None,
+                 trajectories: Trajectories | None = None) -> None:
         self.platform, self.io, self.writer = platform, io, writer
         self.store = store if store is not None else SkillStore()
         self.journal = journal or Journal()
@@ -71,6 +73,8 @@ class Kernel:
             if grounder:
                 layers.append(VisualLayer())
         self.router = Router(layers)
+        self.in_app = (InAppLoop(platform, self.interpreter, next_step, trajectories=trajectories)
+                       if next_step is not None and hasattr(platform, "app_context") else None)
 
     def handle(self, utterance: Utterance) -> Outcome | None:
         if not utterance.final:
@@ -126,15 +130,34 @@ class Kernel:
         request, skip = Request(text), set()
         if continuous:
             skip.update(layer.name for layer in self.router.layers if layer.name not in {"L0", "L1", "L2"})
+        use_loop = bool(self.in_app and (not continuous or prefix) and in_app_goal(text))
         proposal = None
         while True:
             graph = self.platform.snapshot()
             routed = time.perf_counter()
-            decision = self.router.route(request, graph, skip)
+            decision = self.router.route(request, graph, skip | {"L2", "L2v"} if use_loop else skip)
             outcome.route_ms += (time.perf_counter() - routed) * 1000
             outcome.attempts += decision.attempts
             proposal = decision.proposal
+            if use_loop and proposal and proposal.layer == "L1" and len(proposal.program.steps) == 1 \
+                    and proposal.program.steps[0].op == "search" \
+                    and self.platform.app_context()[1].casefold() in {"spotify.exe", "claude.exe", "discord.exe", "code.exe"}:
+                proposal = None
             if proposal is None:
+                if use_loop and not outcome.traces:
+                    run, program, env, initial, _ = self.in_app.run(text, self.envelope)
+                    if run.traces or run.reason not in {"no_verified_steps", "invalid_next_step"}:
+                        outcome.ok, outcome.reason, outcome.traces = run.ok, run.reason, run.traces
+                        outcome.layer = "L2-loop"
+                        if run.ok:
+                            self._learn(text, Proposal(program, 1.0, env=env), initial, run, outcome)
+                        elif run.reason == "ask":
+                            self.io.notify("Qual resultado ou controle do aplicativo você quer usar?")
+                        elif run.reason != "cancelled":
+                            self.io.notify("Não consegui verificar a conclusão no aplicativo.")
+                        return self._finish(outcome, began, text, env)
+                    use_loop = False
+                    continue
                 if continuous and not outcome.traces:
                     return None
                 outcome.layer, outcome.reason = "", outcome.reason or "no_route"
