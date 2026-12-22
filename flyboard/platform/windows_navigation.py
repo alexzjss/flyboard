@@ -65,25 +65,38 @@ def _browser_cycle(platform, action, hwnd):
     win = platform._win
     if win.process_name(hwnd) not in BROWSER_PROCESSES or action.op is SystemOp.CLOSE_TAB:
         return SystemResult.UNAVAILABLE
-    start = win.title(hwnd)
-    if action.op is SystemOp.SWITCH_TAB and _match(str(action.value), [(True, start)]):
+    def selected():
+        if win.window()[0] != hwnd:
+            return None
+        graph = platform.snapshot()
+        identity = tuple(node.id for node in graph if node.role == "tab" and "selected" in node.states)
+        if not identity:
+            identity = tuple(node.id for node in graph if node.role == "textbox" and "multiline" in node.states
+                             and not {"offscreen", "editable"} & node.states)
+        return win.title(hwnd), identity
+
+    start = selected()
+    if not start:
+        return SystemResult.UNAVAILABLE
+    if action.op is SystemOp.SWITCH_TAB and _match(str(action.value), [(True, start[0])]):
         return SystemResult.VERIFIED
     limit = _CYCLE_LIMIT if action.op is SystemOp.SWITCH_TAB else 1
     key = "ctrl+shift+tab" if action.value == "previous" else "ctrl+tab"
-    title = start
+    previous = start
     try:
         for _ in range(limit):
             if win.window()[0] != hwnd:
                 break
             platform.press(key)
             changed = _until(platform.cancel, lambda: (
-                win.title(hwnd) if win.window()[0] == hwnd and win.title(hwnd) != title else ""
+                state if (state := selected()) and (state[1] != previous[1]
+                         if state[1] and previous[1] else state[0] != previous[0]) else None
             ), seconds=.35)
             if not changed or changed == start:
                 break
-            if action.op is SystemOp.CYCLE_TAB or _match(str(action.value), [(True, changed)]):
+            if action.op is SystemOp.CYCLE_TAB or _match(str(action.value), [(True, changed[0])]):
                 return SystemResult.VERIFIED
-            title = changed
+            previous = changed
     except ActionUnavailable:
         pass
     return SystemResult.UNVERIFIED

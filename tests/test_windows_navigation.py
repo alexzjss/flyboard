@@ -92,6 +92,15 @@ def test_zen_title_fallback_is_bounded_and_only_verifies_matching_title(desktop)
     assert desktop.press.call_count == 2 + nav._CYCLE_LIMIT
 
 
+def test_browser_fallback_detects_duplicate_title_tab_identity(desktop):
+    win = desktop._win
+    win.title = lambda _: "Same — Firefox"
+    current = ["a"]
+    desktop.snapshot = lambda: UIGraph({current[0]: Node(current[0], "textbox", states=frozenset({"multiline"}))})
+    desktop.press = lambda _: current.__setitem__(0, "b")
+    assert nav.navigate(desktop, SystemAction.parse("cycle_tab", "next")) is SystemResult.VERIFIED
+
+
 @pytest.mark.parametrize("command,literal,site", [
     ("search for Play and Pause Music", "? Play and Pause Music", False),
     ("abra o site example.org", "https://example.org", True),
