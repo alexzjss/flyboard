@@ -188,55 +188,37 @@ python -m pip install -r ../llama.cpp/requirements/requirements-convert_hf_to_gg
 python -m export.gguf --adapter runs/fly-sft --output runs/fly-gguf --llama-cpp ../llama.cpp
 ```
 
-## Precisa do Alex
+## Primeira medição no PC-alvo
 
-Pré-requisitos: Python, Git, driver NVIDIA e acesso aos datasets privados
-[L9](https://www.kaggle.com/datasets/alexdejesussantana/flyboard-l9-gguf) e
-[L2v-2](https://www.kaggle.com/datasets/alexdejesussantana/flyboard-l2v2-gguf).
-Os dois servidores usam Q4_K_M. Rodar no PowerShell,
-na raiz da branch do B3, com a CLI Kaggle autenticada:
+Relato do Alex no Windows 11 (build 26300), em uma **GTX 1650 Super**:
 
-```powershell
-kaggle datasets download -d alexdejesussantana/flyboard-l9-gguf -p runs/l9 --unzip
-if ($LASTEXITCODE -ne 0) { throw "download da L9 falhou" }
-kaggle datasets download -d alexdejesussantana/flyboard-l2v2-gguf -p runs/l2v2 --unzip
-if ($LASTEXITCODE -ne 0) { throw "download da L2v-2 falhou" }
-py -3 -m venv .venv
-if (Select-String -Path pyproject.toml -Pattern '^\s*runtime\s*=' -Quiet) {
-    & .\.venv\Scripts\python.exe -m pip install -e '.[runtime]'
-} else {
-    & .\.venv\Scripts\python.exe -m pip install -e .
-}
-& .\.venv\Scripts\python.exe -m playwright install chromium
-$release = 'https://github.com/ggml-org/llama.cpp/releases/download/b13562'
-New-Item -ItemType Directory -Force runs\llama | Out-Null
-Invoke-WebRequest "$release/llama-b13562-bin-win-cuda-12.4-x64.zip" -OutFile runs\llama\server.zip
-Invoke-WebRequest "$release/cudart-llama-bin-win-cuda-12.4-x64.zip" -OutFile runs\llama\cudart.zip
-Expand-Archive runs\llama\server.zip runs\llama -Force
-Expand-Archive runs\llama\cudart.zip runs\llama -Force
-$server = (Get-ChildItem runs\llama -Recurse -Filter llama-server.exe | Select-Object -First 1).FullName
-$common = @('--host', '127.0.0.1', '--alias', 'holo', '--jinja', '-c', '2048', '-np', '1', '-ngl', '99')
-$servers = @{}
-try {
-    $servers[8091] = Start-Process -FilePath $server -ArgumentList ($common + @('--port', '8091', '-m', 'runs/l9/flyboard-Q4_K_M.gguf')) -PassThru
-    $servers[8093] = Start-Process -FilePath $server -ArgumentList ($common + @('--port', '8093', '-m', 'runs/l2v2/flyboard-Q4_K_M.gguf', '--mmproj', 'runs/l2v2/mmproj-flyboard-f16.gguf')) -PassThru
-    foreach ($port in 8091, 8093) {
-        $ready = $false
-        for ($i = 0; $i -lt 120; $i++) {
-            if ($servers[$port].HasExited) { throw "llama-server encerrou na porta $port" }
-            try { $ready = (Invoke-RestMethod "http://127.0.0.1:${port}/health" -TimeoutSec 2).status -eq 'ok' } catch {}
-            if ($ready) { break }
-            Start-Sleep -Seconds 1
-        }
-        if (!$ready) { throw "llama-server não ficou pronto na porta $port" }
-    }
-    & .\.venv\Scripts\python.exe -m flyboard.app.build --demo --json runs/fly-demo.json
-    if ($LASTEXITCODE -ne 0) { throw "demo falhou" }
-} finally {
-    foreach ($proc in $servers.Values) {
-        if (!$proc.HasExited) { Stop-Process -Id $proc.Id }
-    }
-}
+- L9 Q4 na GPU: **110–125 ms** por resposta de 16 tokens depois do aquecimento;
+  primeira chamada de **380 ms**; decodificação de aproximadamente **166 tokens/s**.
+- VRAM: **2717/4096 MiB** no total, com L9, STT e aplicativos do desktop; não é consumo
+  isolado de um modelo nem inclui um servidor L2v-2 validado.
+- Faster Whisper Small em `int8_float16` na GPU transcreveu corretamente a fala em PT-BR.
+- Em aberto: um pedido F9 mostrou **L2 = 10 s** e `no_route`. O log foi sobrescrito e
+  o comportamento não se repetiu. Isso não foi medido no benchmark de 16 tokens.
+
+### Reproduzir a demonstração no Windows
+
+Com o driver NVIDIA e a CLI Kaggle autenticada em uma conta com acesso ao
+[dataset privado L2v-2](https://www.kaggle.com/datasets/alexdejesussantana/flyboard-l2v2-gguf),
+rode no **cmd** a partir da raiz do repositório:
+
+```bat
+scripts\install_windows.cmd -VisionFromKaggle
+scripts\start_flyboard.cmd -NoGui
+```
+
+Deixe esse processo aberto. Em outro **cmd**, na mesma pasta:
+
+```bat
+curl.exe -fsS http://127.0.0.1:8091/health
+curl.exe -fsS http://127.0.0.1:8093/health
+.venv\Scripts\python.exe -m playwright install chromium
+if not exist runs mkdir runs
+.venv\Scripts\python.exe -m flyboard.app.build --demo --json runs/fly-demo.json
 ```
 
 Enviar o JSON e a linha de versão do servidor. A demo usa Chromium; não valida UIA
