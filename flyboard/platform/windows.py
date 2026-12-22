@@ -965,10 +965,11 @@ class UIAPlatform:
             from flyboard.platform.windows_system import app_action
 
             return app_action(self, str(action.value), action.op is SystemOp.OPEN_APP)
-        if action.op in {SystemOp.SEARCH, SystemOp.SEARCH_EXPLORER}:
-            from flyboard.platform.windows_system import search, search_explorer
+        if action.op in {SystemOp.SEARCH, SystemOp.SEARCH_START, SystemOp.SEARCH_EXPLORER, SystemOp.SEARCH_BROWSER}:
+            from flyboard.platform.windows_system import search, search_browser, search_explorer
 
-            handler = search_explorer if action.op is SystemOp.SEARCH_EXPLORER else search
+            handler = {SystemOp.SEARCH_EXPLORER: search_explorer, SystemOp.SEARCH_BROWSER: search_browser}.get(
+                action.op, search)
             return handler(self, str(action.value))
         if action.op in {SystemOp.SETTINGS, SystemOp.WIFI, SystemOp.WIFI_CONNECT, SystemOp.AIRPLANE}:
             from flyboard.platform import windows_system

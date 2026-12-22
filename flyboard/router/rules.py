@@ -26,7 +26,10 @@ _PREVIOUS = r"anterior|previous|prev"
 _VERBS = "|".join((_CLICK, _WRITE, _FILL, _OFF, _ON, _SELECT, _OPEN, _SCROLL, _KEY, _NEXT, _PREVIOUS))
 _COMMAND_START = re.compile(rf"(?:{_VERBS})\b", re.IGNORECASE)
 _SEARCH = re.compile(r"(?:pesquise|procure|search)(?: por| for)?\s+(.+)", re.IGNORECASE)
-_START_SUFFIX = re.compile(r"\s+(?:no Iniciar|in (?:the )?Start(?: menu)?)[.!]?$", re.IGNORECASE)
+_SEARCH_DESTINATION = re.compile(
+    r"\s+(?:(?P<search_start>no (?:menu )?Iniciar|in (?:the )?Start(?: menu)?)"
+    r"|(?P<search_explorer>no Explorador(?: de Arquivos)?|in (?:File )?Explorer)"
+    r"|(?P<search_browser>no navegador|in (?:the )?browser))[.!]?$", re.IGNORECASE)
 _ART = r"(?:(?:em|no|na|o|a|on|the)\s+)*"
 _RELATIVE = re.compile(rf"(?:(?:v[aá]|go)\s+(?:para|to)\s+{_ART})?(?P<t>{_NEXT}|{_PREVIOUS})", re.IGNORECASE)
 _FIELD = r"(?:(?:o|a|the)\s+)?(?:(?:campo|field|caixa)\s+)?"
@@ -99,7 +102,7 @@ def element_query(command: str) -> str | None:
     return None
 
 
-def _system_step(text: str, *, explorer: bool = False) -> Step | None:
+def _system_step(text: str, *, explorer: bool = False, search_text: str | None = None) -> Step | None:
     folded = _fold(text.rstrip(".!"))
     if match := re.fullmatch(
             r"(?:abra|open) (?:as |the )?(?:configuracoes|settings)(?:(?: de| do| for)?) (.+)", folded):
@@ -130,10 +133,11 @@ def _system_step(text: str, *, explorer: bool = False) -> Step | None:
             mode = "open_app" if folded.split()[0] in {"abra", "abrir", "open", "launch"} else "focus_app"
             return Step(mode, text=app, intent=quote(text))
     if match := _SEARCH.fullmatch(text):
-        query, explicit_start = _START_SUFFIX.subn("", match[1])
+        destination = _SEARCH_DESTINATION.search(search_text if search_text is not None else match[1])
+        query = match[1][:-len(destination[0])] if destination else match[1]
         query = query.strip()
         if 0 < len(query) <= 160 and query.isprintable():
-            return Step("search_explorer" if explorer and not explicit_start else "search",
+            return Step(destination.lastgroup if destination else "search_explorer" if explorer else "search",
                         text=quote(query), intent=quote(text))
     if match := re.fullmatch(
             r"(?:(?:ajuste|defina|coloque|abaixe|baixe|set) (?:o |the )?)?"
@@ -313,7 +317,9 @@ class RuleLayer:
             if not clause:
                 continue
             if self.system:
-                if system := _system_step(restore(clause), explorer=explorer):
+                search = _SEARCH.fullmatch(clause)
+                if system := _system_step(restore(clause), explorer=explorer,
+                                          search_text=search[1] if search else None):
                     steps.append(system)
                     if system.op not in {"volume", "media", "search_explorer"}:
                         explorer = system.op in {"open_app", "focus_app"} and system.text == "explorer"

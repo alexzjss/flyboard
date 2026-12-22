@@ -42,7 +42,7 @@ class Desktop:
     ("abra o Spotify", 'open_app "spotify"'),
     ("foque o Explorador de Arquivos", 'focus_app "explorer"'),
     ("search for Calculadora", 'search "Calculadora"'),
-    ("pesquise calculadora no Iniciar", 'search "calculadora"'),
+    ("pesquise calculadora no Iniciar", 'search_start "calculadora"'),
     ("abra as Configurações de Wi-Fi", 'settings "wifi"'),
     ("turn on Wi-Fi", 'wifi "on"'),
     ("pause a música", 'media "pause"'),
@@ -76,7 +76,11 @@ def test_system_demo_routes_all_four_steps():
 
 @pytest.mark.parametrize(("command", "op"), [
     ("vá para o Explorador e pesquise Downloads", "search_explorer"),
-    ("vá para o Explorador e pesquise Downloads no Iniciar", "search"),
+    ("vá para o Explorador e pesquise Downloads no Iniciar", "search_start"),
+    ("vá para o Explorador e pesquise Downloads no menu Iniciar", "search_start"),
+    ("focus Firefox and search for Downloads in Start", "search_start"),
+    ("pesquise Downloads no Explorador", "search_explorer"),
+    ("vá para o Explorador e pesquise Downloads no navegador", "search_browser"),
     ("vá para o Edge e pesquise Downloads", "search"),
     ("abra o Explorador, baixe o volume para 30 e pesquise Downloads", "search_explorer"),
     ("abra o Explorador e silencie o som e pause a música e pesquise Downloads", "search_explorer"),
@@ -85,6 +89,12 @@ def test_search_target_in_app_sequence(command, op):
     desktop = Desktop()
     assert Kernel(desktop, ScriptedIO()).command(command).ok
     assert desktop.actions[-1] == SystemAction.parse(op, "Downloads")
+
+
+def test_quoted_search_destination_is_literal():
+    desktop = Desktop()
+    assert Kernel(desktop, ScriptedIO()).command('pesquise "Downloads no menu Iniciar"').ok
+    assert desktop.actions[-1] == SystemAction.parse("search", "Downloads no menu Iniciar")
 
 
 def test_model_cannot_emit_privileged_system_verbs():

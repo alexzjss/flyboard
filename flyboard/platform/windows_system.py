@@ -20,6 +20,7 @@ _APP_PATHS = {
 }
 _SPOTIFY_PACKAGE = r"shell:AppsFolder\SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"
 _SEARCH_PROCESSES = {"searchhost.exe", "searchapp.exe", "searchui.exe"}
+BROWSER_PROCESSES = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "zen.exe"}
 
 
 def _launch_target(app: str) -> str | None:
@@ -137,6 +138,56 @@ def search(platform, query: str) -> SystemResult:
     return (SystemResult.VERIFIED if _until(platform.cancel, lambda: (
         (box := searchbox()) is not None and box.value == query
     )) else SystemResult.UNVERIFIED)
+
+
+def search_browser(platform, query: str, *, site: bool = False) -> SystemResult:
+    win = platform._win
+    hwnd = win.window()[0]
+    if win.process_name(hwnd) not in BROWSER_PROCESSES:
+        return SystemResult.UNAVAILABLE
+
+    def address(focused=False):
+        if win.window()[0] != hwnd:
+            return None
+        graph = platform.snapshot()
+        matches = [node for node in graph if node.role == "textbox" and "editable" in node.states
+                   and not {"password", "disabled", "offscreen"} & node.states
+                   and (node.automation_id.casefold() in {"urlbar", "urlbar-input", "addresseditbox"}
+                        or norm(node.name) in {"address and search bar", "search or enter address", "address bar",
+                                               "barra de endereço e pesquisa", "pesquisar ou digitar endereço",
+                                               "barra de endereços"})]
+        if win.window()[0] == hwnd and len(matches) == 1 and (not focused or graph.focused == matches[0]):
+            return matches[0]
+        return None
+
+    before = address()
+    title = win.title(hwnd)
+    literal = "https://" + query if site else "? " + query
+    try:
+        platform.press("ctrl+l")
+        if not _until(platform.cancel, lambda: address(True), seconds=.6):
+            return SystemResult.UNVERIFIED
+        platform.insert_text(literal)
+        if not _until(platform.cancel, lambda: (box := address(True)) and box.value == literal, seconds=.6):
+            return SystemResult.UNVERIFIED
+        platform.press("enter")
+
+        def navigated():
+            current = address()
+            if not current:
+                return False
+            url = current.value or ""
+            if site:
+                from urllib.parse import urlsplit
+
+                parsed = urlsplit(url if "://" in url else "https://" + url)
+                return parsed.hostname == query and (before is None or before.value != url or win.title(hwnd) != title)
+            return bool((url and url != literal and (before is None or url != before.value))
+                        or (win.title(hwnd) and win.title(hwnd) != title))
+
+        return SystemResult.VERIFIED if _until(platform.cancel, navigated) else SystemResult.UNVERIFIED
+    except (ActionUnavailable, ValueError):
+        return SystemResult.UNVERIFIED
 
 
 def search_explorer(platform, query: str) -> SystemResult:
