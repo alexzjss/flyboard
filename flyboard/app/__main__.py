@@ -14,7 +14,6 @@ from flyboard.app.build import build
 from flyboard.kernel import Outcome
 from flyboard.speech import COMMAND, COMPOSE, DICTATION, Utterance
 
-
 def _print_result(future: Future[Outcome | None]) -> None:
     error = future.exception()
     if error is not None:
@@ -65,6 +64,8 @@ def main() -> None:
     parser.add_argument("--single-server", action="store_true", help="Usa um único servidor com LoRAs por requisição.")
     parser.add_argument("--stt-model", type=Path, help="Pasta do modelo faster-whisper (CTranslate2).")
     parser.add_argument("--stt-device", choices=("cpu", "cuda"), default="cpu", help="Dispositivo do STT.")
+    parser.add_argument("--calibration", type=Path,
+                        help="Sobrescreve a calibração padrão do modo de servidor escolhido.")
     parser.add_argument("--no-gui", action="store_true", help="Não abrir painel nem bandeja.")
     args = parser.parse_args()
     platform_name = args.platform
@@ -77,7 +78,8 @@ def main() -> None:
 
     assemble = partial(build, platform=platform_name, platform_options=options, skills=args.skills,
                        journal=args.journal, llama_port=args.llama_port, stt_model=args.stt_model,
-                       stt_device=args.stt_device, vision_port=args.vision_port, single_server=args.single_server)
+                       stt_device=args.stt_device, calibration=args.calibration,
+                       vision_port=args.vision_port, single_server=args.single_server)
     app = FlyboardApp(lambda io, cancel: assemble(io, cancel=cancel), gui=not args.no_gui,
                       hotkey_backend=PynputHotkeyBackend.create())
     try:

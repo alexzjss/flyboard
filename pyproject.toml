@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "flyboard"
 version = "0.1.0"
-description = "Verified synthetic GUI training for Holo 3.1"
+description = "Local, private, fast computer-use agent: voice or text in, clicks and exact typing out."
 requires-python = ">=3.10"
 dependencies = []
 
@@ -13,7 +13,7 @@ dependencies = []
 runtime = ["playwright>=1.51,<2", "pillow>=10,<14"]
 windows = ["comtypes>=1.4,<2; sys_platform == 'win32'"]
 speech = ["sounddevice>=0.5,<1", "webrtcvad-wheels>=2,<3", "faster-whisper==1.2.1"]
-app = []
+app = ["pynput>=1.7,<2", "pystray>=0.19,<1"]
 train = [
   "playwright>=1.51,<2", "pillow>=10,<14",
   "torch>=2.6,<3", "torchvision>=0.21,<1", "transformers==5.10.4",

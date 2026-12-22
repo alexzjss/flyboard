@@ -1,8 +1,33 @@
 import json
+import sys
 from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
 
 from flyboard import config
+from flyboard.app import __main__ as app_cli
 from flyboard.app.build import ABSENT, CALIBRATIONS, DOUBLE, PAGE, _models, demo
+
+
+@pytest.mark.parametrize("override", [None, Path("custom.json")])
+def test_app_cli_passes_server_and_calibration_options(monkeypatch, override):
+    argv = ["flyboard.app", "--llama-port", "9091", "--vision-port", "9092", "--single-server", "--no-gui"]
+    if override is not None:
+        argv += ["--calibration", str(override)]
+    monkeypatch.setattr(sys, "argv", argv)
+    monkeypatch.setattr(sys, "stdin", Mock(isatty=lambda: False))
+    monkeypatch.setattr(app_cli, "FlyboardApp", Mock())
+    monkeypatch.setattr(app_cli, "PynputHotkeyBackend", Mock())
+    build = Mock()
+    monkeypatch.setattr(app_cli, "build", build)
+
+    app_cli.main()
+    factory = app_cli.FlyboardApp.call_args.args[0]
+    factory(Mock(), Mock())
+    options = build.call_args.kwargs
+    assert (options["llama_port"], options["vision_port"]) == (9091, 9092)
+    assert options["single_server"] and options["calibration"] == override
 
 
 def test_demo_d1_to_d4_runs_without_model_servers_and_labels_every_part():
