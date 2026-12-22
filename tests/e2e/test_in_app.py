@@ -144,6 +144,25 @@ def test_open_new_tab_and_search_routes_to_loop_not_app_launch():
     assert desktop.actions == ["ctrl+t", "Flyboard", "enter"]
 
 
+def test_replayed_search_updates_the_result_in_the_current_window():
+    first, second = "Primeira Faixa", "Segunda Faixa"
+    desktop = Desktop("spotify.exe", [[control("find", "Search")], [search_box()],
+                                      [control("result", first, role="listitem")],
+                                      [Node("status", "status", f"Playing {second}")]])
+    script = Script(invoke("find"), set_text(first), key("enter"), NextDecision("done"),
+                    invoke("result"), NextDecision("done"))
+    kernel = Kernel(desktop, ScriptedIO([True] * 8), next_step=script)
+    assert kernel.command(f'pesquise "{first}"').compiled
+
+    desktop.index = 0
+    desktop.screens[1] = [search_box()]
+    desktop.screens[2] = [control("result", second, role="listitem")]
+    outcome = kernel.command(f'pesquise "{second}"')
+    assert outcome.ok and outcome.layer == "L0"
+    assert kernel.command("dá play nela").ok
+    assert script.contexts[-2].previous_result == second
+
+
 @pytest.mark.parametrize(("control_", "step", "label"), [
     (control("other", "Unrelated control"), invoke("other"), "Unrelated control"),
     (search_box(), set_text("Flyboard"), "Buscar"),

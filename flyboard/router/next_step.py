@@ -18,6 +18,7 @@ from flyboard.executor import RunResult
 from flyboard.platform.base import ActionUnavailable
 from flyboard.router.model import _outside
 from flyboard.router.rules import _fold
+from flyboard.verifier import resolve
 
 _RESULT_ROLES = {"listitem", "row", "tab", "option", "link", "treeitem"}
 _KEYS = {"ctrl+t", "ctrl+l", "enter", "esc", "tab", "shift+tab", "up", "down", "alt+enter"}
@@ -42,13 +43,13 @@ def is_follow_up(text: str) -> bool:
     return bool(_FOLLOW_UP.search(text))
 
 
-def _mentions(text: str, label: str) -> bool:
+def _mentions(text: str, label: str, *, fuzzy: bool = False) -> bool:
     words, target = re.findall(r"\w+", _fold(text)), re.findall(r"\w+", _fold(label))
     size = len(target)
     if not size:
         return False
     return any(candidate == target or (
-        len(" ".join(target)) >= 5
+        fuzzy and len(" ".join(target)) >= 5
         and SequenceMatcher(None, " ".join(candidate), " ".join(target)).ratio() >= .88
     ) for start in range(len(words) - size + 1) if (candidate := words[start:start + size]))
 
@@ -56,8 +57,11 @@ def _mentions(text: str, label: str) -> bool:
 def _goal_satisfied(request, context, initial, graph, steps, initial_title) -> bool:
     if _NEW_TAB.search(request) and not any(step.op == "key" and step.text == "ctrl+t" for step in steps):
         return False
-    changed = [node for node in graph if initial.get(node.id) != node
-               and not {"offscreen", "password"} & node.states]
+    def evidence(node):
+        return node.role, node.name, node.value, node.states & {"selected", "offscreen"}
+
+    changed = [node for node in graph if not {"offscreen", "password"} & node.states
+               and (not (before := initial.get(node.id)) or evidence(before) != evidence(node))]
     title = context.title if context.title != initial_title else ""
     if match := _SEARCH_GOAL.search(request):
         target = match[1].strip(' .!?"“”')
@@ -72,7 +76,7 @@ def _goal_satisfied(request, context, initial, graph, steps, initial_title) -> b
         target = context.previous_result or match[1].strip(' .!?"“”')
         return bool(target and any(
             node.role == "status" and _mentions(node.name, target)
-            and re.search(r"\b(?:playing|tocando|reproduzindo)\b", _fold(node.name))
+            and re.match(r"(?:now playing|playing|tocando|reproduzindo)\b", _fold(node.name))
             for node in changed))
     if match := _NAV_GOAL.match(request):
         target = match[1].strip(' .!?"“”')
@@ -180,7 +184,31 @@ class InAppLoop:
     def __init__(self, platform, interpreter, policy: NextStepPolicy, *, trajectories=None, max_steps=12):
         self.platform, self.interpreter, self.policy = platform, interpreter, policy
         self.trajectories, self.max_steps = trajectories, max_steps
-        self.memory = None
+        self.memory = {}
+
+    def remember(self, identity, request, program, env, run):
+        if not run.ok or not run.observations or self.platform.app_context()[0] != identity:
+            return
+        _, previous = self.memory.get(identity, ("", ""))
+        label = previous if is_follow_up(request) else ""
+
+        def matches(node):
+            return bool(node.name and node.role in _RESULT_ROLES and "offscreen" not in node.states
+                        and (_mentions(request, node.name) or (previous and _fold(previous) == _fold(node.name))))
+
+        for index, (before, after) in run.observations.items():
+            step = program.steps[index]
+            nodes = resolve(step.selector, before, env, step.op) if step.op == "invoke" else []
+            if len(nodes) == 1 and matches(nodes[0]):
+                candidate = nodes[0]
+            else:
+                candidate = next((node for node in after if matches(node) and before.get(node.id) != node), None)
+            if candidate:
+                label = candidate.name
+        self.memory.pop(identity, None)
+        self.memory[identity] = request, label
+        if len(self.memory) > 16:
+            del self.memory[next(iter(self.memory))]
 
     def run(self, request, envelope):
         run_id = uuid4().hex
@@ -192,10 +220,9 @@ class InAppLoop:
         graph = initial = self.platform.snapshot()
         context = AppContext.capture(process, title, graph)
         previous_goal = previous_result = ""
-        if self.memory and self.memory[0] == identity and is_follow_up(request):
-            _, previous_goal, previous_result = self.memory
+        if is_follow_up(request):
+            previous_goal, previous_result = self.memory.get(identity, ("", ""))
         completed = []
-        result_label = previous_result
         seen = set()
         self.interpreter._arm(True)
         try:
@@ -214,7 +241,7 @@ class InAppLoop:
                     result.ok = bool(steps) and _goal_satisfied(request, context, initial, graph, steps, initial_title)
                     result.reason = "" if result.ok else "goal_unverified"
                     if result.ok:
-                        self.memory = identity, request, result_label
+                        self.remember(identity, request, Program(tuple(steps)), bindings, result)
                     break
                 if decision.kind == "ask":
                     result.reason = "ask"
@@ -229,7 +256,7 @@ class InAppLoop:
                 node = graph.get(step.selector.ref) if step.selector else graph.focused if step.op == "type" else None
                 confirmed = ""
                 if step.op in {"set", "type", "toggle"} or (
-                    step.op == "invoke" and not (_mentions(request, node.name) or (
+                    step.op == "invoke" and not (_mentions(request, node.name, fuzzy=True) or (
                         previous_result and _fold(previous_result) == _fold(node.name)))
                 ):
                     label = node.name.strip() or f"{node.role} @{node.id}"
@@ -269,13 +296,6 @@ class InAppLoop:
                 steps.append(step)
                 node = graph.get(step.selector.ref) if step.selector else None
                 completed.append(step.op + (f" @{node.id}" if node else ""))
-                if node and node.role in _RESULT_ROLES:
-                    result_label = node.name
-                else:
-                    before, after = run.observations[0]
-                    if visible := next((n for n in after if n.role in _RESULT_ROLES and n.name
-                                        and "offscreen" not in n.states and before.get(n.id) != n), None):
-                        result_label = visible.name
         except Cancelled:
             result.reason = "cancelled"
         except ActionUnavailable:

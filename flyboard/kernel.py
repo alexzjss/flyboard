@@ -148,8 +148,9 @@ class Kernel:
                     if run.traces or run.reason not in {"no_verified_steps", "invalid_next_step"}:
                         outcome.ok, outcome.reason, outcome.traces = run.ok, run.reason, run.traces
                         outcome.layer = "L2-loop"
-                        if run.ok and not is_follow_up(text):
-                            self._learn(text, Proposal(program, 1.0, env=env), initial, run, outcome)
+                        if run.ok:
+                            if not is_follow_up(text):
+                                self._learn(text, Proposal(program, 1.0, env=env), initial, run, outcome)
                         elif run.reason == "ask":
                             self.io.notify("Qual resultado ou controle do aplicativo você quer usar?")
                         elif run.reason != "cancelled":
@@ -180,10 +181,13 @@ class Kernel:
                 if not self.io.confirm(prompt):
                     outcome.reason = "declined"
                     break
+            app_identity = self.platform.app_context()[0] if self.in_app and proposal.skill else None
             run = self.interpreter.run(proposal.program, proposal.env, envelope=self.envelope, approved=approved)
             outcome.traces += run.traces
             outcome.ok, outcome.reason = run.ok, run.reason
             if run.ok:
+                if app_identity is not None:
+                    self.in_app.remember(app_identity, text, proposal.program, proposal.env, run)
                 self._learn(text, proposal, graph, run, outcome)
                 break
             # A step that failed its post-condition has already acted: never run it a second time.
