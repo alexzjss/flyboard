@@ -134,6 +134,15 @@ def test_done_after_irrelevant_change_is_unverified_and_not_learned():
     assert not kernel.store.skills
 
 
+def test_open_new_tab_and_search_routes_to_loop_not_app_launch():
+    desktop = Desktop("firefox.exe", [[], [search_box()], [control("page", "Flyboard", role="link")]])
+    script = Script(key("ctrl+t"), set_text("Flyboard"), key("enter"), NextDecision("done"))
+    kernel = Kernel(desktop, ScriptedIO([True, True]), next_step=script)
+    outcome = kernel.command("abra nova aba e pesquise Flyboard")
+    assert outcome.ok and outcome.layer == "L2-loop"
+    assert desktop.actions == ["ctrl+t", "Flyboard", "enter"]
+
+
 @pytest.mark.parametrize(("control_", "step", "label"), [
     (control("other", "Unrelated control"), invoke("other"), "Unrelated control"),
     (search_box(), set_text("Flyboard"), "Buscar"),

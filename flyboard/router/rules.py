@@ -20,6 +20,7 @@ _ON = r"marque|marca|ative|ativa|check|enable|tick"
 _OFF = r"desmarque|desmarca|desative|desativa|uncheck|disable"
 _SELECT = r"selecione|seleciona|escolha|select|choose"
 _OPEN = r"abra|abrir|open|launch"
+_OPEN_SURFACE = re.compile(r"(?:nov[ao] (?:aba|janela)|new (?:tab|window))\b")
 _SCROLL = r"role|rolar|rola|scroll"
 _KEY = r"aperte|pressione|tecle|use|press|hit"
 _NEXT = r"pr[oó]xim[oa]|seguinte|next"
@@ -374,6 +375,8 @@ class RuleLayer:
                 app = restore(match["t"]).strip()
                 if not match["t"].startswith("\x00"):
                     app = re.sub(r"\s+app$", "", app, flags=re.I)
+                    if _OPEN_SURFACE.match(_fold(app)):
+                        return None
                 if not re.fullmatch(r"[^\W\d_][\w .-]{0,79}", app) or len(app.split()) > 5:
                     return None
                 steps.append(Step("open", text=quote(app), intent=intent))
