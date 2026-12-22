@@ -136,10 +136,15 @@ def test_notebook_uses_l9_adapter_and_compiles():
     assert fly_l11_kaggle.L9_KERNEL.endswith("/flyboard-l9-fly-sft")
 
 
-def test_resume_preserves_adapter_and_regenerates_frozen_eval_inputs(tmp_path, monkeypatch):
-    archive = tmp_path / "l11-adapter.zip"
-    with ZipFile(archive, "w") as bundle:
-        bundle.writestr("adapter_config.json", "{}")
+@pytest.mark.parametrize("extracted", [False, True])
+def test_resume_preserves_adapter_and_regenerates_frozen_eval_inputs(tmp_path, monkeypatch, extracted):
+    archive = tmp_path / ("l11-adapter" if extracted else "l11-adapter.zip")
+    if extracted:
+        archive.mkdir()
+        (archive / "adapter_config.json").write_text("{}")
+    else:
+        with ZipFile(archive, "w") as bundle:
+            bundle.writestr("adapter_config.json", "{}")
     output, work = tmp_path / "output", tmp_path / "work"
     output.mkdir()
     work.mkdir()
@@ -147,7 +152,8 @@ def test_resume_preserves_adapter_and_regenerates_frozen_eval_inputs(tmp_path, m
     monkeypatch.setattr(fly_l11_kaggle, "module", lambda *args: calls.append(args))
     adapter, data, regression = fly_l11_kaggle.resume(work, output, archive)
     assert (adapter / "adapter_config.json").read_text() == "{}"
-    assert (output / archive.name).read_bytes() == archive.read_bytes()
+    with ZipFile(output / "l11-adapter.zip") as bundle:
+        assert bundle.read("adapter_config.json") == b"{}"
     assert regression == work / "l9/test.jsonl"
     assert calls[-1][-6:] == ("--count", "0", "--calibration-count", "0", "--test-count", "320")
     for split in ("val", "test"):

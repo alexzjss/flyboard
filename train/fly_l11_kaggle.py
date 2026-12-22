@@ -141,8 +141,14 @@ def train(work, output, l9_archive, reviewed=None):
 
 def resume(work, output, archive):
     adapter, data, replay = work / "l11-adapter", work / "l11", work / "l9"
-    shutil.unpack_archive(archive, adapter)
-    for artifact, name in ((archive, "l11-adapter.zip"), (archive.with_name("l11-run.json"), "l11-run.json")):
+    if archive.is_dir():
+        shutil.copytree(archive, adapter)
+        shutil.make_archive(str(output / "l11-adapter"), "zip", adapter)
+        artifacts = ()
+    else:
+        shutil.unpack_archive(archive, adapter)
+        artifacts = ((archive, "l11-adapter.zip"),)
+    for artifact, name in (*artifacts, (archive.with_name("l11-run.json"), "l11-run.json")):
         target = output / name
         if artifact.is_file() and artifact.resolve() != target.resolve():
             shutil.copyfile(artifact, target)
@@ -159,7 +165,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--l9-archive", type=Path, help="fly-sft.zip from the L9 notebook")
-    source.add_argument("--resume-export", type=Path, help="l11-adapter.zip from a finished training run")
+    source.add_argument("--resume-export", type=Path, help="Saved l11-adapter.zip or its extracted directory")
     parser.add_argument("--reviewed", type=Path, help="Reviewed training examples from the JSONL ingester")
     args = parser.parse_args()
     if args.resume_export and args.reviewed:
