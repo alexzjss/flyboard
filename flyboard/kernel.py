@@ -63,7 +63,7 @@ class Kernel:
         self.envelope = envelope or Envelope()
         self.interpreter = Interpreter(platform, io, self.cancel, grounder)
         if layers is None:
-            layers = [SkillLayer(self.store), RuleLayer()]
+            layers = [SkillLayer(self.store), RuleLayer(system=hasattr(platform, "system_action"))]
             if policy:
                 layers.append(ModelLayer(policy))
             if grounder:

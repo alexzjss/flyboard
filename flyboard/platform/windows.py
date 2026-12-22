@@ -166,6 +166,18 @@ class _Win32:
         self._bind(self.user, "SetProcessDpiAwarenessContext", wt.BOOL, wt.HANDLE)
         self._bind(self.user, "SetThreadDpiAwarenessContext", wt.HANDLE, wt.HANDLE)
         self._bind(self.user, "GetForegroundWindow", wt.HWND)
+        self._bind(self.user, "GetWindowThreadProcessId", wt.DWORD, wt.HWND, ct.POINTER(wt.DWORD))
+        self._bind(self.user, "IsWindowVisible", wt.BOOL, wt.HWND)
+        self._bind(self.user, "IsIconic", wt.BOOL, wt.HWND)
+        self._bind(self.user, "ShowWindowAsync", wt.BOOL, wt.HWND, ct.c_int)
+        self._bind(self.user, "SetForegroundWindow", wt.BOOL, wt.HWND)
+        self._bind(self.user, "GetClassNameW", ct.c_int, wt.HWND, wt.LPWSTR, ct.c_int)
+        self._enum_callback = ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+        self._bind(self.user, "EnumWindows", wt.BOOL, self._enum_callback, wt.LPARAM)
+        self._bind(self.kernel, "OpenProcess", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
+        self._bind(self.kernel, "QueryFullProcessImageNameW", wt.BOOL, wt.HANDLE, wt.DWORD,
+                   wt.LPWSTR, ct.POINTER(wt.DWORD))
+        self._bind(self.kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
         self._bind(self.user, "GetCursorPos", wt.BOOL, ct.POINTER(wt.POINT))
         self._bind(self.user, "GetWindowRect", wt.BOOL, wt.HWND, ct.POINTER(wt.RECT))
         self._bind(self.user, "GetWindowLongW", wt.LONG, wt.HWND, ct.c_int)
@@ -184,6 +196,45 @@ class _Win32:
         if not hwnd or not self.user.GetWindowRect(hwnd, ct.byref(r)):
             return 0, Rect(0, 0, 0, 0)
         return hwnd, Rect(r.left, r.top, r.right, r.bottom)
+
+    def process_name(self, hwnd: int) -> str:
+        if not hwnd:
+            return ""
+        pid = wt.DWORD()
+        self.user.GetWindowThreadProcessId(hwnd, ct.byref(pid))
+        handle = self.kernel.OpenProcess(0x1000, False, pid.value)
+        if not handle:
+            return ""
+        try:
+            size = wt.DWORD(32768)
+            path = ct.create_unicode_buffer(size.value)
+            if self.kernel.QueryFullProcessImageNameW(handle, 0, path, ct.byref(size)):
+                return Path(path.value).name.casefold()
+        finally:
+            self.kernel.CloseHandle(handle)
+        return ""
+
+    def is_app_window(self, hwnd: int) -> bool:
+        name = ct.create_unicode_buffer(128)
+        return bool(hwnd and self.user.IsWindowVisible(hwnd) and self.user.GetClassNameW(hwnd, name, len(name))
+                    and name.value not in {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"})
+
+    def app_windows(self, executable: str) -> list[int]:
+        matches = []
+
+        @self._enum_callback
+        def collect(hwnd, _):
+            if self.is_app_window(hwnd) and self.process_name(hwnd) == executable:
+                matches.append(hwnd)
+            return True
+
+        self.user.EnumWindows(collect, 0)
+        return matches
+
+    def activate(self, hwnd: int) -> None:
+        if self.user.IsIconic(hwnd):
+            self.user.ShowWindowAsync(hwnd, 9)  # SW_RESTORE
+        self.user.SetForegroundWindow(hwnd)
 
     def send(self, batch: list[_Input]) -> None:
         if batch and self.user.SendInput(len(batch), (_Input * len(batch))(*batch), ct.sizeof(_Input)) != len(batch):
@@ -856,6 +907,14 @@ class UIAPlatform:
             vk = _MEDIA_KEYS[str(action.value)]
             self._send([_key(vk), _key(vk, up=True)])
             return SystemResult.UNVERIFIED
+        if action.op in {SystemOp.OPEN_APP, SystemOp.FOCUS_APP}:
+            from flyboard.platform.windows_system import app_action
+
+            return app_action(self, str(action.value), action.op is SystemOp.OPEN_APP)
+        if action.op is SystemOp.SEARCH:
+            from flyboard.platform.windows_system import search
+
+            return search(self, str(action.value))
         return SystemResult.UNAVAILABLE
 
     def set_value(self, node: Node, text: str) -> None:

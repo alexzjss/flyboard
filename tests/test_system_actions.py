@@ -2,8 +2,9 @@ from contextlib import contextmanager
 
 import pytest
 
-from flyboard.core.graph import UIGraph
+from flyboard.core.graph import Node, UIGraph
 from flyboard.core.io import ScriptedIO
+from flyboard.core.safety import CancelToken
 from flyboard.core.system import SystemAction, SystemResult
 from flyboard.dsl import FlySyntaxError, loads_program
 from flyboard.kernel import Kernel
@@ -31,6 +32,9 @@ class Desktop:
     ("silencie o som", 'volume "mute"'),
     ("próxima faixa", 'media "next"'),
     ("play/pause", 'media "play_pause"'),
+    ("abra o Spotify", 'open_app "spotify"'),
+    ("foque o Explorador de Arquivos", 'focus_app "explorer"'),
+    ("search for Calculadora", 'search "Calculadora"'),
 ])
 def test_l1_system_commands(command, fly):
     desktop, io = Desktop(), ScriptedIO()
@@ -79,3 +83,65 @@ def test_core_audio_verifies_read_back(monkeypatch, readback, expected):
 
     monkeypatch.setattr(windows_system, "_audio_endpoint", audio)
     assert windows_system.volume(35) is expected
+
+
+def test_focus_checks_foreground_executable(monkeypatch):
+    class Win:
+        foreground = 1
+
+        def window(self):
+            return self.foreground, None
+
+        def process_name(self, hwnd):
+            return {1: "notepad.exe", 2: "spotify.exe"}[hwnd]
+
+        def is_app_window(self, hwnd):
+            return True
+
+        def app_windows(self, executable):
+            assert executable == "spotify.exe"
+            return [2]
+
+        def activate(self, hwnd):
+            self.foreground = hwnd
+
+    desktop = Desktop()
+    desktop._win, desktop.cancel = Win(), CancelToken()
+    assert windows_system.app_action(desktop, "spotify", False) is SystemResult.VERIFIED
+    assert desktop._win.foreground == 2
+    desktop._win.foreground = 1
+    monkeypatch.setattr(desktop._win, "activate", lambda hwnd: None)
+    monkeypatch.setattr(windows_system, "_until", lambda cancel, check: check())
+    assert windows_system.app_action(desktop, "spotify", False) is SystemResult.UNVERIFIED
+
+
+def test_start_search_never_runs_a_result():
+    class Search(Desktop):
+        cancel = CancelToken()
+        opened = False
+        value = ""
+        keys = []
+
+        def window(self):
+            return 1, None
+
+        def process_name(self, hwnd):
+            return "searchhost.exe" if self.opened else "notepad.exe"
+
+        def snapshot(self):
+            node = Node("box", "textbox", value=self.value, states=frozenset({"focused", "editable"}))
+            return UIGraph({"box": node})
+
+        def press(self, keys):
+            self.keys.append(keys)
+            if keys == "win+s":
+                self.opened = True
+
+        def insert_text(self, value):
+            self.value = value
+
+    desktop = Search()
+    desktop._win = desktop
+    assert windows_system.search(desktop, "Calculadora") is SystemResult.VERIFIED
+    assert desktop.keys == ["win+s", "ctrl+a"]
+    assert desktop.value == "Calculadora"

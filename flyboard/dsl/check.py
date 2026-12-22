@@ -18,7 +18,7 @@ def static_risk(step: Step) -> Risk:
     """Upper bound knowable without a screen. The runtime gate re-classifies against the real node."""
     if step.op in {"wait", "confirm"}:
         return Risk.OBSERVE
-    if step.op in {"focus", "scroll", "open"}:
+    if step.op in {"focus", "scroll", "open", "open_app", "focus_app", "search"}:
         return Risk.NAVIGATE
     if step.op == "key":
         return Risk.COMMIT if any(k in (step.text or "").lower() for k in ("enter", "return", "delete")) \

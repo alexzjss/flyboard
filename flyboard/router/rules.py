@@ -23,7 +23,7 @@ _SCROLL = r"role|rolar|rola|scroll"
 _KEY = r"aperte|pressione|tecle|use|press|hit"
 _NEXT = r"pr[oó]xim[oa]|seguinte|next"
 _PREVIOUS = r"anterior|previous|prev"
-_SYSTEM_VERBS = r"ajuste|defina|coloque|silencie|re[aá]tive|pause|toque|play|resume|mute|unmute|set|pule|volte"
+_SYSTEM_VERBS = r"ajuste|defina|coloque|silencie|re[aá]tive|play|mute|unmute|set|pule|volte|pesquise|procure|search|foque|focus"
 _VERBS = "|".join((_CLICK, _WRITE, _FILL, _OFF, _ON, _SELECT, _OPEN, _SCROLL, _KEY, _NEXT, _PREVIOUS, _SYSTEM_VERBS))
 _ART = r"(?:(?:em|no|na|o|a|on|the)\s+)*"
 _RELATIVE = re.compile(rf"(?:(?:v[aá]|go)\s+(?:para|to)\s+{_ART})?(?P<t>{_NEXT}|{_PREVIOUS})", re.IGNORECASE)
@@ -91,6 +91,20 @@ def element_query(command: str) -> str | None:
 
 def _system_step(text: str) -> Step | None:
     folded = _fold(text.rstrip(".!"))
+    if match := re.fullmatch(r"(?:abra|abrir|open|launch|foque|focus|va para|switch to) (?:o |a |the )?(.+)", folded):
+        aliases = {
+            "edge": "edge", "microsoft edge": "edge", "chrome": "chrome", "google chrome": "chrome",
+            "firefox": "firefox", "mozilla firefox": "firefox", "brave": "brave", "spotify": "spotify",
+            "explorador": "explorer", "explorador de arquivos": "explorer", "file explorer": "explorer",
+            "explorer": "explorer", "bloco de notas": "notepad", "notepad": "notepad",
+        }
+        if app := aliases.get(match[1].strip('"\'')):
+            mode = "open_app" if folded.split()[0] in {"abra", "abrir", "open", "launch"} else "focus_app"
+            return Step(mode, text=app, intent=quote(text))
+    if match := re.fullmatch(r"(?:pesquise|procure|search)(?: por| for)?\s+(.+)", text, re.IGNORECASE):
+        query = match[1].strip()
+        if 0 < len(query) <= 160 and query.isprintable():
+            return Step("search", text=quote(query), intent=quote(text))
     if match := re.fullmatch(
             r"(?:(?:ajuste|defina|coloque|set) (?:o |the )?)?volume (?:para |em |to )?([0-9]{1,3})\s*%?", folded):
         if int(match[1]) <= 100:
@@ -158,11 +172,12 @@ def _unique_selector(node: Node, graph: UIGraph, op: str = "", *, within: Select
 class RuleLayer:
     name = "L1"
 
-    def __init__(self, min_score: float = 0.6, margin: float = 0.05, *, ranker=None) -> None:
+    def __init__(self, min_score: float = 0.6, margin: float = 0.05, *, ranker=None, system: bool = False) -> None:
         from flyboard.router.ranker import ElementRanker
 
         self.min_score, self.margin = min_score, margin
         self.ranker = ranker if ranker is not None else ElementRanker()
+        self.system = system
 
     def propose(self, request: Request, graph: UIGraph) -> Proposal | None:
         quoted: list[str] = []
@@ -244,7 +259,7 @@ class RuleLayer:
             clause = clauses[index]
             if not clause:
                 continue
-            if system := _system_step(restore(clause)):
+            if self.system and (system := _system_step(restore(clause))):
                 steps.append(system)
                 continue
             ambiguous_boundary = (index + 2 < len(clauses) and _BARE_CONJUNCTION.fullmatch(clauses[index + 1])
