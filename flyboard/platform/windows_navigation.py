@@ -31,10 +31,10 @@ def _focused_tabs(graph, tabs):
     if not focus or len({tab.parent for tab in tabs}) < 2:
         return tabs
     ancestors = [focus, *graph.ancestors(focus)]
+    if tab := next((node for node in ancestors if node in tabs), None):
+        return [node for node in tabs if node.parent == tab.parent]
 
     def distance(tab):
-        if tab in ancestors:
-            return 0
         return min((i + j + 1 for i, node in enumerate(ancestors)
                     for j, parent in enumerate(graph.ancestors(tab)) if node.id == parent.id), default=999)
 

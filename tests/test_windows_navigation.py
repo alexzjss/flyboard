@@ -61,15 +61,22 @@ def test_tab_ambiguity_lists_options_and_does_not_invoke(desktop):
     desktop.invoke.assert_not_called()
 
 
-def test_cycle_uses_the_tab_strip_nearest_the_focused_control(desktop):
+@pytest.mark.parametrize("focus_tab", [False, True])
+def test_cycle_uses_the_tab_strip_nearest_the_focused_control(desktop, focus_tab):
     before = desktop.snapshot()
     other_strip = Node("other", "group", parent="window")
     other_tab = replace(before.get("a"), id="other-tab", parent="other")
     focused = Node("editor", "textbox", parent="strip", states=frozenset({"focused"}))
     snapshot = desktop.snapshot
-    desktop.snapshot = lambda: UIGraph({**snapshot().nodes, **{
-        node.id: node for node in (other_strip, other_tab, focused)
-    }})
+    def snapshot_with_focus():
+        nodes = {**snapshot().nodes, other_strip.id: other_strip, other_tab.id: other_tab}
+        if focus_tab:
+            nodes["a"] = replace(nodes["a"], states=nodes["a"].states | {"focused"})
+        else:
+            nodes[focused.id] = focused
+        return UIGraph(nodes)
+
+    desktop.snapshot = snapshot_with_focus
     assert nav.navigate(desktop, SystemAction.parse("cycle_tab", "next")) is SystemResult.VERIFIED
     assert desktop.invoke.call_args.args[0].id == "b"
 
