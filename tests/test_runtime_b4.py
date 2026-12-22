@@ -382,6 +382,30 @@ def test_skill_replay_preserves_raw_slots():
         assert loads(dumps(skill)) == [skill]
 
 
+def test_saved_close_shortcut_replays_only_after_confirmation(tmp_path):
+    class ClosingDesk(Desk):
+        def press(self, keys):
+            assert keys == "Control+W"
+            self.show(Node("window", "window", "Remaining tab"))
+
+    skill = Skill("close_tab", triggers=("close this tab",), steps=(Step("key", text="Control+W"),))
+    (tmp_path / "close_tab.fly").write_text(dumps(skill), encoding="utf-8")
+    desk = ClosingDesk(Node("window", "window", "Tab to close"))
+    io = ScriptedIO([False, False, False, True])
+    kernel = Kernel(desk, io, store=SkillStore(tmp_path))
+    assert kernel.store.skills["close_tab"].steps[-1] == skill.steps[0]
+
+    for _ in range(3):
+        declined = kernel.command("close this tab", continuous=True)
+        assert not declined.ok and declined.layer == "L0" and declined.reason == "declined"
+        assert desk.snapshot().get("window").name == "Tab to close"
+    accepted = kernel.command("close this tab", continuous=True)
+    assert accepted.ok and accepted.layer == "L0"
+    assert desk.snapshot().get("window").name == "Remaining tab"
+    assert len(io.prompts) == 4 and all("Control+W" in prompt for prompt in io.prompts)
+    assert kernel.store.stats["close_tab"]["runs"] == 1
+
+
 def test_literal_slot_punctuation_and_following_b4_commands():
     window = Node("window", "window", "Demo")
     store = SkillStore()
@@ -445,6 +469,41 @@ def test_skill_repair(change):
     replay = kernel.command("click Continue")
     assert replay.ok and replay.layer == "L0" and not replay.repaired
     assert desk.invoked == [edited.id]
+
+
+def test_hands_free_skill_repairs_a_renamed_field_after_writing_first_field():
+    window = Node("window", "window", "Form")
+    name = control("name", "textbox", "Nome", "window", "set_value")
+    email = control("email", "textbox", "E-mail", "window", "set_value")
+    desk = Desk(window, name, email)
+    io = ScriptedIO()
+    kernel = Kernel(desk, io)
+    assert kernel.command('preencha Nome com "Ana" e E-mail com "ana@example.com"').compiled
+
+    desk.show(window, name, replace(email, name="Seu e-mail"))
+    outcome = kernel.command('preencha Nome com "Bia" e E-mail com "bia@example.com"', continuous=True)
+    assert outcome.ok and outcome.repaired and outcome.layer == "L0+L1"
+    assert desk.snapshot().get("name").value == "Bia"
+    assert desk.snapshot().get("email").value == "bia@example.com"
+    assert not io.prompts
+
+
+def test_skill_repair_does_not_store_an_ambiguous_binding():
+    window = Node("window", "window", "Form")
+    name = control("name", "textbox", "Nome", "window", "set_value")
+    email = control("email", "textbox", "E-mail", "window", "set_value")
+    desk = Desk(window, name, email)
+    kernel = Kernel(desk, ScriptedIO())
+    learned = kernel.command('preencha Nome com "Ana" e E-mail com "ana@example.com"')
+    assert learned.compiled
+    skill = kernel.store.skills[learned.skill]
+
+    desk.show(window, name, replace(email, name="Seu e-mail"))
+    outcome = kernel.command('preencha Nome com "Bia" e E-mail com "Bia"', continuous=True)
+    assert outcome.ok and outcome.layer == "L0+L1"
+    assert desk.snapshot().get("name").value == desk.snapshot().get("email").value == "Bia"
+    assert not outcome.repaired and not outcome.compiled
+    assert kernel.store.skills[learned.skill] == skill
 
 
 def test_unnamed_dialog_button_uses_resolved_ancestry():

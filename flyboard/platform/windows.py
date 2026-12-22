@@ -167,6 +167,8 @@ class _Win32:
         self._bind(self.user, "SetThreadDpiAwarenessContext", wt.HANDLE, wt.HANDLE)
         self._bind(self.user, "GetForegroundWindow", wt.HWND)
         self._bind(self.user, "GetWindowTextW", ct.c_int, wt.HWND, wt.LPWSTR, ct.c_int)
+        self._bind(self.user, "IsWindow", wt.BOOL, wt.HWND)
+        self._bind(self.user, "PostMessageW", wt.BOOL, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
         self._bind(self.user, "GetWindowThreadProcessId", wt.DWORD, wt.HWND, ct.POINTER(wt.DWORD))
         self._bind(self.user, "IsWindowVisible", wt.BOOL, wt.HWND)
         self._bind(self.user, "IsWindowEnabled", wt.BOOL, wt.HWND)
@@ -270,6 +272,21 @@ class _Win32:
 
         self.user.EnumWindows(collect, 0)
         return matches
+
+    def named_windows(self) -> list[tuple[int, str]]:
+        matches = []
+
+        @self._enum_callback
+        def collect(hwnd, _):
+            if self.is_app_window(hwnd) and (title := self.title(hwnd)):
+                matches.append((hwnd, title))
+            return True
+
+        self.user.EnumWindows(collect, 0)
+        return matches
+
+    def request_close(self, hwnd: int) -> bool:
+        return bool(self.user.PostMessageW(hwnd, 0x0010, 0, 0))
 
     def activate(self, hwnd: int) -> None:
         if self.user.IsIconic(hwnd):
@@ -962,7 +979,17 @@ class UIAPlatform:
     def invoke(self, node: Node) -> None:
         self._call("act", "invoke", node)
 
+    def prepare_close_window(self, title: str):
+        from flyboard.platform.windows_navigation import prepare_close_window
+
+        return prepare_close_window(self, title)
+
     def system_action(self, action: SystemAction) -> SystemResult:
+        if action.op in {SystemOp.SWITCH_TAB, SystemOp.CLOSE_TAB, SystemOp.CYCLE_TAB,
+                         SystemOp.SWITCH_WINDOW, SystemOp.CLOSE_WINDOW}:
+            from flyboard.platform.windows_navigation import navigate
+
+            return navigate(self, action)
         if action.op is SystemOp.VOLUME:
             from flyboard.platform.windows_system import volume
 
@@ -977,11 +1004,19 @@ class UIAPlatform:
 
             return app_action(self, str(action.value), action.op is SystemOp.OPEN_APP)
         if action.op in {SystemOp.SEARCH, SystemOp.SEARCH_START, SystemOp.SEARCH_EXPLORER, SystemOp.SEARCH_BROWSER}:
-            from flyboard.platform.windows_system import search, search_browser, search_explorer
+            from flyboard.platform.windows_system import BROWSER_PROCESSES, search, search_browser, search_explorer
 
             handler = {SystemOp.SEARCH_EXPLORER: search_explorer, SystemOp.SEARCH_BROWSER: search_browser}.get(
                 action.op, search)
+            if action.op is SystemOp.SEARCH and self._win.process_name(self._win.window()[0]) in BROWSER_PROCESSES:
+                handler = search_browser
             return handler(self, str(action.value))
+        if action.op in {SystemOp.OPEN_SITE, SystemOp.APP_SEARCH}:
+            from flyboard.platform.windows_system import search_app, search_browser
+
+            if action.op is SystemOp.APP_SEARCH:
+                return search_app(self, str(action.value))
+            return search_browser(self, str(action.value), site=True)
         if action.op in {SystemOp.SETTINGS, SystemOp.WIFI, SystemOp.WIFI_CONNECT, SystemOp.AIRPLANE}:
             from flyboard.platform import windows_system
 

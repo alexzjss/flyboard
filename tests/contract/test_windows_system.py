@@ -45,6 +45,34 @@ def test_native_open_explorer_reports_foreground_identity(system_desktop):
     assert system_desktop._win.is_app_window(hwnd)
 
 
+def test_native_switch_named_explorer_window(system_desktop):
+    desktop = system_desktop
+    assert desktop.system_action(SystemAction.parse("open_app", "explorer")) is SystemResult.VERIFIED
+    hwnd, _ = desktop._win.window()
+    title = desktop._win.title(hwnd)
+    if not title or sum(name == title for _, name in desktop._win.named_windows()) != 1:
+        pytest.skip("Requires a uniquely named Explorer window")
+    assert desktop.system_action(SystemAction.parse("switch_window", title)) is SystemResult.VERIFIED
+    assert desktop._win.window()[0] == hwnd
+
+
+def test_native_firefox_switch_tab_when_uia_exposes_tab_items(system_desktop):
+    desktop = system_desktop
+    if not desktop._win.app_windows("firefox.exe"):
+        pytest.skip("Requires Firefox with two distinct tabs already open")
+    assert desktop.system_action(SystemAction.parse("focus_app", "firefox")) is SystemResult.VERIFIED
+    from flyboard.platform.windows_navigation import _tabs
+
+    tabs = _tabs(desktop.snapshot())
+    choices = [node for node in tabs if "selected" not in node.states and "invoke" in node.actions
+               and sum(other.name == node.name for other in tabs) == 1 and node.name]
+    if not choices:
+        pytest.skip("Firefox has no other uniquely named selectable UIA tab")
+    target = choices[0]
+    assert desktop.system_action(SystemAction.parse("switch_tab", target.name)) is SystemResult.VERIFIED
+    assert "selected" in desktop.snapshot().get(target.id).states
+
+
 def test_native_wifi_accepts_current_radio_state_without_changing_it(system_desktop):
     import asyncio
 

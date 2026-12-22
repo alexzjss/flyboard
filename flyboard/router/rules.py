@@ -8,6 +8,7 @@ from dataclasses import replace
 from difflib import SequenceMatcher
 
 from flyboard.core.graph import Node, UIGraph, norm
+from flyboard.core.system import APP_ALIASES, SITE_HOST
 from flyboard.dsl import Program, Selector, Step, quote
 from flyboard.router.base import Proposal, Request
 from flyboard.verifier import resolve
@@ -26,10 +27,11 @@ _PREVIOUS = r"anterior|previous|prev"
 _VERBS = "|".join((_CLICK, _WRITE, _FILL, _OFF, _ON, _SELECT, _OPEN, _SCROLL, _KEY, _NEXT, _PREVIOUS))
 _COMMAND_START = re.compile(rf"(?:{_VERBS})\b", re.IGNORECASE)
 _SEARCH = re.compile(r"(?:pesquise|procure|search)(?: por| for)?\s+(.+)", re.IGNORECASE)
+_APP_SEARCH = re.compile(r"(?:procure|pesquise|find|search for) (?:o |the )?(?:app|aplicativo) (.+)", re.IGNORECASE)
 _SEARCH_DESTINATION = re.compile(
     r"\s+(?:(?P<search_start>no (?:menu )?Iniciar|in (?:the )?Start(?: menu)?)"
     r"|(?P<search_explorer>no Explorador(?: de Arquivos)?|in (?:File )?Explorer)"
-    r"|(?P<search_browser>no navegador|in (?:the )?browser))[.!]?$", re.IGNORECASE)
+    r"|(?P<search_browser>no navegador|na internet|in (?:the )?browser|on the web))[.!]?$", re.IGNORECASE)
 _ART = r"(?:(?:em|no|na|o|a|on|the)\s+)*"
 _RELATIVE = re.compile(rf"(?:(?:v[aá]|go)\s+(?:para|to)\s+{_ART})?(?P<t>{_NEXT}|{_PREVIOUS})", re.IGNORECASE)
 _FIELD = r"(?:(?:o|a|the)\s+)?(?:(?:campo|field|caixa)\s+)?"
@@ -105,6 +107,31 @@ def element_query(command: str) -> str | None:
 def _system_step(clause: str, *, explorer: bool = False, restore: Callable[[str], str] = str) -> Step | None:
     text = restore(clause)
     folded = _fold(text.rstrip(".!"))
+    if match := _APP_SEARCH.fullmatch(text):
+        query = match[1].strip()
+        if 0 < len(query) <= 160 and query.isprintable():
+            return Step("app_search", text=quote(query), intent=quote(text))
+    if match := re.fullmatch(r"(?:abra|open) (?:o |the )?(?:site|website) (.+)", text, re.IGNORECASE):
+        host = match[1].strip().rstrip(".!")
+        if len(host) <= 253 and SITE_HOST.fullmatch(host):
+            return Step("open_site", text=quote(host), intent=quote(text))
+        return None
+    for pattern, op in (
+        (r"(?:mude para|v[aá] para|switch to|go to) (?:a |o |the )?(?:aba|tab) (.+)", "switch_tab"),
+        (r"(?:feche|close) (?:a |the )?(?:aba|tab) (.+)", "close_tab"),
+        (r"(?:mude para|v[aá] para|switch to|go to) (?:a |the )?(?:janela|window) (.+)", "switch_window"),
+        (r"(?:feche|close) (?:a |the )?(?:janela|window) (.+)", "close_window"),
+    ):
+        if match := re.fullmatch(pattern, text, re.IGNORECASE):
+            target = match[1].strip()
+            if 0 < len(target) <= 160 and target.isprintable():
+                return Step(op, text=quote(target), intent=quote(text))
+    for pattern, direction in (
+        (r"(?:proxima aba|aba seguinte|next tab)", "next"),
+        (r"(?:anterior aba|aba anterior|previous tab)", "previous"),
+    ):
+        if re.fullmatch(pattern, folded):
+            return Step("cycle_tab", text=direction, intent=quote(text))
     if match := re.fullmatch(
             r"(?:abra|open) (?:as |the )?(?:configuracoes|settings)(?:(?: de| do| for)?) (.+)", folded):
         pages = {"wi-fi": "wifi", "wifi": "wifi", "modo aviao": "airplane", "airplane mode": "airplane",
@@ -124,13 +151,8 @@ def _system_step(clause: str, *, explorer: bool = False, restore: Callable[[str]
         if 0 < len(profile) <= 128 and profile.isprintable() and '"' not in profile:
             return Step("wifi_connect", text=quote(profile), intent=quote(text))
     if match := re.fullmatch(r"(?:abra|abrir|open|launch|foque|focus|va para|switch to) (?:o |a |the )?(.+)", folded):
-        aliases = {
-            "edge": "edge", "microsoft edge": "edge", "chrome": "chrome", "google chrome": "chrome",
-            "firefox": "firefox", "mozilla firefox": "firefox", "brave": "brave", "spotify": "spotify",
-            "explorador": "explorer", "explorador de arquivos": "explorer", "file explorer": "explorer",
-            "explorer": "explorer", "bloco de notas": "notepad", "notepad": "notepad",
-        }
-        if app := aliases.get(match[1].strip('"\'')):
+        label = match[1].strip('"\'')
+        if app := next((app for app, names in APP_ALIASES.items() if any(_fold(name) == label for name in names)), None):
             mode = "open_app" if folded.split()[0] in {"abra", "abrir", "open", "launch"} else "focus_app"
             return Step(mode, text=app, intent=quote(text))
     if match := _SEARCH.fullmatch(clause):
@@ -323,8 +345,8 @@ class RuleLayer:
                         explorer = True
                     elif system.op in {"open_app", "focus_app"}:
                         explorer = system.text == "explorer"
-                    elif system.op in {"search", "search_start", "search_browser", "settings", "wifi", "airplane",
-                                       "wifi_connect"}:
+                    elif system.op in {"search_start", "search_browser", "settings", "airplane", "open_site",
+                                       "app_search", "switch_window"}:
                         explorer = False
                     continue
             explorer = False

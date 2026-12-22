@@ -24,8 +24,7 @@ def static_risk(step: Step) -> Risk:
     if step.op in {"focus", "scroll", "open"}:
         return Risk.NAVIGATE
     if step.op == "key":
-        return Risk.COMMIT if any(k in (step.text or "").lower() for k in ("enter", "return", "delete")) \
-            else Risk.EDIT
+        return classify(step.op, step.text or "")
     if step.op == "invoke":
         sel = step.selector
         if sel.kind not in {"node", "visual"} or sel.name is None or "{" in sel.name or "*" in sel.name:

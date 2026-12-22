@@ -1,6 +1,7 @@
 """The kernel wires the modules into the three request paths: dictation, command, composition."""
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -10,7 +11,7 @@ from flyboard.core.io import UserIO
 from flyboard.core.safety import CancelToken, Envelope, Risk, classify_target
 from flyboard.core.system import SYSTEM_OPS
 from flyboard.dsl import Program, Selector, Step, substitute
-from flyboard.executor import REPAIRABLE, UNVERIFIED, Grounder, Interpreter, RunResult, StepTrace
+from flyboard.executor import DECLINED, REPAIRABLE, UNVERIFIED, Grounder, Interpreter, RunResult, StepTrace
 from flyboard.verifier import resolve
 from flyboard.journal import Journal
 from flyboard.platform.base import Platform
@@ -27,7 +28,7 @@ from flyboard.router import (
 )
 from flyboard.skills import SkillLayer, SkillStore, compile_skill, patch
 from flyboard.skills.compiler import learned_steps
-from flyboard.speech import COMMAND, COMPOSE, DICTATION, Utterance, format_dictation
+from flyboard.speech import COMMAND, COMPOSE, CONTINUOUS, DICTATION, Utterance, format_dictation
 
 
 class Writer(Protocol):
@@ -74,6 +75,8 @@ class Kernel:
     def handle(self, utterance: Utterance) -> Outcome | None:
         if not utterance.final:
             return None  # partial hypotheses only pre-warm (ticket B3)
+        if utterance.mode == CONTINUOUS:
+            return self.command(utterance.text, continuous=True)
         if utterance.mode == DICTATION and utterance.spoken_punctuation:
             self.cancel.reset()
             return self._dictate(utterance.text, DICTATION, formatted=True)
@@ -112,11 +115,16 @@ class Kernel:
         return outcome
 
     # --- command: route -> run -> (compile | repair | escalate) --------------------------------------
-    def command(self, text: str) -> Outcome:
+    def command(self, text: str, *, continuous: bool = False) -> Outcome | None:
         began = time.perf_counter()
         self.cancel.reset()
         outcome = Outcome(False, COMMAND)
+        prefix = re.match(r"^\s*flyboard(?:\s*,\s*|\s+)", text, re.IGNORECASE) if continuous else None
+        if prefix:
+            text = text[prefix.end():]
         request, skip = Request(text), set()
+        if continuous:
+            skip.update(layer.name for layer in self.router.layers if layer.name not in {"L0", "L1", "L2"})
         proposal = None
         while True:
             graph = self.platform.snapshot()
@@ -126,10 +134,14 @@ class Kernel:
             outcome.attempts += decision.attempts
             proposal = decision.proposal
             if proposal is None:
+                if continuous and not outcome.traces:
+                    return None
                 outcome.layer, outcome.reason = "", outcome.reason or "no_route"
                 self.io.notify(f"Não sei fazer isso ainda: “{text}”.")
                 break
             outcome.layer = proposal.layer
+            if continuous and (proposal.missing or proposal.unnamed):
+                return None
             if proposal.missing and not self.io.confirm(self._partial(proposal, graph)):
                 outcome.reason = "incomplete"
                 break
@@ -155,6 +167,8 @@ class Kernel:
             acted = run.traces[-1].method not in ("", "none")
             if proposal.skill:
                 if run.reason in REPAIRABLE and not acted and self._repair(proposal, run, outcome):
+                    break
+                if outcome.reason == DECLINED:
                     break
                 self.store.record(proposal.skill, ok=False)
             # Another layer may retry from scratch only while nothing has been changed yet.
@@ -246,14 +260,14 @@ class Kernel:
             return False
         # Express the fix in the skill's own parameters: same value -> same parameter, else literal.
         by_value = {value: "{" + name + "}" for name, value in proposal.env.items()}
-        mapping = {hole: by_value.get(value, value.replace("{", "{{").replace("}", "}}"))
-                   for hole, value in fix.env.items()}
-        confirmed = {t.index: t.confirmed for t in patched.traces if t.confirmed}
-        steps = learned_steps(fix.program, mapping, fix.env, graph, patched.observations, confirmed)
-        new = patch(skill, index, steps) if steps else None
-        if new:
-            self.store.add(new)
-            outcome.repaired = True
+        if len(by_value) == len(proposal.env):
+            mapping = {hole: by_value.get(value, value.replace("{", "{{").replace("}", "}}"))
+                       for hole, value in fix.env.items()}
+            confirmed = {t.index: t.confirmed for t in patched.traces if t.confirmed}
+            steps = learned_steps(fix.program, mapping, fix.env, graph, patched.observations, confirmed)
+            if steps and (new := patch(skill, index, steps)):
+                self.store.add(new)
+                outcome.repaired = True
         self.store.record(skill, ok=True)
         outcome.skill, outcome.layer = skill.name, f"L0+{fix.layer}"
         return True

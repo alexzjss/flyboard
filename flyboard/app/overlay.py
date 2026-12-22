@@ -13,6 +13,7 @@ from flyboard.core.safety import CancelToken
 class OverlayState(str, Enum):
     IDLE = "idle"
     LISTENING = "listening"
+    MUTED = "muted"
     ACTING = "acting"
     CONFIRMING = "confirming"
     COMPOSING = "composing"
@@ -20,7 +21,7 @@ class OverlayState(str, Enum):
 
 
 STATE_LABELS = dict(zip(OverlayState, (
-    "Em espera", "Ouvindo", "Agindo", "Confirmação", "Compondo", "Parado",
+    "Em espera", "Ouvindo", "Silenciado", "Agindo", "Confirmação", "Compondo", "Parado",
 )))
 
 
@@ -137,7 +138,8 @@ class TkOverlayView:
                              command=None if use_native_buttons else lambda: io.submit_confirm(True))
         self.no = tk.Button(buttons, text=f"Não ({config.CONFIRM_NO.upper()})", takefocus=False,
                             command=None if use_native_buttons else lambda: io.submit_confirm(False))
-        tk.Button(buttons, text="Parar", takefocus=False, command=io.trigger_stop).pack(side="right")
+        self.stop = tk.Button(buttons, text="Parar", takefocus=False, command=io.trigger_stop)
+        self.stop.pack(side="right")
         if use_native_buttons:
             self._prevent_activation()
             self._install_win32_button(self.yes, True)

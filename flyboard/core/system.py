@@ -19,13 +19,28 @@ class SystemOp(str, Enum):
     WIFI = "wifi"
     WIFI_CONNECT = "wifi_connect"
     AIRPLANE = "airplane"
+    SWITCH_TAB = "switch_tab"
+    CLOSE_TAB = "close_tab"
+    CYCLE_TAB = "cycle_tab"
+    SWITCH_WINDOW = "switch_window"
+    CLOSE_WINDOW = "close_window"
+    OPEN_SITE = "open_site"
+    APP_SEARCH = "app_search"
 
 
 SYSTEM_OPS = frozenset(op.value for op in SystemOp)
 APPS = {
     "edge": "msedge.exe", "chrome": "chrome.exe", "firefox": "firefox.exe", "brave": "brave.exe",
-    "spotify": "spotify.exe", "explorer": "explorer.exe", "notepad": "notepad.exe",
+    "spotify": "spotify.exe", "explorer": "explorer.exe", "notepad": "notepad.exe", "zen": "zen.exe",
 }
+APP_ALIASES = {
+    "edge": ("Edge", "Microsoft Edge"), "chrome": ("Chrome", "Google Chrome"),
+    "firefox": ("Firefox", "Mozilla Firefox"), "brave": ("Brave", "Brave Browser"),
+    "zen": ("Zen", "Zen Browser"), "spotify": ("Spotify",),
+    "explorer": ("Explorador", "Explorador de Arquivos", "File Explorer", "Explorer"),
+    "notepad": ("Bloco de Notas", "Notepad"),
+}
+SITE_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}", re.IGNORECASE)
 SETTINGS_PAGES = {
     "wifi": ("network-wifi", ("Wi-Fi",)),
     "airplane": ("network-airplanemode", ("Modo avião", "Airplane mode")),
@@ -37,13 +52,19 @@ SETTINGS_PAGES = {
 
 
 def needs_confirmation(op: str, value: str) -> bool:
-    return op in {"wifi_connect", "airplane"} or (op == "wifi" and value != "on")
+    return op in {"wifi_connect", "airplane", "close_window", "close_tab"} or (op == "wifi" and value != "on")
 
 
 class SystemResult(Enum):
     VERIFIED = "verified"
     UNVERIFIED = "unverified"
     UNAVAILABLE = "unavailable"
+
+
+class SystemAmbiguous(Exception):
+    def __init__(self, choices: tuple[str, ...]) -> None:
+        self.choices = choices
+        super().__init__(", ".join(choices))
 
 
 @dataclass(frozen=True)
@@ -66,6 +87,14 @@ class SystemAction:
         if kind in {SystemOp.SEARCH, SystemOp.SEARCH_EXPLORER, SystemOp.SEARCH_BROWSER, SystemOp.SEARCH_START} \
                 and 0 < len(value.strip()) <= 160 and value.isprintable():
             return cls(kind, value.strip())
+        if kind in {SystemOp.SWITCH_TAB, SystemOp.CLOSE_TAB, SystemOp.SWITCH_WINDOW, SystemOp.CLOSE_WINDOW,
+                    SystemOp.APP_SEARCH}:
+            if 0 < len(value.strip()) <= 160 and value.isprintable():
+                return cls(kind, value.strip())
+        if kind is SystemOp.CYCLE_TAB and value in {"next", "previous"}:
+            return cls(kind, value)
+        if kind is SystemOp.OPEN_SITE and len(value) <= 253 and SITE_HOST.fullmatch(value):
+            return cls(kind, value.lower())
         if kind is SystemOp.SETTINGS and value in SETTINGS_PAGES:
             return cls(kind, value)
         if kind in {SystemOp.WIFI, SystemOp.AIRPLANE} and value in {"on", "off"}:

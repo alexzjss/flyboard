@@ -102,12 +102,15 @@ class PynputHotkeyBackend:
 
 class HotkeyManager:
     def __init__(self, backend: HotkeyBackend, *, on_ptt: KeyHandler,
-                 on_confirm: Callable[[bool], bool], on_stop: Callable[[], None]) -> None:
+                 on_confirm: Callable[[bool], bool], on_stop: Callable[[], None],
+                 on_mute: Callable[[], None] | None = None) -> None:
         self.backend = backend
         self.on_ptt, self.on_confirm, self.on_stop = on_ptt, on_confirm, on_stop
+        self.on_mute = on_mute
 
     def start(self) -> None:
-        self.backend.start((*config.PUSH_TO_TALK, config.CONFIRM_YES, config.CONFIRM_NO, config.STOP), self._dispatch)
+        keys = (*config.PUSH_TO_TALK, config.CONFIRM_YES, config.CONFIRM_NO, config.STOP)
+        self.backend.start((*keys, config.MUTE_LISTENING) if self.on_mute else keys, self._dispatch)
 
     def stop(self) -> None:
         self.backend.stop()
@@ -117,5 +120,7 @@ class HotkeyManager:
             self.on_ptt(config.PUSH_TO_TALK[key], pressed)
         elif pressed and key == config.STOP:
             self.on_stop()
+        elif pressed and key == config.MUTE_LISTENING and self.on_mute:
+            self.on_mute()
         elif pressed and key in (config.CONFIRM_YES, config.CONFIRM_NO):
             self.on_confirm(key == config.CONFIRM_YES)
