@@ -95,6 +95,23 @@ def test_continuous_voice_and_hotkey_mute_preserve_push_to_talk():
         app.close()
 
 
+def test_console_stop_cancels_and_mutes_continuous_voice(monkeypatch):
+    from flyboard.app.__main__ import _console
+
+    heard = []
+    product = SimpleNamespace(kernel=SimpleNamespace(handle=heard.append), stt=None, close=lambda: None)
+    app = FlyboardApp(lambda *_: product, gui=False)
+    app.start()
+    try:
+        monkeypatch.setattr(sys, "stdin", [":parar"])
+        _console(app)
+        assert app.cancel.cancelled
+        app.submit(Utterance("ignored", CONTINUOUS)).result(timeout=3)
+        assert heard == []
+    finally:
+        app.close()
+
+
 @pytest.mark.parametrize("approved", [True, False])
 def test_app_composition_shows_draft_and_only_types_after_approval(approved):
     class Writer:

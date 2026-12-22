@@ -36,8 +36,8 @@ class FlyboardApp:
         self._microphone: MicrophoneSpeech | None = None
         self.hotkeys = HotkeyManager(hotkey_backend if hotkey_backend is not None else SyntheticHotkeyBackend(),
                                      on_ptt=self._push_to_talk, on_confirm=self.overlay.submit_confirm,
-                                     on_stop=self._stop, on_mute=self._toggle_mute)
-        self.tray = TrayIcon(self.status, self.toggle_overlay, self._stop, self.request_quit, gui=gui)
+                                     on_stop=self.stop, on_mute=self._toggle_mute)
+        self.tray = TrayIcon(self.status, self.toggle_overlay, self.stop, self.request_quit, gui=gui)
         self._visible = True
         self._view: TkOverlayView | None = None
         self._quit = Event()
@@ -71,8 +71,11 @@ class FlyboardApp:
     def _toggle_mute(self) -> None:
         with self._lock:
             self._set_muted(not self._muted)
+            if self._active is not None:
+                self._set_muted(True)
+                self.overlay.trigger_stop()
 
-    def _stop(self) -> None:
+    def stop(self) -> None:
         with self._lock:
             self._set_muted(True)
             self.overlay.trigger_stop()
@@ -192,7 +195,7 @@ class FlyboardApp:
                     self.overlay.notify(f"Microfone indisponível: {error}")
             self._view = TkOverlayView.create(self.overlay, self.gui)
             if self._view:
-                self._view.stop.configure(command=self._stop)
+                self._view.stop.configure(command=self.stop)
             self.hotkeys.start()
             self.tray.start()
             if self.speech is not None:

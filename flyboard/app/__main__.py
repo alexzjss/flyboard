@@ -38,7 +38,7 @@ def _console(app: FlyboardApp) -> None:
             app.request_quit()
             break
         if line == ":parar":
-            app.overlay.trigger_stop()
+            app.stop()
         elif line in {":sim", ":não"}:
             if not app.overlay.submit_confirm(line == ":sim"):
                 print("Nenhuma confirmação pendente.", flush=True)
