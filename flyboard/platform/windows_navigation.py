@@ -106,22 +106,24 @@ def _browser_cycle(platform, action, hwnd):
     if action.op is SystemOp.SWITCH_TAB and matches(start):
         return SystemResult.VERIFIED
     limit = _CYCLE_LIMIT if action.op is SystemOp.SWITCH_TAB else 1
-    key = "ctrl+shift+tab" if action.value == "previous" else "ctrl+tab"
-    previous = start
+    key = "ctrl+shift+tab" if action.op is SystemOp.CYCLE_TAB and action.value == "previous" else "ctrl+tab"
     try:
         for _ in range(limit):
-            if win.window()[0] != hwnd:
+            if not (previous := selected()):
                 break
+            if action.op is SystemOp.SWITCH_TAB and matches(previous):
+                return SystemResult.VERIFIED
             platform.press(key)
             changed = _until(platform.cancel, lambda: (
                 state if (state := selected()) and (state[0] != previous[0]
                          or (state[1] and previous[1] and state[1] != previous[1])) else None
             ), seconds=.35)
-            if not changed or changed == start:
+            if not changed:
+                continue
+            if changed == start:
                 break
             if action.op is SystemOp.CYCLE_TAB or matches(changed):
                 return SystemResult.VERIFIED
-            previous = changed
     except ActionUnavailable:
         pass
     return SystemResult.UNVERIFIED

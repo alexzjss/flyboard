@@ -131,18 +131,19 @@ def test_browser_fallback_detects_duplicate_title_tab_identity(desktop):
 
 
 def test_switch_cycles_when_only_the_current_browser_tab_is_exposed(desktop):
-    labels = iter(["Other Page", "Hidden Target"])
+    labels = iter([None, "Other Page", "Hidden Target"])
     tab = desktop.snapshot().get("a")
     desktop.snapshot = lambda: UIGraph({tab.id: tab})
     desktop._win.title = lambda _: "Mozilla Firefox"
 
     def press(key):
         nonlocal tab
-        tab = replace(tab, id=tab.id + "-next", name=next(labels))
+        if label := next(labels):
+            tab = replace(tab, id=tab.id + "-next", name=label)
 
     desktop.press = Mock(side_effect=press)
     assert Kernel(desktop, ScriptedIO()).command("mude para a aba Hidden Target").ok
-    assert [call.args for call in desktop.press.call_args_list] == [("ctrl+tab",), ("ctrl+tab",)]
+    assert [call.args for call in desktop.press.call_args_list] == [("ctrl+tab",)] * 3
     desktop.invoke.assert_not_called()
 
 
