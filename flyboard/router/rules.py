@@ -42,6 +42,7 @@ _SPLIT = _command_split(rf"(?:{_VERBS})\b")
 _POSSIBLE_SPLIT = _command_split(r"\S")
 _BARE_CONJUNCTION = re.compile(r"\s*,?\s*(?:e|and)\s+", re.IGNORECASE)
 _EXPLICIT_CLICK = re.compile(rf"(?:{_CLICK})\s+(?:em|no|na|on)\s+", re.IGNORECASE)
+_WRITE_FIELD = re.compile(rf"(?:{_WRITE})\s+(?P<v>.+?)\s+(?:em|no|na|in|into)\s+{_FIELD}(?P<t>.+)", re.IGNORECASE)
 _PATTERNS = (
     ("select", re.compile(rf"(?:{_SELECT})\s+{_ART}(?P<t>.+?)(?:\s+(?:em|no|na|in|from)\s+(?:(?:a|the|lista|list)\s+)*(?P<scope>.+))?", re.IGNORECASE)),
     ("open", re.compile(rf"(?:{_OPEN})\s+(?:(?:o|a|the|aplicativo|app)\s+)*(?P<t>.+)", re.IGNORECASE)),
@@ -52,7 +53,7 @@ _PATTERNS = (
     ("off", re.compile(rf"(?:{_OFF})\s+{_ART}(?P<t>.+)", re.IGNORECASE)),
     ("on", re.compile(rf"(?:{_ON})\s+{_ART}(?P<t>.+)", re.IGNORECASE)),
     ("click", re.compile(rf"(?:{_CLICK})\s+{_ART}(?:(?:bot[aã]o|button|link)\s+)?(?P<t>.+)", re.IGNORECASE)),
-    ("write", re.compile(rf"(?:{_WRITE})\s+(?P<v>.+?)\s+(?:em|no|na|in|into)\s+{_FIELD}(?P<t>.+)", re.IGNORECASE)),
+    ("write", _WRITE_FIELD),
     ("fill", re.compile(rf"(?:{_FILL})\s+(?P<pairs>.+)", re.IGNORECASE)),
     ("type", re.compile(rf"(?:{_WRITE})\s+(?P<v>.+)", re.IGNORECASE)),
 )
@@ -294,7 +295,8 @@ class RuleLayer:
                     literal_type = re.fullmatch(rf"(?:{_WRITE})\s+(.+)", left, re.IGNORECASE)
                     if (_SEARCH.fullmatch(left)
                             or (not _COMMAND_START.match(right) and not system_right)
-                            or (system_right and literal_type and not _QUOTED_SLOT.fullmatch(literal_type[1]))):
+                            or (system_right and literal_type and not _WRITE_FIELD.fullmatch(left)
+                                and not _QUOTED_SLOT.fullmatch(literal_type[1]))):
                         clauses[-1] += separator + right
                         continue
                 clauses.extend((separator, right))

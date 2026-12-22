@@ -272,6 +272,16 @@ def test_windows_search_can_be_followed_by_an_explicit_command():
     assert proposal.program.steps[0].text == "Play and Pause Music"
 
 
+def test_named_field_stops_before_the_following_system_command():
+    field = Node("field", "textbox", "Mensagem", actions=frozenset({"set_value"}))
+    proposal = RuleLayer(system=True).propose(
+        Request('digite "olá" no campo Mensagem e silencie o som'), UIGraph({field.id: field}))
+    field_step, volume = proposal.program.steps
+    assert field_step.op == "set" and field_step.selector.name == "Mensagem"
+    assert proposal.env == {"v1": "olá"}
+    assert (volume.op, volume.text) == ("volume", "mute")
+
+
 def test_typing_skill_does_not_swallow_an_explicit_system_command():
     store = SkillStore()
     store.add(Skill("write", params=("text",), triggers=("type {text}",), steps=(Step("type", text="{text}"),)))
