@@ -18,7 +18,7 @@ from flyboard.dsl import (
     rewrite,
 )
 from flyboard.router.base import Proposal, Request
-from flyboard.router.rules import _CLICK, _FILL, _OFF, _ON, _PATTERNS, _QUOTED, _SPLIT, _WRITE, _shortcut, similarity
+from flyboard.router.rules import _CLICK, _FILL, _OFF, _ON, _PATTERNS, _QUOTED, _SPLIT, _WRITE, _fold, _shortcut
 from flyboard.verifier import resolve
 
 ASK = 0.9  # an unnamed target is put to the user only when the model is at least this sure
@@ -178,4 +178,10 @@ class VisualLayer:
 
 
 def visual_in_tree(target: str, graph: UIGraph) -> bool:
-    return any(similarity(target.replace("-", " "), node.name.replace("-", " ")) >= 0.6 for node in graph)
+    name = _fold(target.replace("-", " "))
+    click_roles = {"button", "link", "menuitem", "tab", "checkbox", "radio"}
+    return bool(name) and any(
+        (node.actions & {"invoke", "toggle"} or node.role in click_roles)
+        and _fold(node.name.replace("-", " ")) == name
+        for node in graph
+    )

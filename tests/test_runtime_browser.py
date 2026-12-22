@@ -7,7 +7,8 @@ from flyboard.core.io import ScriptedIO
 from flyboard.core.safety import Envelope, Risk
 from flyboard.dsl import Program, Selector, Step, loads, loads_program
 from flyboard.executor import Interpreter, StepTrace
-from flyboard.router.model import ModelLayer, uncovered
+from flyboard.router.base import Request
+from flyboard.router.model import ModelLayer, VisualLayer, uncovered
 from flyboard.kernel import Kernel
 from flyboard.platform.browser import BrowserPlatform
 from flyboard.skills import SkillStore
@@ -256,6 +257,21 @@ def test_visual_abstains_for_ax_targets_and_nonclick_requests(page, query):
     page.page.locator("#next").evaluate("(node) => node.disabled = true")
     outcome = Kernel(page, ScriptedIO(), grounder=Grounder()).command(query)
     assert not outcome.ok and outcome.layer != "L2v"
+
+
+@pytest.mark.parametrize("element", ["<h2>Gravar áudio</h2>", "<button>Gravar vídeo</button>"])
+def test_visual_fallback_ignores_nonmatching_accessible_names(page, element):
+    page.page.evaluate("(html) => document.body.insertAdjacentHTML('afterbegin', html)", element)
+
+    class Grounder:
+        def ground(self, description, png, size):
+            canvas = next(n for n in page.snapshot() if n.role == "canvas")
+            return canvas.bbox.left + 30, canvas.bbox.top + 30, 1.0
+
+    layer = VisualLayer()
+    assert layer.propose(Request("clique em gravar"), page.snapshot()) is not None
+    outcome = Kernel(page, ScriptedIO(), grounder=Grounder(), layers=[layer]).command("clique em gravar")
+    assert outcome.reason == "unverified" and status(page) == "Gravando"
 
 
 def test_policy_model_layer_and_prompt_injection_envelope(page):
