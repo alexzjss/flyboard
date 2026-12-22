@@ -107,7 +107,8 @@ def test_continuous_unrecognized_or_incomplete_model_output_never_prompts():
     platform.system_action.assert_not_called()
 
 
-def test_hands_free_edit_needs_prefix_or_confirmation():
+@pytest.mark.parametrize("prefix", ["", "Flyboard, "])
+def test_hands_free_edit_does_not_require_prefix_or_confirmation(prefix):
     io = ScriptedIO()
     field = Node("edit", "textbox", states=frozenset({"focused", "editable"}), value="")
     nodes = {field.id: field}
@@ -115,11 +116,18 @@ def test_hands_free_edit_needs_prefix_or_confirmation():
                                insert_text=Mock(side_effect=lambda text: nodes.update(edit=replace(field, value=text))),
                                wait_settled=lambda *_: True)
     kernel = Kernel(platform, io)
-    assert kernel.handle(Utterance("type ambient text", CONTINUOUS)).reason == "declined"
-    platform.insert_text.assert_not_called()
-    assert len(io.prompts) == 1
-    kernel.handle(Utterance("Flyboard, type wanted text", CONTINUOUS))
+    assert kernel.handle(Utterance(f"{prefix}type wanted text", CONTINUOUS)).ok
     platform.insert_text.assert_called_once_with("wanted text")
+    assert not io.prompts
+
+
+def test_hands_free_close_still_requires_confirmation():
+    io = ScriptedIO()
+    platform = SimpleNamespace(snapshot=lambda: UIGraph({}), system_action=Mock())
+    kernel = Kernel(platform, io)
+    assert kernel.handle(Utterance("feche a janela Relatório", CONTINUOUS)).reason == "declined"
+    platform.system_action.assert_not_called()
+    assert len(io.prompts) == 1
 
 
 def test_cuda_transcribe_error_retries_on_cpu_and_stays_there(monkeypatch):
