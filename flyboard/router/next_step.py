@@ -279,7 +279,10 @@ class InAppLoop:
                 decision = self.policy.next_step(request, context)
                 cancel.check()
                 if decision.kind == "done":
-                    result.ok = bool(steps) and _goal_satisfied(
+                    if not steps:
+                        result.reason = "no_verified_steps"
+                        break
+                    result.ok = _goal_satisfied(
                         request, context, initial, graph, steps, initial_title, result.observations)
                     result.reason = "" if result.ok else "goal_unverified"
                     if result.ok:

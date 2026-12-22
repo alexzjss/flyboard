@@ -9,6 +9,7 @@ from flyboard.core.io import ScriptedIO
 from flyboard.core.system import SystemResult
 from flyboard.dsl import Selector, Step
 from flyboard.kernel import Kernel
+from flyboard.router import ModelLayer
 from flyboard.router.next_step import NextDecision, Trajectories
 from flyboard.speech import CONTINUOUS, Utterance
 
@@ -134,6 +135,18 @@ def test_done_after_irrelevant_change_is_unverified_and_not_learned():
     assert not outcome.ok and outcome.reason == "goal_unverified"
     assert not outcome.compiled
     assert not kernel.store.skills
+
+
+def test_done_without_acting_falls_back_to_model_routing():
+    class Policy:
+        def plan(self, request, screen):
+            return 'invoke button "Flyboard" -- open Flyboard', 1.0
+
+    desktop = Desktop("claude.exe", [[control("chat", "Flyboard")], [Node("name", "heading", "Flyboard")]])
+    kernel = Kernel(desktop, ScriptedIO([True]), layers=[ModelLayer(Policy())], next_step=Script(NextDecision("done")))
+    outcome = kernel.command('mude para o chat "Flyboard"')
+    assert outcome.ok and outcome.layer == "L2"
+    assert desktop.actions == ["chat"]
 
 
 def test_open_new_tab_and_search_routes_to_loop_not_app_launch():
