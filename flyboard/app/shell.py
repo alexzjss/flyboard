@@ -128,11 +128,14 @@ class FlyboardApp:
                     return result
                 spoken = "".join(char for char in unicodedata.normalize("NFD", utterance.text.casefold())
                                  if not unicodedata.combining(char))
-                control = re.fullmatch(
-                    r"(?:flyboard[\s,]+)?(silenci(?:a|o|ar)|fica quieto|mute|volta)[.!]?", spoken.strip())
-                if control:
-                    self._set_muted(control[1].lower() != "volta")
-                if control or self._muted:
+                spoken = spoken.strip()
+                resume = re.fullmatch(r"(?:flyboard[\s,]+)?volta[.!]?", spoken)
+                silence = re.fullmatch(
+                    r"(?:flyboard[\s,]+)?(?:silencio|fica quieto|pare de ouvir)[.!]?|"
+                    r"flyboard[\s,]+(?:mute|silencia|silenciar)[.!]?", spoken)
+                if resume or silence:
+                    self._set_muted(bool(silence))
+                if resume or silence or self._muted:
                     result.set_result(None)
                     return result
             checkpoint = self._checkpoint()

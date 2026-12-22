@@ -73,8 +73,9 @@ def test_overlay_aborts_when_the_platform_cancels_its_token():
     assert not overlay.submit_confirm(True)
 
 
-@pytest.mark.parametrize("phrase", ["silêncio", "silencia", "silenciar", "fica quieto", "mute"])
-@pytest.mark.parametrize("prefix", ["", "Flyboard, "])
+@pytest.mark.parametrize(("phrase", "prefix"), [
+    (phrase, prefix) for phrase in ("silêncio", "fica quieto", "pare de ouvir") for prefix in ("", "Flyboard, ")
+] + [(phrase, "Flyboard, ") for phrase in ("mute", "silencia", "silenciar")])
 def test_continuous_voice_and_hotkey_mute_preserve_push_to_talk(phrase, prefix):
     heard = []
     backend = SyntheticHotkeyBackend()
@@ -85,6 +86,8 @@ def test_continuous_voice_and_hotkey_mute_preserve_push_to_talk(phrase, prefix):
         def say(text, mode=CONTINUOUS):
             return app.submit(Utterance(text, mode)).result(timeout=3)
 
+        for phrase_for_audio in ("mute", "mudo", "silencie o som"):
+            say(phrase_for_audio)
         say(f"{prefix}{phrase}")
         say("ignored")
         say("explicit", COMMAND)
@@ -92,7 +95,7 @@ def test_continuous_voice_and_hotkey_mute_preserve_push_to_talk(phrase, prefix):
         say("heard")
         backend.emit(config.MUTE_LISTENING)
         say("ignored again")
-        assert [item.text for item in heard] == ["explicit", "heard"]
+        assert [item.text for item in heard] == ["mute", "mudo", "silencie o som", "explicit", "heard"]
     finally:
         app.close()
 
