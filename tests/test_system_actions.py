@@ -155,6 +155,17 @@ def test_start_search_never_runs_a_result():
     assert desktop.value == "Calculadora"
 
 
+def test_open_uses_topmost_window_when_chrome_has_multiple_windows():
+    active = [1]
+    win = SimpleNamespace(window=lambda: (active[0], None),
+                          process_name=lambda hwnd: "explorer.exe" if hwnd == 1 else "chrome.exe",
+                          is_app_window=lambda hwnd: True, app_windows=lambda exe: [3, 2],
+                          activate=lambda hwnd: active.__setitem__(0, hwnd))
+    desktop = SimpleNamespace(_win=win, cancel=CancelToken())
+    assert windows_system.app_action(desktop, "chrome", True) is SystemResult.VERIFIED
+    assert active == [3]
+
+
 @pytest.mark.parametrize(("command", "op", "value"), [
     ("desligue o Wi-Fi", "wifi", "off"),
     ('conecte à rede "Minha Rede"', "wifi_connect", "Minha Rede"),

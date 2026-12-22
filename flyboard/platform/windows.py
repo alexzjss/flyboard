@@ -220,6 +220,7 @@ class _Win32:
                     and name.value not in {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"})
 
     def app_windows(self, executable: str) -> list[int]:
+        """Return matching top-level windows in foreground-to-background order."""
         matches = []
 
         @self._enum_callback

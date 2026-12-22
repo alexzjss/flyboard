@@ -78,8 +78,6 @@ def app_action(platform, app: str, launch: bool) -> SystemResult:
     if active():
         return SystemResult.VERIFIED
     candidates = win.app_windows(exe)
-    if len(candidates) > 1:
-        return SystemResult.UNAVAILABLE
     if candidates:
         win.activate(candidates[0])
     elif launch and (target := _launch_target(app)):
