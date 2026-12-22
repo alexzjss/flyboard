@@ -61,12 +61,18 @@ Ele fica na bandeja do sistema, com um painel discreto que mostra o que está fa
 | Segurar **F8** | Ditado: escreve o que você fala no campo em foco |
 | Segurar **F9** | Comando: "preencha…", "marque…", "clique em…" |
 | Segurar **F10** | Composição: redigir um texto curto |
+| **F11** | Silencia ou retoma a escuta contínua |
 | **F6** / **F7** | Confirmar / recusar uma ação sensível |
 | **Pause** | Parar imediatamente |
 
 Sem microfone, use o modo console: rode `scripts\start_flyboard.ps1 -NoGui` e digite os pedidos.
 
 ### Comandos de sistema (Windows)
+
+Com o microfone disponível, a escuta contínua começa ao iniciar o Flyboard. Diga “Flyboard, silêncio” ou “Flyboard, volta” para alternar por voz. Silenciado, o Flyboard ainda processa áudio localmente para reconhecer a frase de reativação, mas ignora outros comandos contínuos. F8–F10 continuam disponíveis.
+
+- **Abas e janelas:** “mude para a aba X”, “próxima aba”, “vá para a janela Y” ou “feche a janela Y”. Fechar abas e janelas exige confirmação. Ações em abas dependem dos controles de acessibilidade do aplicativo; em navegadores conhecidos, a troca pode usar atalhos quando não há abas expostas.
+- **Navegador e apps:** “pesquise X” com o navegador em foco, “abra o site example.org” ou “procure o app Spotify”. Fora do catálogo, a busca abre o Iniciar sem executar resultados automaticamente.
 
 - **Áudio:** “ajuste o volume para 35%”, “silencie o som”, “pause a música” ou “próxima faixa”. As teclas de mídia controlam a sessão que o Windows seleciona, não necessariamente o Spotify.
 - **Apps e busca:** “abra o Spotify”, “foque o Explorador de Arquivos” ou “pesquise por Calculadora”. A busca do Iniciar não executa resultados. O catálogo inclui Edge, Chrome, Firefox, Brave, Spotify, Explorador e Bloco de Notas; controle dentro de um app depende do que ele expõe via UI Automation.

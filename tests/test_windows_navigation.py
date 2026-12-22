@@ -9,7 +9,8 @@ from flyboard.core.io import ScriptedIO
 from flyboard.core.safety import CancelToken
 from flyboard.core.system import SystemAction, SystemResult
 from flyboard.kernel import Kernel
-from flyboard.platform import windows_navigation as nav
+from flyboard.platform import windows_navigation as nav, windows_system
+from flyboard.platform.windows import UIAPlatform
 
 
 @pytest.fixture
@@ -85,3 +86,52 @@ def test_zen_title_fallback_is_bounded_and_only_verifies_matching_title(desktop)
     assert desktop.press.call_count == 2
     assert nav.navigate(desktop, SystemAction.parse("switch_tab", "not present")) is SystemResult.UNVERIFIED
     assert desktop.press.call_count == 2 + nav._CYCLE_LIMIT
+
+
+@pytest.mark.parametrize("command,literal,site", [
+    ("search for Play and Pause Music", "? Play and Pause Music", False),
+    ("abra o site example.org", "https://example.org", True),
+])
+@pytest.mark.parametrize("changes", [True, False])
+def test_browser_search_and_site_need_navigation(monkeypatch, command, literal, site, changes):
+    monkeypatch.setattr(windows_system, "_until", lambda cancel, check, **_: check())
+    win = SimpleNamespace(window=lambda: (1, None), title=lambda _: "Example — Zen" if "enter" in keys and changes
+                          else "Zen", process_name=lambda _: "zen.exe")
+    box = Node("address", "textbox", automation_id="urlbar-input", value="https://start.example",
+               states=frozenset({"focused", "editable"}))
+    keys = []
+
+    def press(key):
+        nonlocal box
+        keys.append(key)
+        if key == "enter" and changes:
+            box = replace(box, value=literal if site else "https://search.example/?q=Play+and+Pause+Music")
+
+    def insert(text):
+        nonlocal box
+        assert text == literal
+        box = replace(box, value=text)
+
+    desktop = SimpleNamespace(_win=win, cancel=CancelToken(), snapshot=lambda: UIGraph({box.id: box}),
+                              press=press, insert_text=insert)
+    desktop.system_action = lambda action: UIAPlatform.system_action(desktop, action)
+    result = Kernel(desktop, ScriptedIO()).command(command)
+    assert result.ok is changes
+    assert keys == ["ctrl+l", "enter"]
+
+
+def test_app_discovery_opens_only_unique_catalog_match(monkeypatch, desktop):
+    monkeypatch.setattr(windows_system, "_launch_target", lambda app: app)
+    launch = Mock(return_value=SystemResult.VERIFIED)
+    start_search = Mock(return_value=SystemResult.VERIFIED)
+    monkeypatch.setattr(windows_system, "app_action", launch)
+    monkeypatch.setattr(windows_system, "search", start_search)
+    desktop.system_action = lambda action: UIAPlatform.system_action(desktop, action)
+    io = ScriptedIO()
+    kernel = Kernel(desktop, io)
+    assert kernel.command("procure o aplicativo Spotify").ok
+    launch.assert_called_once_with(desktop, "spotify", True)
+    assert not kernel.command("find the app Browser").ok
+    assert "Brave" in io.messages[-1] and "Zen" in io.messages[-1]
+    assert kernel.command("find the app Calculator").ok
+    start_search.assert_called_once_with(desktop, "Calculator")

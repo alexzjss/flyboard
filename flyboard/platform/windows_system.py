@@ -182,7 +182,9 @@ def search_browser(platform, query: str, *, site: bool = False) -> SystemResult:
                 from urllib.parse import urlsplit
 
                 parsed = urlsplit(url if "://" in url else "https://" + url)
-                return parsed.hostname == query and (before is None or before.value != url or win.title(hwnd) != title)
+                return parsed.hostname == query and (
+                    bool(win.title(hwnd) and win.title(hwnd) != title)
+                    or (url != literal and (before is None or before.value != url)))
             return bool((url and url != literal and (before is None or url != before.value))
                         or (win.title(hwnd) and win.title(hwnd) != title))
 

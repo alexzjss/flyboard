@@ -4,10 +4,9 @@ from __future__ import annotations
 from flyboard.core.graph import norm
 from flyboard.core.system import SystemAction, SystemAmbiguous, SystemOp, SystemResult
 from flyboard.platform.base import ActionUnavailable
-from flyboard.platform.windows_system import _until
+from flyboard.platform.windows_system import BROWSER_PROCESSES, _until
 from flyboard.router.rules import similarity
 
-_BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "zen.exe"}
 _CLOSE_LABELS = {"close", "close tab", "fechar", "fechar aba", "fechar guia"}
 _CYCLE_LIMIT = 12
 
@@ -46,7 +45,7 @@ def _window(platform, action):
 
 def _browser_cycle(platform, action, hwnd):
     win = platform._win
-    if win.process_name(hwnd) not in _BROWSERS or action.op is SystemOp.CLOSE_TAB:
+    if win.process_name(hwnd) not in BROWSER_PROCESSES or action.op is SystemOp.CLOSE_TAB:
         return SystemResult.UNAVAILABLE
     start = win.title(hwnd)
     if action.op is SystemOp.SWITCH_TAB and _match(str(action.value), [(True, start)]):
