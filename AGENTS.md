@@ -54,7 +54,13 @@ the four-step CPU fixture versus L9's 40/40. Runtime base thresholds in
 `flyboard/router/base.py`: L0 0.9, L1 0.75, L2 0.6, L2v 0.5, adjusted by risk.
 These are distinct from the vision locator's conservative 1.0 threshold.
 Calibrate on the exact model/quantization before changing deployment defaults
-or the pinned artifacts in `scripts/fetch_models.py`. No L11 weights yet.
+or the pinned artifacts in `scripts/fetch_models.py`. No L11 promotion.
+
+For experimental next-step training from the L9 adapter, use
+`notebooks/kaggle_l11.ipynb`, submitted privately with
+`python -m scripts.push_l11_kaggle`. See [L11 data and gates](eval/README-Fly.md#l11-experimental).
+The native trajectory log is redacted: ingest it for structural counts,
+not for supervision unless the missing fields were explicitly reviewed.
 
 The user-reported Windows 11 GTX 1650 Super result: L9 Q4 110–125 ms warm,
 380 ms first call (16 tokens), ~166 tok/s. 2717/4096 MiB was whole-desktop VRAM

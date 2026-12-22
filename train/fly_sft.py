@@ -10,6 +10,7 @@ from flyboard.models.prompts import (
     WRITER_SYSTEM,
     screenshot_image,
 )
+from flyboard.router.next_step import NEXT_STEP_SYSTEM
 from train.common import (
     args_for,
     completion_log_probs,
@@ -21,7 +22,8 @@ from train.common import (
     setup,
 )
 
-SYSTEM = {"policy": POLICY_SYSTEM, "ground": GROUND_SYSTEM, "writer": WRITER_SYSTEM}
+SYSTEM = {"policy": POLICY_SYSTEM, "ground": GROUND_SYSTEM, "writer": WRITER_SYSTEM,
+          "next_step": NEXT_STEP_SYSTEM}
 
 
 def encode(processor, row, directory, device):

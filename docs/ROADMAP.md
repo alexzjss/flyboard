@@ -7,9 +7,10 @@
    outcomes, not screenshots, titles, labels or field values. Where training
    needs labels, collect separate, reviewed fixtures using non-sensitive
    examples; remove account information and private content before upload.
-2. **Add an L11 Kaggle notebook** for next-action prediction. Split by workflow
-   and app, keep a frozen holdout, compare to L9 at matched safety/coverage,
-   and export L11 to GGUF without promoting it before evaluation.
+2. **Gate L11 next-action prediction** using the
+   [Kaggle notebook](../notebooks/kaggle_l11.ipynb) and frozen synthetic
+   holdout. Compare the exported GGUF to L9 on the same benchmarks; do not
+   promote it based on synthetic results alone.
 3. **Validate the loop on Windows** with real UIA after installing the local
    models. Test navigation, typing, stale focus, ambiguity, Pause/F11,
    confirmation and verifier failure. Measure from speech end to verified
