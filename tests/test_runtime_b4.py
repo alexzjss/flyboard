@@ -464,6 +464,24 @@ def test_hands_free_skill_repairs_a_renamed_field_after_writing_first_field():
     assert not io.prompts
 
 
+def test_skill_repair_does_not_store_an_ambiguous_binding():
+    window = Node("window", "window", "Form")
+    name = control("name", "textbox", "Nome", "window", "set_value")
+    email = control("email", "textbox", "E-mail", "window", "set_value")
+    desk = Desk(window, name, email)
+    kernel = Kernel(desk, ScriptedIO())
+    learned = kernel.command('preencha Nome com "Ana" e E-mail com "ana@example.com"')
+    assert learned.compiled
+    skill = kernel.store.skills[learned.skill]
+
+    desk.show(window, name, replace(email, name="Seu e-mail"))
+    outcome = kernel.command('preencha Nome com "Bia" e E-mail com "Bia"', continuous=True)
+    assert outcome.ok and outcome.layer == "L0+L1"
+    assert desk.snapshot().get("name").value == desk.snapshot().get("email").value == "Bia"
+    assert not outcome.repaired and not outcome.compiled
+    assert kernel.store.skills[learned.skill] == skill
+
+
 def test_unnamed_dialog_button_uses_resolved_ancestry():
     window = Node("window", "window", "Screen A")
     dialog = control("dialog", "dialog", "Settings")

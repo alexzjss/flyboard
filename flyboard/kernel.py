@@ -258,14 +258,14 @@ class Kernel:
             return False
         # Express the fix in the skill's own parameters: same value -> same parameter, else literal.
         by_value = {value: "{" + name + "}" for name, value in proposal.env.items()}
-        mapping = {hole: by_value.get(value, value.replace("{", "{{").replace("}", "}}"))
-                   for hole, value in fix.env.items()}
-        confirmed = {t.index: t.confirmed for t in patched.traces if t.confirmed}
-        steps = learned_steps(fix.program, mapping, fix.env, graph, patched.observations, confirmed)
-        new = patch(skill, index, steps) if steps else None
-        if new:
-            self.store.add(new)
-            outcome.repaired = True
+        if len(by_value) == len(proposal.env):
+            mapping = {hole: by_value.get(value, value.replace("{", "{{").replace("}", "}}"))
+                       for hole, value in fix.env.items()}
+            confirmed = {t.index: t.confirmed for t in patched.traces if t.confirmed}
+            steps = learned_steps(fix.program, mapping, fix.env, graph, patched.observations, confirmed)
+            if steps and (new := patch(skill, index, steps)):
+                self.store.add(new)
+                outcome.repaired = True
         self.store.record(skill, ok=True)
         outcome.skill, outcome.layer = skill.name, f"L0+{fix.layer}"
         return True
