@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 DICTATION, COMMAND, COMPOSE = "dictation", "command", "compose"
+CONTINUOUS = "continuous"
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,8 @@ class Utterance:
     audio_ms: float = 0.0    # duration of the audio
     stt_ms: float = 0.0      # key release -> final text
     spoken_punctuation: bool = False
+    capture_generation: int | None = None
+    speech_ended_at: float | None = None
 
 
 class SpeechSource(Protocol):

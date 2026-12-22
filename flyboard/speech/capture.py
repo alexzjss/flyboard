@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import threading
+from array import array
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -9,7 +11,7 @@ from queue import SimpleQueue
 from time import perf_counter
 from typing import Protocol
 
-from flyboard.speech import COMMAND, COMPOSE, DICTATION, Utterance, format_dictation
+from flyboard.speech import COMMAND, COMPOSE, CONTINUOUS, DICTATION, Utterance, format_dictation
 from flyboard.speech.engines import FRAME_BYTES, FRAME_MS, SAMPLE_RATE, Transcriber
 
 
@@ -21,6 +23,8 @@ class Press:
 @dataclass(frozen=True)
 class Release:
     at: float
+    generation: int | None = None
+    speech_ended_at: float | None = None
 
 
 CaptureEvent = Press | bytes | Release
@@ -28,6 +32,46 @@ CaptureEvent = Press | bytes | Release
 
 class VoiceActivity(Protocol):
     def is_speech(self, frame: bytes, sample_rate: int) -> bool: ...
+
+
+class ContinuousCapture:
+    def __init__(self, vad: VoiceActivity, emit: Callable[[CaptureEvent], None]) -> None:
+        self.vad, self.emit = vad, emit
+        self.no_signal_frames = 0
+        self.reset()
+
+    def reset(self) -> None:
+        self.frames: list[bytes] = []
+        self.pre_roll: deque[bytes] = deque(maxlen=5)
+        self.voiced_frames = self.trailing = 0
+        self.last_voice = 0.0
+
+    def audio(self, frame: bytes, now: float, generation: int) -> bool:
+        if len(frame) != FRAME_BYTES:
+            return False
+        samples = array("h", frame)
+        self.no_signal_frames = (self.no_signal_frames + 1
+                                 if sum(sample * sample for sample in samples) < len(samples) * 32**2 else 0)
+        voiced = self.vad.is_speech(frame, SAMPLE_RATE)
+        if voiced:
+            if not self.frames:
+                self.frames.extend(self.pre_roll)
+            self.voiced_frames += 1
+            self.trailing, self.last_voice = 0, now
+        elif self.frames:
+            self.trailing += 1
+        else:
+            self.pre_roll.append(frame)
+            return self.no_signal_frames == 10_000 // FRAME_MS
+        self.frames.append(frame)
+        if self.trailing >= 300 // FRAME_MS or len(self.frames) >= 12_000 // FRAME_MS:
+            if self.voiced_frames >= 5 and self.trailing >= 300 // FRAME_MS:
+                self.emit(Press(CONTINUOUS))
+                for block in self.frames:
+                    self.emit(block)
+                self.emit(Release(now, generation, self.last_voice))
+            self.reset()
+        return self.no_signal_frames == 10_000 // FRAME_MS
 
 
 class PushToTalk:
@@ -165,6 +209,7 @@ class LocalSpeech:
                                 formatted, mode, audio_ms=buffer.ms,
                                 stt_ms=(perf_counter() - event.at) * 1000,
                                 spoken_punctuation=mode == DICTATION and self.spoken_punctuation,
+                                capture_generation=event.generation, speech_ended_at=event.speech_ended_at,
                             )
                     mode = ""
                 elif isinstance(event, bytes) and mode:
@@ -179,7 +224,7 @@ class LocalSpeech:
                                 formatted, mode, final=False, audio_ms=partial_duration,
                                 spoken_punctuation=mode == DICTATION and self.spoken_punctuation,
                             )
-                    if partial is None and buffer.ms >= next_partial:
+                    if mode != CONTINUOUS and partial is None and buffer.ms >= next_partial:
                         pcm = buffer.voiced()
                         if pcm and not _is_silent_extension(pcm, last_audio):
                             partial_audio, partial_duration = pcm, buffer.ms

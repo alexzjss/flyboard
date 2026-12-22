@@ -7,6 +7,7 @@ from flyboard.speech import COMMAND, COMPOSE, DICTATION
 # Ctrl+Shift+Esc opens Task Manager. Hooks swallow these keys.
 PUSH_TO_TALK = {"f8": DICTATION, "f9": COMMAND, "f10": COMPOSE}
 CONFIRM_YES, CONFIRM_NO, STOP = "f6", "f7", "pause"
+MUTE_LISTENING = "f11"
 
 HOST = "127.0.0.1"
 LLAMA_PORT, WHISPER_PORT = 8091, 8092

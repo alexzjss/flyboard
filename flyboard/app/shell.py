@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from concurrent.futures import Future
 from queue import SimpleQueue
@@ -17,7 +18,7 @@ from flyboard.app.overlay import STATE_LABELS, OverlayIO, OverlayState, TkOverla
 from flyboard.app.tray import TrayIcon
 from flyboard.core.safety import CancelToken
 from flyboard.kernel import Outcome
-from flyboard.speech import COMPOSE, SpeechSource, Utterance
+from flyboard.speech import COMPOSE, CONTINUOUS, SpeechSource, Utterance
 
 if TYPE_CHECKING:
     from flyboard.app.build import Product
@@ -35,14 +36,15 @@ class FlyboardApp:
         self._microphone: MicrophoneSpeech | None = None
         self.hotkeys = HotkeyManager(hotkey_backend if hotkey_backend is not None else SyntheticHotkeyBackend(),
                                      on_ptt=self._push_to_talk, on_confirm=self.overlay.submit_confirm,
-                                     on_stop=self.overlay.trigger_stop)
-        self.tray = TrayIcon(self.status, self.toggle_overlay, self.overlay.trigger_stop, self.request_quit, gui=gui)
+                                     on_stop=self._stop, on_mute=self._toggle_mute)
+        self.tray = TrayIcon(self.status, self.toggle_overlay, self._stop, self.request_quit, gui=gui)
         self._visible = True
         self._view: TkOverlayView | None = None
         self._quit = Event()
         self._started = False
         self._lock = Lock()
         self._held: str | None = None
+        self._muted = False
         self._speech_checkpoint = (0, False)
         self._active: Future[Outcome | None] | None = None
         self._ready: Future[Product] = Future()
@@ -51,6 +53,29 @@ class FlyboardApp:
 
     def status(self) -> str:
         return STATE_LABELS[self.overlay.snapshot()[0]]
+
+    def _idle_state(self) -> OverlayState:
+        if self._held:
+            return OverlayState.LISTENING
+        if self._microphone:
+            return OverlayState.MUTED if self._muted else OverlayState.LISTENING
+        return OverlayState.IDLE
+
+    def _set_muted(self, muted: bool) -> None:
+        self._muted = muted
+        if self._microphone:
+            self._microphone.set_muted(muted)
+        if self._active is None:
+            self.overlay.set_state(self._idle_state())
+
+    def _toggle_mute(self) -> None:
+        with self._lock:
+            self._set_muted(not self._muted)
+
+    def _stop(self) -> None:
+        with self._lock:
+            self._set_muted(True)
+            self.overlay.trigger_stop()
 
     def toggle_overlay(self) -> None:
         with self._lock:
@@ -78,7 +103,7 @@ class FlyboardApp:
                     return
                 self._held = None
                 if self._active is None:
-                    self.overlay.set_state(OverlayState.IDLE, stopped=self._stopped_since(self._speech_checkpoint))
+                    self.overlay.set_state(self._idle_state(), stopped=self._stopped_since(self._speech_checkpoint))
             if self._microphone is not None:
                 self._microphone.on_ptt(mode, pressed)
         if self.on_ptt is not None:
@@ -89,12 +114,25 @@ class FlyboardApp:
         state = OverlayState.COMPOSING if utterance.mode == COMPOSE else OverlayState.ACTING
         with self._lock:
             if (not self._started or self._quit.is_set() or self._active is not None or not utterance.final
-                    or (from_speech and self._stopped_since(self._speech_checkpoint))):
+                    or (utterance.mode == CONTINUOUS and self._held is not None)
+                    or (from_speech and utterance.mode != CONTINUOUS and self._stopped_since(self._speech_checkpoint))):
                 result.set_result(None)
                 return result
+            if utterance.mode == CONTINUOUS:
+                if self._microphone and not self._microphone.current(utterance.capture_generation):
+                    result.set_result(None)
+                    return result
+                control = re.fullmatch(r"flyboard[\s,]+(sil[eê]ncio|volta)[.!]?", utterance.text.strip(), re.IGNORECASE)
+                if control:
+                    self._set_muted(control[1].lower() != "volta")
+                if control or self._muted:
+                    result.set_result(None)
+                    return result
             checkpoint = self._checkpoint()
             self.overlay.set_state(state, generation=checkpoint[0])
             self._active = result
+            if self._microphone:
+                self._microphone.suspend(True)
             self._queue.put((utterance, result, checkpoint))
         return result
 
@@ -118,8 +156,9 @@ class FlyboardApp:
                         self.overlay.notify(f"Falha ao executar o pedido: {exc}")
                 with self._lock:
                     self._active = None
-                    self.overlay.set_state(OverlayState.LISTENING if self._held else OverlayState.IDLE,
-                                           stopped=self.cancel.cancelled)
+                    if self._microphone:
+                        self._microphone.suspend(False)
+                    self.overlay.set_state(self._idle_state(), stopped=self.cancel.cancelled)
                 if result.running():
                     if error is not None:
                         result.set_exception(error)
@@ -148,9 +187,12 @@ class FlyboardApp:
             if self.speech is None and product.stt is not None:
                 try:
                     self.speech = self._microphone = MicrophoneSpeech(product.stt, notify=self.overlay.notify)
+                    self.overlay.set_state(self._idle_state())
                 except (ImportError, OSError, RuntimeError) as error:
                     self.overlay.notify(f"Microfone indisponível: {error}")
             self._view = TkOverlayView.create(self.overlay, self.gui)
+            if self._view:
+                self._view.stop.configure(command=self._stop)
             self.hotkeys.start()
             self.tray.start()
             if self.speech is not None:

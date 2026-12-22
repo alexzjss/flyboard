@@ -18,7 +18,9 @@ from flyboard.core.graph import Node, UIGraph
 from flyboard.core.io import ScriptedIO
 from flyboard.kernel import Kernel
 from flyboard.platform.base import Platform
-from flyboard.speech import COMMAND, COMPOSE, DICTATION, Utterance, format_dictation
+from flyboard.router import Proposal
+from flyboard.dsl import Program, Step
+from flyboard.speech import COMMAND, COMPOSE, CONTINUOUS, DICTATION, Utterance, format_dictation
 from flyboard.speech.benchmark import (
     GPUMemory,
     _wait_for_cpp_port,
@@ -30,7 +32,7 @@ from flyboard.speech.benchmark import (
     words,
 )
 from flyboard.speech.benchmark import main as benchmark_main
-from flyboard.speech.capture import LocalSpeech, Press, PushToTalk, Release
+from flyboard.speech.capture import ContinuousCapture, LocalSpeech, Press, PushToTalk, Release
 from flyboard.speech.engines import (
     FRAME_BYTES,
     SAMPLE_RATE,
@@ -51,6 +53,58 @@ class FakeVAD:
     def is_speech(self, frame, sample_rate):
         assert sample_rate == SAMPLE_RATE
         return any(frame)
+
+
+def test_continuous_capture_to_verified_action_latency(record_property):
+    events = []
+    capture = ContinuousCapture(FakeVAD(), events.append)
+    voiced, quiet = b"\x00\x10" * (FRAME_BYTES // 2), bytes(FRAME_BYTES)
+    ended_at = perf_counter()
+    for _ in range(5):
+        capture.audio(voiced, ended_at, 4)
+    for i in range(15):
+        capture.audio(quiet, ended_at + (i + 1) * .02, 4)
+    utterance, = LocalSpeech(SimpleNamespace(transcribe=lambda pcm: "volume 35"),
+                             events=events, vad=FakeVAD()).utterances()
+    assert utterance.mode == CONTINUOUS and utterance.capture_generation == 4
+    assert events[-1].at - utterance.speech_ended_at == pytest.approx(.3)
+
+    from flyboard.core.system import SystemResult
+
+    times = []
+
+    def act(action):
+        assert action.op.value == "volume" and action.value == 35
+        times.append(perf_counter())
+        return SystemResult.VERIFIED
+
+    platform = SimpleNamespace(snapshot=lambda: UIGraph({}), system_action=act)
+    kernel = Kernel(platform, ScriptedIO())
+    assert kernel.handle(utterance).ok
+    elapsed_ms = 300 + (times[0] - ended_at) * 1000
+    record_property("simulated_end_of_speech_to_action_ms", elapsed_ms)
+    print(f"Fake end-of-speech to action: {elapsed_ms:.1f} ms (300 ms virtual VAD tail)")
+
+
+def test_continuous_capture_warns_once_for_near_silence():
+    events = []
+    capture = ContinuousCapture(FakeVAD(), events.append)
+    quiet = bytes(FRAME_BYTES)
+    assert [i for i in range(550) if capture.audio(quiet, i * .02, 0)] == [499]
+    assert events == []
+
+
+def test_continuous_unrecognized_or_incomplete_model_output_never_prompts():
+    io = ScriptedIO()
+    model = SimpleNamespace(name="L2", propose=lambda *_: Proposal(Program((Step("volume", text="35"),)), .1))
+    platform = SimpleNamespace(snapshot=lambda: UIGraph({}), system_action=Mock())
+    kernel = Kernel(platform, io, layers=[model])
+    utterance = Utterance("conversa ambiente", CONTINUOUS)
+    assert kernel.handle(utterance) is None
+    model.propose = lambda *_: Proposal(Program((Step("volume", text="35"),)), .99, missing=("música",))
+    assert kernel.handle(utterance) is None
+    assert io.prompts == io.messages == []
+    platform.system_action.assert_not_called()
 
 
 def test_cuda_transcribe_error_retries_on_cpu_and_stays_there(monkeypatch):

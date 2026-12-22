@@ -27,7 +27,7 @@ from flyboard.router import (
 )
 from flyboard.skills import SkillLayer, SkillStore, compile_skill, patch
 from flyboard.skills.compiler import learned_steps
-from flyboard.speech import COMMAND, COMPOSE, DICTATION, Utterance, format_dictation
+from flyboard.speech import COMMAND, COMPOSE, CONTINUOUS, DICTATION, Utterance, format_dictation
 
 
 class Writer(Protocol):
@@ -74,6 +74,8 @@ class Kernel:
     def handle(self, utterance: Utterance) -> Outcome | None:
         if not utterance.final:
             return None  # partial hypotheses only pre-warm (ticket B3)
+        if utterance.mode == CONTINUOUS:
+            return self.command(utterance.text, continuous=True)
         if utterance.mode == DICTATION and utterance.spoken_punctuation:
             self.cancel.reset()
             return self._dictate(utterance.text, DICTATION, formatted=True)
@@ -112,11 +114,13 @@ class Kernel:
         return outcome
 
     # --- command: route -> run -> (compile | repair | escalate) --------------------------------------
-    def command(self, text: str) -> Outcome:
+    def command(self, text: str, *, continuous: bool = False) -> Outcome | None:
         began = time.perf_counter()
         self.cancel.reset()
         outcome = Outcome(False, COMMAND)
         request, skip = Request(text), set()
+        if continuous:
+            skip.update(layer.name for layer in self.router.layers if layer.name not in {"L0", "L1", "L2"})
         proposal = None
         while True:
             graph = self.platform.snapshot()
@@ -126,10 +130,14 @@ class Kernel:
             outcome.attempts += decision.attempts
             proposal = decision.proposal
             if proposal is None:
+                if continuous and not outcome.traces:
+                    return None
                 outcome.layer, outcome.reason = "", outcome.reason or "no_route"
                 self.io.notify(f"Não sei fazer isso ainda: “{text}”.")
                 break
             outcome.layer = proposal.layer
+            if continuous and (proposal.missing or proposal.unnamed):
+                return None
             if proposal.missing and not self.io.confirm(self._partial(proposal, graph)):
                 outcome.reason = "incomplete"
                 break

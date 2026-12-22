@@ -20,7 +20,7 @@ from flyboard.app.build import build
 from flyboard.bench import PAGE
 from flyboard.core.io import UserIO
 from flyboard.core.safety import CancelToken
-from flyboard.speech import COMMAND, COMPOSE, DICTATION, ScriptedSpeech, Utterance
+from flyboard.speech import COMMAND, COMPOSE, CONTINUOUS, DICTATION, ScriptedSpeech, Utterance
 
 
 @pytest.mark.parametrize(("chord", "expected"), [
@@ -71,6 +71,28 @@ def test_overlay_aborts_when_the_platform_cancels_its_token():
             overlay.trigger_stop()
     assert overlay.confirm("Enviar de novo?") is False
     assert not overlay.submit_confirm(True)
+
+
+def test_continuous_voice_and_hotkey_mute_preserve_push_to_talk():
+    heard = []
+    backend = SyntheticHotkeyBackend()
+    product = SimpleNamespace(kernel=SimpleNamespace(handle=heard.append), stt=None, close=lambda: None)
+    app = FlyboardApp(lambda *_: product, gui=False, hotkey_backend=backend)
+    app.start()
+    try:
+        def say(text, mode=CONTINUOUS):
+            return app.submit(Utterance(text, mode)).result(timeout=3)
+
+        say("Flyboard, silêncio")
+        say("ignored")
+        say("explicit", COMMAND)
+        say("Flyboard, volta")
+        say("heard")
+        backend.emit(config.MUTE_LISTENING)
+        say("ignored again")
+        assert [item.text for item in heard] == ["explicit", "heard"]
+    finally:
+        app.close()
 
 
 @pytest.mark.parametrize("approved", [True, False])
@@ -297,8 +319,10 @@ def test_product_stt_gets_shell_push_to_talk_and_is_closed(monkeypatch):
             return iter(())
 
     monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(RawInputStream=Stream))
+    monkeypatch.setitem(sys.modules, "webrtcvad", SimpleNamespace(Vad=lambda _: None))
     monkeypatch.setitem(sys.modules, "flyboard.speech.capture",
-                        SimpleNamespace(LocalSpeech=LocalSpeech, Press=lambda mode: (mode, True),
+                        SimpleNamespace(LocalSpeech=LocalSpeech, ContinuousCapture=lambda *_: SimpleNamespace(
+                            reset=lambda: None), Press=lambda mode: (mode, True),
                                         Release=lambda _: "release"))
     monkeypatch.setitem(sys.modules, "flyboard.speech.engines", SimpleNamespace(SAMPLE_RATE=16000, FRAME_BYTES=640))
 
@@ -312,6 +336,7 @@ def test_product_stt_gets_shell_push_to_talk_and_is_closed(monkeypatch):
     app.start()
     try:
         assert listening.wait(5)
+        assert app.overlay.state == OverlayState.LISTENING
         key, mode = next(iter(config.PUSH_TO_TALK.items()))
         backend.emit(key)
         backend.emit(key, False)
