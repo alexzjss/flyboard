@@ -32,6 +32,7 @@ SYSTEM_OPS = frozenset(op.value for op in SystemOp)
 APPS = {
     "edge": "msedge.exe", "chrome": "chrome.exe", "firefox": "firefox.exe", "brave": "brave.exe",
     "spotify": "spotify.exe", "explorer": "explorer.exe", "notepad": "notepad.exe", "zen": "zen.exe",
+    "claude": "claude.exe", "discord": "discord.exe", "vscode": "code.exe",
 }
 APP_ALIASES = {
     "edge": ("Edge", "Microsoft Edge"), "chrome": ("Chrome", "Google Chrome"),
@@ -39,6 +40,7 @@ APP_ALIASES = {
     "zen": ("Zen", "Zen Browser"), "spotify": ("Spotify",),
     "explorer": ("Explorador", "Explorador de Arquivos", "File Explorer", "Explorer"),
     "notepad": ("Bloco de Notas", "Notepad"),
+    "claude": ("Claude",), "discord": ("Discord",), "vscode": ("VS Code", "Visual Studio Code"),
 }
 SITE_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}", re.IGNORECASE)
 SETTINGS_PAGES = {

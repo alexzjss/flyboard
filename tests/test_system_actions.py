@@ -261,8 +261,22 @@ def test_open_activates_new_window_when_shell_launches_in_background(monkeypatch
     win = Win()
     desktop = SimpleNamespace(_win=win, cancel=CancelToken())
     monkeypatch.setattr(windows_system, "_launch_target", lambda app: "brave.exe")
-    monkeypatch.setattr(windows_system.os, "startfile", lambda exe: setattr(win, "launched", True), raising=False)
+    def start(exe, *, arguments):
+        assert exe == "brave.exe"
+        assert arguments == "--force-renderer-accessibility"
+        win.launched = True
+
+    monkeypatch.setattr(windows_system.os, "startfile", start, raising=False)
     assert windows_system.app_action(desktop, "brave", True) is SystemResult.VERIFIED
+
+
+def test_open_existing_renderer_app_reports_unconfirmed_accessibility_without_restart(monkeypatch):
+    win = SimpleNamespace(window=lambda: (1, None), is_app_window=lambda *_: True)
+    notices = []
+    desktop = SimpleNamespace(_win=win, cancel=CancelToken(), app_notice=notices.append)
+    monkeypatch.setattr(windows_system, "_launch_target", lambda _: pytest.fail("must not relaunch"))
+    assert windows_system.app_action(desktop, "spotify", True) is SystemResult.VERIFIED
+    assert "não posso confirmar" in notices[0]
 
 
 def test_focus_dismisses_start_search_before_switching_apps():

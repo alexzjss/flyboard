@@ -23,6 +23,7 @@ from flyboard.journal import Journal
 from flyboard.kernel import Kernel, Outcome
 from flyboard.platform import Platform, create
 from flyboard.router.model import ModelLayer, VisualLayer
+from flyboard.router.next_step import Trajectories
 from flyboard.router.rules import RuleLayer
 from flyboard.skills import SkillLayer, SkillStore
 from flyboard.speech import format_dictation
@@ -77,10 +78,13 @@ def _models(port: int, calibration: Path | str | None, visual: bool, *,
     parts: dict[str, object] = {}
     text_ready = _llama_up(port, single_server=single_server)
     if text_ready:
+        from flyboard.models.llama import HoloNextStep
+
         profile = "holo-per-request-calibration.json" if single_server else "holo-fly-l9-q4_k_m-calibration.json"
         policy, grounder = load_calibrations(calibration or CALIBRATIONS / profile)
         client = LlamaClient(f"http://{config.HOST}:{port}", lora_id=0 if single_server else None)
         parts.update(writer=HoloWriter(client), policy=HoloPolicy(client, policy))
+        parts["next_step"] = HoloNextStep(client)
     if visual and single_server and text_ready:
         parts["grounder"] = HoloGrounder(LlamaClient(f"http://{config.HOST}:{port}", lora_id=1), grounder)
     elif visual and text_ready and not single_server and vision_port != port and _llama_up(vision_port):
@@ -105,6 +109,7 @@ def build(io: UserIO, *, platform: str = "auto", platform_options: dict | None =
           stt_device: str = "cpu", calibration: Path | str | None = None, visual: bool = True,
           vision_port: int = config.VISION_PORT, single_server: bool = False,
           rules: bool = True, paraphrase: bool = False, cancel: CancelToken | None = None,
+          trajectories: Path | str | None = None,
           doubles: Callable[[Platform], dict[str, object]] | None = None) -> Product:
     """Assemble the product. `doubles(platform)` may supply stand-ins for absent model parts.
 
@@ -114,6 +119,8 @@ def build(io: UserIO, *, platform: str = "auto", platform_options: dict | None =
     cancel = cancel or CancelToken()
     desktop = create(platform, cancel=cancel, **(platform_options or {}))
     try:
+        if hasattr(desktop, "system_action"):
+            desktop.app_notice = io.notify
         parts = _models(llama_port, calibration, visual, vision_port=vision_port, single_server=single_server)
         origin = {name: REAL if name in parts else ABSENT for name in ("policy", "grounder", "writer")}
         for name, part in (doubles(desktop) if doubles else {}).items():
@@ -128,7 +135,8 @@ def build(io: UserIO, *, platform: str = "auto", platform_options: dict | None =
         if "grounder" in parts:
             layers.append(VisualLayer())
         kernel = Kernel(desktop, io, store=store, journal=Journal(journal), cancel=cancel, layers=layers,
-                        grounder=parts.get("grounder"), writer=parts.get("writer"))
+                        grounder=parts.get("grounder"), writer=parts.get("writer"), next_step=parts.get("next_step"),
+                        trajectories=Trajectories(trajectories) if trajectories else None)
     except BaseException:
         desktop.close()
         raise

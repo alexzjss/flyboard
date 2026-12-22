@@ -75,6 +75,8 @@ Sem microfone, use o modo console: rode `scripts\start_flyboard.cmd -NoGui` e di
 
 Com o microfone disponível, a escuta contínua começa ao iniciar o Flyboard. Não é preciso começar os comandos com “Flyboard”, nem para ditar texto com um comando como “digite olá”. Ações de risco, como fechar uma janela, continuam pedindo confirmação. Diga “silêncio” ou “volta” para alternar por voz; “Flyboard, silêncio” e “Flyboard, volta” também funcionam. Silenciado, o Flyboard ainda processa áudio localmente para reconhecer a reativação, mas ignora outros comandos contínuos. F8–F10 continuam disponíveis.
 
+O modo experimental de navegação em várias etapas usa F9 ou o console, sem palavra de ativação. Na escuta contínua, o roteamento permanece limitado a skills, regras e propostas calibradas do modelo.
+
 - **Abas e janelas:** “mude para a aba X”, “próxima aba”, “vá para a janela Y” ou “feche a janela Y”. Fechar abas e janelas exige confirmação. Ações em abas dependem dos controles de acessibilidade do aplicativo; em navegadores conhecidos, a troca pode usar atalhos quando não há abas expostas.
 - **Navegador e apps:** “pesquise X” com o navegador em foco, “abra o site example.org” ou “procure o app Spotify”. Fora do catálogo, a busca abre o Iniciar sem executar resultados automaticamente.
 

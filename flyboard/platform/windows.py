@@ -561,9 +561,12 @@ class _Tree:
                 actions.add("scroll")
         value = None
         has_value = prop(_VALUE[1]) is True
-        if role == "textbox" and has_value and "disabled" not in states and not prop(_READONLY):
+        automation_id = prop(_AUTOMATION_ID) or ""
+        gecko_urlbar = role == "combobox" and automation_id == "urlbar-input" and prop(_FRAMEWORK) == "Gecko"
+        if (role == "textbox" or gecko_urlbar) and has_value and "disabled" not in states and not prop(_READONLY):
             states.add("editable")
-            actions.add("set_value")
+            if role == "textbox":
+                actions.add("set_value")
         if "password" not in states:
             try:
                 if has_value:
@@ -591,7 +594,7 @@ class _Tree:
         left, top = self.bounds[:2]
         bbox = Rect(raw.left - left, raw.top - top, raw.right - left, raw.bottom - top)
         return Node(node_id, role, prop(_NAME) or "", bbox, parent, value, frozenset(states),
-                    frozenset(actions), prop(_AUTOMATION_ID) or "")
+                    frozenset(actions), automation_id)
 
     def _read(self, element, parent: str | None, dest: dict[str, _Entry], fallback: str = "") -> str:
         node_id = _runtime_id(element) or fallback
@@ -938,6 +941,10 @@ class UIAPlatform:
     def snapshot(self) -> UIGraph:
         graph, self._hwnd, self._bounds = self._call("snapshot")
         return graph
+
+    def app_context(self) -> tuple[int, str, str]:
+        hwnd, _ = self._win.window()
+        return hwnd, self._win.process_name(hwnd) or "", self._win.title(hwnd)
 
     def wait_settled(self, quiet_ms: int = 30, timeout_ms: int = 1500) -> bool:
         return self._events.wait(quiet_ms, timeout_ms, self.cancel)

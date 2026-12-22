@@ -19,7 +19,11 @@ _APP_PATHS = {
     "firefox": ("Mozilla Firefox/firefox.exe",),
     "brave": ("BraveSoftware/Brave-Browser/Application/brave.exe",),
     "zen": ("Zen Browser/zen.exe", "Zen Browser/Application/zen.exe"),
+    "vscode": ("Microsoft VS Code/Code.exe", "Programs/Microsoft VS Code/Code.exe"),
+    "claude": ("Programs/Claude/Claude.exe",),
 }
+_RENDERER_ACCESS = {"edge", "chrome", "brave", "spotify", "claude", "discord", "vscode"}
+_RENDERER_FLAG = "--force-renderer-accessibility"
 _SPOTIFY_PACKAGE = r"shell:AppsFolder\SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"
 _SEARCH_PROCESSES = {"searchhost.exe", "searchapp.exe", "searchui.exe"}
 BROWSER_PROCESSES = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "zen.exe"}
@@ -53,6 +57,10 @@ def _launch_target(app: str) -> str | None:
             if path.is_file():
                 return str(path)
         return _SPOTIFY_PACKAGE
+    if app in {"claude", "discord"} and (root := os.environ.get("LOCALAPPDATA")):
+        paths = [path for path in (Path(root) / app).glob(f"app-*/{exe}") if path.is_file()]
+        if paths:
+            return str(max(paths, key=lambda path: path.stat().st_mtime))
     return None
 
 
@@ -89,14 +97,19 @@ def app_action(platform, app: str, launch: bool) -> SystemResult:
         win.activate(hwnd)
 
     platform.cancel.check()
-    if active():
+    if hwnd := active():
+        _warn_renderer(platform, app, hwnd)
         return SystemResult.VERIFIED
     candidates = win.app_windows(exe)
     if candidates:
+        _warn_renderer(platform, app, candidates[0])
         activate(candidates[0])
     elif launch and (target := _launch_target(app)):
         try:
-            os.startfile(target)
+            if app in _RENDERER_ACCESS and not target.startswith("shell:"):
+                os.startfile(target, arguments=_RENDERER_FLAG)
+            else:
+                os.startfile(target)
         except OSError:
             return SystemResult.UNAVAILABLE
         attempted = False
@@ -110,10 +123,26 @@ def app_action(platform, app: str, launch: bool) -> SystemResult:
                 activate(windows[0])
             return None
 
-        return SystemResult.VERIFIED if _until(platform.cancel, launched) else SystemResult.UNVERIFIED
+        hwnd = _until(platform.cancel, launched)
+        if not hwnd:
+            return SystemResult.UNVERIFIED
+        if app in _RENDERER_ACCESS:
+            if target.startswith("shell:"):
+                notify = getattr(platform, "app_notice", None)
+                if notify:
+                    notify("A versão empacotada abriu sem a opção de acessibilidade do conteúdo.")
+            else:
+                platform._accessible_launches = getattr(platform, "_accessible_launches", set()) | {hwnd}
+        return SystemResult.VERIFIED
     else:
         return SystemResult.UNAVAILABLE
     return SystemResult.VERIFIED if _until(platform.cancel, active) else SystemResult.UNVERIFIED
+
+
+def _warn_renderer(platform, app: str, hwnd: int) -> None:
+    notify = getattr(platform, "app_notice", None)
+    if notify and app in _RENDERER_ACCESS and hwnd not in getattr(platform, "_accessible_launches", ()):
+        notify("O aplicativo já está aberto; não posso confirmar que a acessibilidade do conteúdo está ativada.")
 
 
 def search(platform, query: str) -> SystemResult:
