@@ -121,6 +121,33 @@ def _mock_element(name, runtime=None, children=()):
     return element
 
 
+@pytest.mark.parametrize(("framework", "automation_id", "readonly", "editable"), [
+    ("Gecko", "urlbar-input", False, True),
+    ("Gecko", "urlbar-input", True, False),
+    ("Gecko", "other", False, False),
+    ("Win32", "urlbar-input", False, False),
+])
+def test_only_gecko_urlbar_combobox_allows_typing(framework, automation_id, readonly, editable):
+    tree, _ = _mock_tree()
+    element = _mock_element("address")
+    element.GetCachedPropertyValue.side_effect = {
+        windows._TYPE: 50003,
+        windows._FRAMEWORK: framework,
+        windows._AUTOMATION_ID: automation_id,
+        windows._ENABLED: True,
+        windows._FOCUSED: True,
+        windows._VALUE[1]: True,
+        windows._READONLY: readonly,
+    }.get
+    element.GetCurrentPropertyValue.return_value = "gatos fofos"
+    element.CachedBoundingRectangle = Rect(0, 0, 100, 20)
+    node = _Tree._node(tree, element, "addr", None)
+    assert node.role == "combobox"
+    assert node.value == "gatos fofos"
+    assert ("editable" in node.states) is editable
+    assert "set_value" not in node.actions
+
+
 def test_live_region_event_refreshes_new_status_text():
     tree, api = _mock_tree()
     status = _mock_element("status", (2,))
