@@ -9,7 +9,7 @@ from typing import Protocol
 from flyboard.core.io import UserIO
 from flyboard.core.safety import CancelToken, Envelope, Risk, classify_target
 from flyboard.dsl import Program, Selector, Step, substitute
-from flyboard.executor import REPAIRABLE, Grounder, Interpreter, RunResult, StepTrace
+from flyboard.executor import REPAIRABLE, UNVERIFIED, Grounder, Interpreter, RunResult, StepTrace
 from flyboard.verifier import resolve
 from flyboard.journal import Journal
 from flyboard.platform.base import Platform
@@ -162,7 +162,9 @@ class Kernel:
             touched = acted or last.method not in ("", "none") or any(
                 t.ok and t.risk >= Risk.EDIT for t in outcome.traces)
             if run.reason not in REPAIRABLE or touched:
-                if touched:
+                if run.reason == UNVERIFIED:
+                    self.io.notify("Cliquei, mas não consegui verificar o efeito solicitado.")
+                elif touched:
                     self.io.notify(f"Parei no passo {run.failed + 1}: {last.source}")
                 break
             skip.add(proposal.layer)

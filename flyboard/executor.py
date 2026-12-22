@@ -23,6 +23,7 @@ from flyboard.verifier import FAIL, PASS, UNKNOWN, holds, intrinsic, resolve
 # Failure reasons. The first three are repairable; the rest end the request.
 NOT_FOUND, AMBIGUOUS, POSTCONDITION = "not_found", "ambiguous", "postcondition"
 DECLINED, DENIED, CANCELLED, UNAVAILABLE = "declined", "denied", "cancelled", "unavailable"
+UNVERIFIED = "unverified"
 SINGLE_LINE = "single_line"  # a line break for a one-line field: it would be dropped, so nothing is written
 REPAIRABLE = frozenset({NOT_FOUND, AMBIGUOUS, POSTCONDITION})
 
@@ -222,7 +223,13 @@ class Interpreter:
         self.cancel.check()
         trace.method = self._act(step, node, point, env, graph)
 
-        conditions = step.expect or intrinsic(step)
+        if point is not None:
+            conditions = tuple(cond for cond in step.expect if cond.kind != "changed")
+            if not any(holds(cond, graph, graph, env) == FAIL for cond in conditions):
+                trace.reason = UNVERIFIED
+                return self.platform.snapshot(), False
+        else:
+            conditions = step.expect or intrinsic(step)
         deadline = time.perf_counter() + (step.within_ms or self.default_within_ms) / 1000
         eager = True  # first look right after acting: a proven post-condition needs no quiet window
         while True:
@@ -237,13 +244,13 @@ class Interpreter:
                     observations[trace.index] = (graph, after)
                     return after, False
                 continue
-            if FAIL not in verdicts:
+            if FAIL not in verdicts and (point is None or UNKNOWN not in verdicts):
                 trace.ok, trace.verified = True, UNKNOWN not in verdicts
                 if trace.verified:
                     observations[trace.index] = (graph, after)
                 return after, False
             if time.perf_counter() >= deadline:
-                trace.reason = POSTCONDITION
+                trace.reason = UNVERIFIED if point is not None and UNKNOWN in verdicts else POSTCONDITION
                 return self._restore(step, node, env, after), False
             self.cancel.check()
             time.sleep(0.02)

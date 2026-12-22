@@ -13,6 +13,7 @@ def test_demo_d1_to_d4_runs_without_model_servers_and_labels_every_part():
     assert rows[1]["confirmacoes"] == 1 and rows[2]["camada"] == "L0/L0/L0"
     assert rows[3]["camada"] == "L2v" and DOUBLE in rows[3]["pecas"] and ABSENT not in rows[3]["pecas"]
     assert rows[3]["verificado"] and rows[3]["confirmacoes"] == 1 and not rows[3]["compilada"]
+    assert not rows[3]["verificado_executor"] and rows[3]["motivo"] == "unverified"
 
 
 def test_default_models_use_separate_merged_servers(monkeypatch):

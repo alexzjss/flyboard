@@ -243,10 +243,12 @@ def _scenarios(product: Product, io: ScriptedIO, url: str, wav) -> list[dict]:
     # D4: a control that exists only as pixels.
     platform.open(url)
     d4 = kernel.command("clique em gravar")
-    verified = bool(d4.traces and d4.traces[-1].verified)
-    rows.append(_row("D4 visual", d4, d4.ok and d4.layer == "L2v" and verified
-                     and _text(platform, "status") == "Gravando", f"localizador {product.origin['grounder']}",
-                     verificado=verified, confirmacoes=sum(bool(trace.confirmed) for trace in d4.traces),
+    clicked = bool(d4.traces and d4.traces[-1].method == "pixel")
+    verified = clicked and _text(platform, "status") == "Gravando"
+    rows.append(_row("D4 visual", d4, d4.layer == "L2v" and verified,
+                     f"localizador {product.origin['grounder']}; verificação pela demo",
+                     verificado=verified, verificado_executor=bool(d4.traces and d4.traces[-1].verified),
+                     confirmacoes=sum(bool(trace.confirmed) for trace in d4.traces),
                      tentativas=[attempt.layer for attempt in d4.attempts], compilada=d4.compiled))
     return rows
 

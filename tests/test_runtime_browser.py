@@ -146,13 +146,47 @@ def test_visual_only_control_goes_through_the_grounder(page):
     io = ScriptedIO([True])
     kernel = Kernel(page, io, policy=Policy(), grounder=Grounder())
     outcome = kernel.command("clique em gravar")
-    assert outcome.ok and outcome.layer == "L2v" and outcome.traces[-1].method == "pixel"
-    assert outcome.traces[-1].verified
+    assert not outcome.ok and outcome.reason == "unverified"
+    assert outcome.layer == "L2v" and outcome.traces[-1].method == "pixel"
+    assert not outcome.traces[-1].verified
     assert status(page) == "Gravando" and Grounder.calls == 1
     assert [attempt.layer for attempt in outcome.attempts] == ["L0", "L1", "L2", "L2v"]
     assert io.prompts == ["Clicar em gravar aqui?"]
     assert not outcome.skill and not outcome.compiled and not kernel.store.skills
     assert Kernel(page, ScriptedIO()).store.match("clique em outra coisa", page.snapshot()) is None
+
+
+@pytest.mark.parametrize("hit_textbox", [True, False])
+def test_visual_click_without_an_observable_intended_effect_is_unverified(page, hit_textbox):
+    page.page.evaluate("""() => {
+        const canvas = document.querySelector('#cv');
+        canvas.onclick = () => canvas.getContext('2d').clearRect(0, 0, 200, 60);
+    }""")
+    target = page.page.locator("#nome" if hit_textbox else "#cv").bounding_box()
+
+    class Grounder:
+        def ground(self, description, png, size):
+            return round(target["x"] + 30), round(target["y"] + 15), 1.0
+
+    before = page.screenshot()
+    outcome = Kernel(page, ScriptedIO(), grounder=Grounder()).command("clique em gravar")
+    assert page.screenshot() != before
+    assert not outcome.ok and outcome.reason == "unverified"
+    assert [(trace.method, trace.verified) for trace in outcome.traces] == [("pixel", False)]
+
+
+def test_visual_click_verifies_a_specific_new_postcondition(page):
+    class Grounder:
+        def ground(self, description, png, size):
+            canvas = next(n for n in page.snapshot() if n.role == "canvas")
+            return canvas.bbox.left + 30, canvas.bbox.top + 30, 1.0
+
+    interpreter = Interpreter(page, ScriptedIO(), grounder=Grounder())
+    program = loads_program('invoke visual "gravar" => value status == "Gravando"')
+    result = interpreter.run(program)
+    assert result.ok and result.traces[0].verified
+    result = interpreter.run(program)
+    assert not result.ok and result.reason == "unverified" and not result.traces[0].verified
 
 
 @pytest.mark.parametrize("op", ["type", "set", "toggle", "focus", "scroll"])
@@ -165,12 +199,12 @@ def test_executor_rejects_nonclick_visual_steps_before_grounding(page, op):
     assert Interpreter(page, ScriptedIO(), grounder=Grounder()).run(program).reason == "unavailable"
 
 
-@pytest.mark.parametrize("query,confidence,answer,prompts,ok", [
+@pytest.mark.parametrize("query,confidence,answer,prompts,clicked", [
     ("aperte gravar", 1.0, False, [], True),
     ("clique em gravar", 0.0, False, ["Clicar em gravar aqui?"], False),
     ("clique em enviar", 1.0, False, ["Clicar em enviar aqui?"], False),
 ])
-def test_visual_confirmation_threshold_and_risk(page, query, confidence, answer, prompts, ok):
+def test_visual_confirmation_threshold_and_risk(page, query, confidence, answer, prompts, clicked):
     class Grounder:
         def ground(self, description, png, size):
             canvas = next(n for n in page.snapshot() if n.role == "canvas")
@@ -179,8 +213,9 @@ def test_visual_confirmation_threshold_and_risk(page, query, confidence, answer,
     io = ScriptedIO([answer])
     kernel = Kernel(page, io, grounder=Grounder(), envelope=Envelope(max_risk=Risk.COMMIT))
     outcome = kernel.command(query)
-    assert outcome.ok == ok and io.prompts == prompts
-    assert status(page) == ("Gravando" if ok else "")
+    assert not outcome.ok and outcome.reason == ("unverified" if clicked else "declined")
+    assert io.prompts == prompts
+    assert status(page) == ("Gravando" if clicked else "")
 
 
 @pytest.mark.parametrize("query", [
