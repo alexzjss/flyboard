@@ -5,7 +5,6 @@ resolve -> authorise -> act (semantic first, pixels last) -> settle -> verify.
 """
 from __future__ import annotations
 
-import io
 import math
 import time
 from collections.abc import Mapping
@@ -31,27 +30,7 @@ REPAIRABLE = frozenset({NOT_FOUND, AMBIGUOUS, POSTCONDITION})
 
 _VERBS = {"invoke": "acionar", "key": "pressionar", "set": "preencher", "type": "digitar",
           "toggle": "alternar", "open": "abrir"}
-_TARGET_RADIUS = 48
-
-
-def _same_target_region(before: bytes, after: bytes, point: tuple[int, int], size: tuple[int, int]) -> bool:
-    from PIL import Image
-
-    try:
-        with Image.open(io.BytesIO(before)) as old, Image.open(io.BytesIO(after)) as new:
-            if old.size != new.size:
-                return False
-            x, y = point
-            sx, sy = old.width / size[0], old.height / size[1]
-            region = (
-                math.floor(max(0, x - _TARGET_RADIUS) * sx),
-                math.floor(max(0, y - _TARGET_RADIUS) * sy),
-                math.ceil(min(size[0], x + _TARGET_RADIUS + 1) * sx),
-                math.ceil(min(size[1], y + _TARGET_RADIUS + 1) * sy),
-            )
-            return old.crop(region).convert("RGB").tobytes() == new.crop(region).convert("RGB").tobytes()
-    except OSError:
-        return False
+_REGROUND_TOLERANCE_PX = 4
 
 
 class Grounder(Protocol):
@@ -177,7 +156,6 @@ class Interpreter:
             return graph, trace.ok
 
         node, point, visual_confidence = None, None, None
-        grounding_frame = None
         if step.selector is not None:
             if step.selector.kind == "visual":
                 if step.op != "invoke":
@@ -187,11 +165,7 @@ class Interpreter:
                 if visual_in_tree(description, graph):
                     trace.reason = NOT_FOUND
                     return graph, False
-                if self.grounder is None:
-                    trace.reason = NOT_FOUND
-                    return graph, False
-                grounding_frame = self.platform.screenshot()
-                found = self._ground(description, graph, grounding_frame)
+                found = self._ground(description, graph)
                 if found is None:
                     trace.reason = NOT_FOUND
                     return graph, False
@@ -237,8 +211,11 @@ class Interpreter:
                 return graph, False
             trace.confirmed = prompt
             now = self.platform.snapshot()
-            if now.nodes != graph.nodes or now.size != graph.size or not _same_target_region(
-                    grounding_frame, self.platform.screenshot(), point, graph.size):
+            if now.nodes != graph.nodes or now.size != graph.size:
+                trace.reason = UNAVAILABLE
+                return graph, False
+            found = self._ground(description, now)
+            if found is None or math.dist(point, found[:2]) > _REGROUND_TOLERANCE_PX:
                 trace.reason = UNAVAILABLE
                 return graph, False
         elif point is None and trace.risk > envelope.max_risk and not granted and not named:
@@ -306,10 +283,10 @@ class Interpreter:
             return after
         return self.platform.snapshot()
 
-    def _ground(self, description: str, graph: UIGraph, frame: bytes) -> tuple[int, int, float] | None:
+    def _ground(self, description: str, graph: UIGraph) -> tuple[int, int, float] | None:
         if self.grounder is None:
             return None
-        found = self.grounder.ground(description, frame, graph.size)
+        found = self.grounder.ground(description, self.platform.screenshot(), graph.size)
         if not found:
             return None
         x, y, confidence = found

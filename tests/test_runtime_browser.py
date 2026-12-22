@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from flyboard.bench import RecordedGrounder
 from flyboard.core.io import ScriptedIO
 from flyboard.core.safety import Envelope, Risk
 from flyboard.dsl import Program, Selector, Step, loads, loads_program
@@ -150,7 +151,7 @@ def test_visual_only_control_goes_through_the_grounder(page):
     assert not outcome.ok and outcome.reason == "unverified"
     assert outcome.layer == "L2v" and outcome.traces[-1].method == "pixel"
     assert not outcome.traces[-1].verified
-    assert status(page) == "Gravando" and Grounder.calls == 1
+    assert status(page) == "Gravando" and Grounder.calls == 2
     assert [attempt.layer for attempt in outcome.attempts] == ["L0", "L1", "L2", "L2v"]
     assert io.prompts == ["Clicar em gravar aqui?"]
     assert not outcome.skill and not outcome.compiled and not kernel.store.skills
@@ -191,10 +192,10 @@ def test_visual_click_verifies_a_specific_new_postcondition(page):
 
 
 def test_visual_approval_expires_if_the_canvas_redraws(page):
-    class Grounder:
+    class Grounder(RecordedGrounder):
         def ground(self, description, png, size):
-            canvas = next(n for n in page.snapshot() if n.role == "canvas")
-            return canvas.bbox.left + 30, canvas.bbox.top + 30, 0.9
+            found = super().ground(description, png, size)
+            return (*found[:2], 0.9) if found else None
 
     class RedrawOnApproval(ScriptedIO):
         def confirm(self, prompt):
@@ -216,11 +217,46 @@ def test_visual_approval_expires_if_the_canvas_redraws(page):
     assert not outcome.ok and outcome.reason == "unavailable"
 
 
-def test_visual_approval_survives_a_redraw_outside_the_target_region(page):
+@pytest.mark.parametrize("new_offset", [None, 20])
+def test_visual_approval_expires_if_regrounding_loses_or_moves_target(page, new_offset):
+    calls = []
+    page.page.evaluate("""() => {
+        const ctx = document.querySelector('#cv').getContext('2d');
+        ctx.fillStyle = 'black';
+        ctx.fillText('Gravar', 160, 30);
+    }""")
+
     class Grounder:
         def ground(self, description, png, size):
             canvas = next(n for n in page.snapshot() if n.role == "canvas")
-            return canvas.bbox.left + 30, canvas.bbox.top + 30, 0.9
+            calls.append((description, png))
+            offset = 0 if len(calls) == 1 else new_offset
+            return None if offset is None else (canvas.bbox.left + 30 + offset, canvas.bbox.top + 30, 0.9)
+
+    class RelabelOnApproval(ScriptedIO):
+        def confirm(self, prompt):
+            page.page.evaluate("""() => {
+                const ctx = document.querySelector('#cv').getContext('2d');
+                ctx.clearRect(120, 0, 80, 60);
+                ctx.fillText('Cancelar', 160, 30);
+            }""")
+            return super().confirm(prompt)
+
+    outcome = Kernel(page, RelabelOnApproval([True]), grounder=Grounder()).command("clique em gravar")
+    assert not outcome.ok and outcome.reason == "unavailable"
+    assert status(page) == ""
+    assert [description for description, _ in calls] == ["gravar", "gravar"]
+    assert calls[0][1] != calls[1][1]
+
+
+def test_visual_approval_survives_a_redraw_outside_the_target_region(page):
+    class Grounder:
+        calls = 0
+
+        def ground(self, description, png, size):
+            self.calls += 1
+            canvas = next(n for n in page.snapshot() if n.role == "canvas")
+            return canvas.bbox.left + 30 + (2 if self.calls == 2 else 0), canvas.bbox.top + 30, 0.9
 
     class RedrawOnApproval(ScriptedIO):
         def confirm(self, prompt):
@@ -236,8 +272,10 @@ def test_visual_approval_survives_a_redraw_outside_the_target_region(page):
             return super().confirm(prompt)
 
     io = RedrawOnApproval([True])
-    outcome = Kernel(page, io, grounder=Grounder()).command("clique em gravar")
+    grounder = Grounder()
+    outcome = Kernel(page, io, grounder=grounder).command("clique em gravar")
     assert io.prompts == ["Clicar em gravar aqui?"]
+    assert grounder.calls == 2
     assert not outcome.ok and outcome.reason == "unverified"
     assert status(page) == "Gravando"
 
