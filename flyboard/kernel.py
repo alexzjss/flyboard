@@ -198,7 +198,9 @@ class Kernel:
             self.store.record(proposal.skill, ok=True)
             outcome.skill = proposal.skill.name
             return
-        if proposal.missing or proposal.unnamed:  # half a request, or a guessed target, is not what the words mean
+        if proposal.missing or proposal.unnamed or any(
+            step.selector and step.selector.kind == "visual" for step in proposal.program.steps
+        ):
             return
         confirmed = {t.index: t.confirmed for t in run.traces if t.confirmed}
         compiled = compile_skill(text, proposal.program, proposal.env, graph, confirmed, observations=run.observations)
@@ -214,7 +216,7 @@ class Kernel:
             return False
         graph = self.platform.snapshot()
         intent = substitute(step.intent, proposal.env).replace("{{", "{").replace("}}", "}")
-        skip = {"L0"}
+        skip = {"L0", "L2v"}
         while True:
             decision = self.router.route(Request(intent), graph, skip=skip)
             outcome.attempts += decision.attempts

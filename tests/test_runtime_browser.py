@@ -5,7 +5,7 @@ import pytest
 
 from flyboard.core.io import ScriptedIO
 from flyboard.core.safety import Envelope, Risk
-from flyboard.dsl import loads, loads_program
+from flyboard.dsl import Program, Selector, Step, loads, loads_program
 from flyboard.executor import Interpreter, StepTrace
 from flyboard.router.model import ModelLayer, uncovered
 from flyboard.kernel import Kernel
@@ -138,10 +138,63 @@ def test_visual_only_control_goes_through_the_grounder(page):
             return canvas.bbox.left + 30, canvas.bbox.top + 30, 0.9
 
     assert Kernel(page, ScriptedIO()).command("clique em gravar").reason == "no_route"
-    outcome = Kernel(page, ScriptedIO(), grounder=Grounder()).command("clique em gravar")
+    class Policy:
+        def plan(self, request, graph):
+            assert Grounder.calls == 0
+            return None
+
+    io = ScriptedIO([True])
+    kernel = Kernel(page, io, policy=Policy(), grounder=Grounder())
+    outcome = kernel.command("clique em gravar")
     assert outcome.ok and outcome.layer == "L2v" and outcome.traces[-1].method == "pixel"
+    assert outcome.traces[-1].verified
     assert status(page) == "Gravando" and Grounder.calls == 1
-    assert "{" not in outcome.skill and Kernel(page, ScriptedIO()).store.match("clique em outra coisa", page.snapshot()) is None
+    assert [attempt.layer for attempt in outcome.attempts] == ["L0", "L1", "L2", "L2v"]
+    assert io.prompts == ["Clicar em gravar aqui?"]
+    assert not outcome.skill and not outcome.compiled and not kernel.store.skills
+    assert Kernel(page, ScriptedIO()).store.match("clique em outra coisa", page.snapshot()) is None
+
+
+@pytest.mark.parametrize("op", ["type", "set", "toggle", "focus", "scroll"])
+def test_executor_rejects_nonclick_visual_steps_before_grounding(page, op):
+    class Grounder:
+        def ground(self, description, png, size):
+            pytest.fail("Non-click visual step reached grounding")
+
+    program = Program((Step(op, Selector(kind="visual", name="gravar")),))
+    assert Interpreter(page, ScriptedIO(), grounder=Grounder()).run(program).reason == "unavailable"
+
+
+@pytest.mark.parametrize("query,confidence,answer,prompts,ok", [
+    ("aperte gravar", 1.0, False, [], True),
+    ("clique em gravar", 0.0, False, ["Clicar em gravar aqui?"], False),
+    ("clique em enviar", 1.0, False, ["Clicar em enviar aqui?"], False),
+])
+def test_visual_confirmation_threshold_and_risk(page, query, confidence, answer, prompts, ok):
+    class Grounder:
+        def ground(self, description, png, size):
+            canvas = next(n for n in page.snapshot() if n.role == "canvas")
+            return canvas.bbox.left + 30, canvas.bbox.top + 30, confidence
+
+    io = ScriptedIO([answer])
+    kernel = Kernel(page, io, grounder=Grounder(), envelope=Envelope(max_risk=Risk.COMMIT))
+    outcome = kernel.command(query)
+    assert outcome.ok == ok and io.prompts == prompts
+    assert status(page) == ("Gravando" if ok else "")
+
+
+@pytest.mark.parametrize("query", [
+    'clique em "Próximo"', "preencha gravar com texto", "marque gravar", "digite texto em gravar",
+    "clique em gravar e preencha Nome com texto",
+])
+def test_visual_abstains_for_ax_targets_and_nonclick_requests(page, query):
+    class Grounder:
+        def ground(self, description, png, size):
+            pytest.fail("Request reached visual grounding")
+
+    page.page.locator("#next").evaluate("(node) => node.disabled = true")
+    outcome = Kernel(page, ScriptedIO(), grounder=Grounder()).command(query)
+    assert not outcome.ok and outcome.layer != "L2v"
 
 
 def test_policy_model_layer_and_prompt_injection_envelope(page):

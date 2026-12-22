@@ -79,6 +79,13 @@ class Router:
                               (time.perf_counter() - began) * 1000)
             decision.attempts.append(attempt)
             if proposal and proposal.program.steps:
+                visual = [step for step in proposal.program.steps
+                          if step.selector and step.selector.kind == "visual"]
+                if layer.name == "L2v":
+                    if len(proposal.program.steps) != 1 or len(visual) != 1 or visual[0].op != "invoke":
+                        continue
+                elif visual:
+                    continue
                 proposal.layer = layer.name
                 if proposal.confidence >= self.threshold(layer.name, proposal.program, proposal.env):
                     attempt.accepted, decision.proposal = True, proposal

@@ -18,7 +18,7 @@ from flyboard.dsl import (
     rewrite,
 )
 from flyboard.router.base import Proposal, Request
-from flyboard.router.rules import _CLICK, _FILL, _OFF, _ON, _PATTERNS, _QUOTED, _WRITE
+from flyboard.router.rules import _CLICK, _FILL, _OFF, _ON, _PATTERNS, _QUOTED, _SPLIT, _WRITE, _shortcut, similarity
 from flyboard.verifier import resolve
 
 ASK = 0.9  # an unnamed target is put to the user only when the model is at least this sure
@@ -157,12 +157,25 @@ class VisualLayer:
     """
     name = "L2v"
 
-    def __init__(self, prior: float = 0.6) -> None:
+    def __init__(self, prior: float = 1.0) -> None:
         self.prior = prior
 
     def propose(self, request: Request, graph: UIGraph) -> Proposal | None:
-        match = dict(_PATTERNS)["click"].fullmatch(request.text.strip().rstrip(".!"))
+        text = request.text.strip().rstrip(".!?")
+        match = dict(_PATTERNS)["click"].fullmatch(text)
         if not match:
             return None
+        target = match["t"].strip()
+        quoted = _REQUEST_QUOTED.fullmatch(target)
+        if quoted:
+            target = next(value for value in quoted.groups() if value is not None)
+        elif _SPLIT.search(text) or "+" in target or _shortcut(target):
+            return None
+        if not target or visual_in_tree(target, graph):
+            return None
         step = Step("invoke", Selector(kind="visual", name="{v1}"), intent="clique em {v1}")
-        return Proposal(Program((step,)), self.prior, env={"v1": match["t"].strip()})
+        return Proposal(Program((step,)), self.prior, env={"v1": target})
+
+
+def visual_in_tree(target: str, graph: UIGraph) -> bool:
+    return any(similarity(target.replace("-", " "), node.name.replace("-", " ")) >= 0.6 for node in graph)
