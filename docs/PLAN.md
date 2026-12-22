@@ -150,8 +150,9 @@ As teclas são engolidas pelo gancho (não chegam ao aplicativo em foco).
 
 | Serviço | Porta |
 |---|---|
-| llama.cpp (`llama-server`, Holo) | 8091 |
+| llama.cpp (`llama-server`, L9 ou servidor único opcional) | 8091 |
 | whisper.cpp (`whisper-server`), se usado | 8092 |
+| llama.cpp (`llama-server`, L2v-2 mesclada) | 8093 |
 
 ## Tarefas Lite (operador)
 

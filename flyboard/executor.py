@@ -5,6 +5,7 @@ resolve -> authorise -> act (semantic first, pixels last) -> settle -> verify.
 """
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -16,17 +17,20 @@ from flyboard.core.safety import Cancelled, CancelToken, Envelope, Risk, classif
 from flyboard.dsl.ast import Program, Step, render
 from flyboard.dsl.parser import dump_step
 from flyboard.platform.base import ActionUnavailable, KillSwitch, Platform
+from flyboard.router.model import visual_in_tree
 from flyboard.verifier import FAIL, PASS, UNKNOWN, holds, intrinsic, resolve
 
 # Failure reasons. The first three are repairable; the rest end the request.
 NOT_FOUND, AMBIGUOUS, POSTCONDITION = "not_found", "ambiguous", "postcondition"
 DECLINED, DENIED, CANCELLED, UNAVAILABLE = "declined", "denied", "cancelled", "unavailable"
+UNVERIFIED = "unverified"
 SINGLE_LINE = "single_line"  # a line break for a one-line field: it would be dropped, so nothing is written
 REPAIRABLE = frozenset({NOT_FOUND, AMBIGUOUS, POSTCONDITION})
 
 
 _VERBS = {"invoke": "acionar", "key": "pressionar", "set": "preencher", "type": "digitar",
           "toggle": "alternar", "open": "abrir"}
+_REGROUND_TOLERANCE_PX = 4
 
 
 class Grounder(Protocol):
@@ -65,7 +69,7 @@ class RunResult:
 class Interpreter:
     def __init__(self, platform: Platform, io: UserIO, cancel: CancelToken | None = None,
                  grounder: Grounder | None = None, *, default_within_ms: int = 1500,
-                 quiet_ms: int = 30, ground_threshold: float = 0.5) -> None:
+                 quiet_ms: int = 30, ground_threshold: float = 1.0) -> None:
         self.platform, self.io, self.grounder = platform, io, grounder
         self.cancel = cancel or CancelToken()
         self.default_within_ms, self.quiet_ms = default_within_ms, quiet_ms
@@ -151,13 +155,22 @@ class Interpreter:
             trace.reason = "" if trace.ok else DECLINED
             return graph, trace.ok
 
-        node, point = None, None
+        node, point, visual_confidence = None, None, None
         if step.selector is not None:
             if step.selector.kind == "visual":
-                point = self._ground(render(step.selector.name or "", env), graph)
-                if point is None:
+                if step.op != "invoke":
+                    trace.reason = UNAVAILABLE
+                    return graph, False
+                description = render(step.selector.name or "", env)
+                if visual_in_tree(description, graph):
                     trace.reason = NOT_FOUND
                     return graph, False
+                found = self._ground(description, graph)
+                if found is None:
+                    trace.reason = NOT_FOUND
+                    return graph, False
+                x, y, visual_confidence = found
+                point = x, y
             else:
                 nodes = resolve(step.selector, graph, env, step.op)
                 if len(nodes) != 1:  # the previous step may still be rendering: settle once, look again
@@ -179,11 +192,33 @@ class Interpreter:
 
         label = node.name if node else render((step.selector.name if step.selector else step.text) or "", env)
         trace.risk = classify_target(step.op, node, graph) if node else classify(step.op, label, graph=graph)
+        if point is not None:
+            x, y = point
+            hit_risk = max((classify_target("invoke", hit, graph) for hit in graph
+                            if ("invoke" in hit.actions or hit.role == "button")
+                            and hit.bbox.left <= x < hit.bbox.right
+                            and hit.bbox.top <= y < hit.bbox.bottom), default=Risk.EDIT)
+            trace.risk = max(trace.risk, hit_risk)
         if trace.risk > envelope.ceiling:
             trace.reason = DENIED
             return graph, False
         named = node is not None and (approved or {}).get(trace.index) == node.id  # asked with this very control shown
-        if trace.risk > envelope.max_risk and not granted and not named:
+        if point is not None and (visual_confidence < self.ground_threshold or trace.risk == Risk.COMMIT
+                                  or trace.risk > envelope.max_risk):
+            prompt = f"Clicar em {label} aqui?"
+            if not self._confirm(prompt):
+                trace.reason = DECLINED
+                return graph, False
+            trace.confirmed = prompt
+            now = self.platform.snapshot()
+            if now.nodes != graph.nodes or now.size != graph.size:
+                trace.reason = UNAVAILABLE
+                return graph, False
+            found = self._ground(description, now)
+            if found is None or math.dist(point, found[:2]) > _REGROUND_TOLERANCE_PX:
+                trace.reason = UNAVAILABLE
+                return graph, False
+        elif point is None and trace.risk > envelope.max_risk and not granted and not named:
             prompt = self._prompt(step, node, env)
             if not self._confirm(prompt):
                 trace.reason = DECLINED
@@ -193,7 +228,13 @@ class Interpreter:
         self.cancel.check()
         trace.method = self._act(step, node, point, env, graph)
 
-        conditions = step.expect or intrinsic(step)
+        if point is not None:
+            conditions = tuple(cond for cond in step.expect if cond.kind != "changed")
+            if not any(holds(cond, graph, graph, env) == FAIL for cond in conditions):
+                trace.reason = UNVERIFIED
+                return self.platform.snapshot(), False
+        else:
+            conditions = step.expect or intrinsic(step)
         deadline = time.perf_counter() + (step.within_ms or self.default_within_ms) / 1000
         eager = True  # first look right after acting: a proven post-condition needs no quiet window
         while True:
@@ -208,13 +249,13 @@ class Interpreter:
                     observations[trace.index] = (graph, after)
                     return after, False
                 continue
-            if FAIL not in verdicts:
+            if FAIL not in verdicts and (point is None or UNKNOWN not in verdicts):
                 trace.ok, trace.verified = True, UNKNOWN not in verdicts
                 if trace.verified:
                     observations[trace.index] = (graph, after)
                 return after, False
             if time.perf_counter() >= deadline:
-                trace.reason = POSTCONDITION
+                trace.reason = UNVERIFIED if point is not None and UNKNOWN in verdicts else POSTCONDITION
                 return self._restore(step, node, env, after), False
             self.cancel.check()
             time.sleep(0.02)
@@ -242,13 +283,17 @@ class Interpreter:
             return after
         return self.platform.snapshot()
 
-    def _ground(self, description: str, graph: UIGraph) -> tuple[int, int] | None:
-        if not self.grounder:
+    def _ground(self, description: str, graph: UIGraph) -> tuple[int, int, float] | None:
+        if self.grounder is None:
             return None
         found = self.grounder.ground(description, self.platform.screenshot(), graph.size)
-        if not found or found[2] < self.ground_threshold:
+        if not found:
             return None
-        return found[0], found[1]
+        x, y, confidence = found
+        if not (0 <= x < graph.size[0] and 0 <= y < graph.size[1] and math.isfinite(confidence)
+                and 0 <= confidence <= 1):
+            return None
+        return found
 
     @staticmethod
     def _prompt(step: Step, node: Node | None, env) -> str:

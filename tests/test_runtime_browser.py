@@ -3,11 +3,14 @@ from pathlib import Path
 
 import pytest
 
+from flyboard.bench import RecordedGrounder
 from flyboard.core.io import ScriptedIO
 from flyboard.core.safety import Envelope, Risk
-from flyboard.dsl import loads, loads_program
+from flyboard.dsl import Program, Selector, Step, loads, loads_program
 from flyboard.executor import Interpreter, StepTrace
-from flyboard.router.model import ModelLayer, uncovered
+from flyboard.router.base import Request
+from flyboard.router.model import ModelLayer, VisualLayer, uncovered
+from flyboard.router.rules import RuleLayer
 from flyboard.kernel import Kernel
 from flyboard.platform.browser import BrowserPlatform
 from flyboard.skills import SkillStore
@@ -138,10 +141,261 @@ def test_visual_only_control_goes_through_the_grounder(page):
             return canvas.bbox.left + 30, canvas.bbox.top + 30, 0.9
 
     assert Kernel(page, ScriptedIO()).command("clique em gravar").reason == "no_route"
+    class Policy:
+        def plan(self, request, graph):
+            assert Grounder.calls == 0
+            return None
+
+    io = ScriptedIO([True])
+    kernel = Kernel(page, io, policy=Policy(), grounder=Grounder())
+    outcome = kernel.command("clique em gravar")
+    assert not outcome.ok and outcome.reason == "unverified"
+    assert outcome.layer == "L2v" and outcome.traces[-1].method == "pixel"
+    assert not outcome.traces[-1].verified
+    assert status(page) == "Gravando" and Grounder.calls == 2
+    assert [attempt.layer for attempt in outcome.attempts] == ["L0", "L1", "L2", "L2v"]
+    assert io.prompts == ["Clicar em gravar aqui?"]
+    assert not outcome.skill and not outcome.compiled and not kernel.store.skills
+    assert Kernel(page, ScriptedIO()).store.match("clique em outra coisa", page.snapshot()) is None
+
+
+@pytest.mark.parametrize("hit_textbox", [True, False])
+def test_visual_click_without_an_observable_intended_effect_is_unverified(page, hit_textbox):
+    page.page.evaluate("""() => {
+        const canvas = document.querySelector('#cv');
+        canvas.onclick = () => canvas.getContext('2d').clearRect(0, 0, 200, 60);
+    }""")
+    target = page.page.locator("#nome" if hit_textbox else "#cv").bounding_box()
+
+    class Grounder:
+        def ground(self, description, png, size):
+            return round(target["x"] + 30), round(target["y"] + 15), 1.0
+
+    before = page.screenshot()
     outcome = Kernel(page, ScriptedIO(), grounder=Grounder()).command("clique em gravar")
-    assert outcome.ok and outcome.layer == "L2v" and outcome.traces[-1].method == "pixel"
-    assert status(page) == "Gravando" and Grounder.calls == 1
-    assert "{" not in outcome.skill and Kernel(page, ScriptedIO()).store.match("clique em outra coisa", page.snapshot()) is None
+    assert page.screenshot() != before
+    assert not outcome.ok and outcome.reason == "unverified"
+    assert [(trace.method, trace.verified) for trace in outcome.traces] == [("pixel", False)]
+
+
+def test_visual_click_verifies_a_specific_new_postcondition(page):
+    class Grounder:
+        def ground(self, description, png, size):
+            canvas = next(n for n in page.snapshot() if n.role == "canvas")
+            return canvas.bbox.left + 30, canvas.bbox.top + 30, 1.0
+
+    interpreter = Interpreter(page, ScriptedIO(), grounder=Grounder())
+    program = loads_program('invoke visual "gravar" => value status == "Gravando"')
+    result = interpreter.run(program)
+    assert result.ok and result.traces[0].verified
+    result = interpreter.run(program)
+    assert not result.ok and result.reason == "unverified" and not result.traces[0].verified
+
+
+def test_visual_approval_expires_if_the_canvas_redraws(page):
+    class Grounder(RecordedGrounder):
+        def ground(self, description, png, size):
+            found = super().ground(description, png, size)
+            return (*found[:2], 0.9) if found else None
+
+    class RedrawOnApproval(ScriptedIO):
+        def confirm(self, prompt):
+            before = page.snapshot().nodes
+            page.page.evaluate("""() => {
+                const canvas = document.querySelector('#cv'), ctx = canvas.getContext('2d');
+                ctx.drawImage(canvas, 0, 0, 60, 60, 100, 0, 60, 60);
+                ctx.clearRect(0, 0, 60, 60);
+                canvas.onclick = () => window.visualClicks++;
+            }""")
+            assert page.snapshot().nodes == before
+            return super().confirm(prompt)
+
+    page.page.evaluate("window.visualClicks = 0")
+    io = RedrawOnApproval([True])
+    outcome = Kernel(page, io, grounder=Grounder()).command("clique em gravar")
+    assert io.prompts == ["Clicar em gravar aqui?"]
+    assert page.page.evaluate("window.visualClicks") == 0
+    assert not outcome.ok and outcome.reason == "unavailable"
+
+
+@pytest.mark.parametrize("new_offset", [None, 20])
+def test_visual_approval_expires_if_regrounding_loses_or_moves_target(page, new_offset):
+    calls = []
+    page.page.evaluate("""() => {
+        const ctx = document.querySelector('#cv').getContext('2d');
+        ctx.fillStyle = 'black';
+        ctx.fillText('Gravar', 160, 30);
+    }""")
+
+    class Grounder:
+        def ground(self, description, png, size):
+            canvas = next(n for n in page.snapshot() if n.role == "canvas")
+            calls.append((description, png))
+            offset = 0 if len(calls) == 1 else new_offset
+            return None if offset is None else (canvas.bbox.left + 30 + offset, canvas.bbox.top + 30, 0.9)
+
+    class RelabelOnApproval(ScriptedIO):
+        def confirm(self, prompt):
+            page.page.evaluate("""() => {
+                const ctx = document.querySelector('#cv').getContext('2d');
+                ctx.clearRect(120, 0, 80, 60);
+                ctx.fillText('Cancelar', 160, 30);
+            }""")
+            return super().confirm(prompt)
+
+    outcome = Kernel(page, RelabelOnApproval([True]), grounder=Grounder()).command("clique em gravar")
+    assert not outcome.ok and outcome.reason == "unavailable"
+    assert status(page) == ""
+    assert [description for description, _ in calls] == ["gravar", "gravar"]
+    assert calls[0][1] != calls[1][1]
+
+
+def test_visual_approval_survives_a_redraw_outside_the_target_region(page):
+    class Grounder:
+        calls = 0
+
+        def ground(self, description, png, size):
+            self.calls += 1
+            canvas = next(n for n in page.snapshot() if n.role == "canvas")
+            return canvas.bbox.left + 30 + (2 if self.calls == 2 else 0), canvas.bbox.top + 30, 0.9
+
+    class RedrawOnApproval(ScriptedIO):
+        def confirm(self, prompt):
+            before = page.snapshot().nodes
+            frame = page.screenshot()
+            page.page.evaluate("""() => {
+                const ctx = document.querySelector('#cv').getContext('2d');
+                ctx.fillStyle = 'blue';
+                ctx.fillRect(160, 0, 40, 60);
+            }""")
+            assert page.snapshot().nodes == before
+            assert page.screenshot() != frame
+            return super().confirm(prompt)
+
+    io = RedrawOnApproval([True])
+    grounder = Grounder()
+    outcome = Kernel(page, io, grounder=grounder).command("clique em gravar")
+    assert io.prompts == ["Clicar em gravar aqui?"]
+    assert grounder.calls == 2
+    assert not outcome.ok and outcome.reason == "unverified"
+    assert status(page) == "Gravando"
+
+
+@pytest.mark.parametrize("op", ["type", "set", "toggle", "focus", "scroll"])
+def test_executor_rejects_nonclick_visual_steps_before_grounding(page, op):
+    class Grounder:
+        def ground(self, description, png, size):
+            pytest.fail("Non-click visual step reached grounding")
+
+    program = Program((Step(op, Selector(kind="visual", name="gravar")),))
+    assert Interpreter(page, ScriptedIO(), grounder=Grounder()).run(program).reason == "unavailable"
+
+
+@pytest.mark.parametrize("query,confidence,answer,prompts,clicked", [
+    ("aperte gravar", 1.0, False, [], True),
+    ("clique em gravar", 0.0, False, ["Clicar em gravar aqui?"], False),
+    ("clique em enviar", 1.0, False, ["Clicar em enviar aqui?"], False),
+])
+def test_visual_confirmation_threshold_and_risk(page, query, confidence, answer, prompts, clicked):
+    class Grounder:
+        def ground(self, description, png, size):
+            canvas = next(n for n in page.snapshot() if n.role == "canvas")
+            return canvas.bbox.left + 30, canvas.bbox.top + 30, confidence
+
+    io = ScriptedIO([answer])
+    kernel = Kernel(page, io, grounder=Grounder(), envelope=Envelope(max_risk=Risk.COMMIT))
+    outcome = kernel.command(query)
+    assert not outcome.ok and outcome.reason == ("unverified" if clicked else "declined")
+    assert io.prompts == prompts
+    assert status(page) == ("Gravando" if clicked else "")
+
+
+@pytest.mark.parametrize("query", [
+    'clique em "Próximo"', "preencha gravar com texto", "marque gravar", "digite texto em gravar",
+    "clique em gravar e preencha Nome com texto",
+])
+def test_visual_abstains_for_ax_targets_and_nonclick_requests(page, query):
+    class Grounder:
+        def ground(self, description, png, size):
+            pytest.fail("Request reached visual grounding")
+
+    page.page.locator("#next").evaluate("(node) => node.disabled = true")
+    outcome = Kernel(page, ScriptedIO(), grounder=Grounder()).command(query)
+    assert not outcome.ok and outcome.layer != "L2v"
+
+
+@pytest.mark.parametrize("element", [
+    "<h2>Gravar áudio</h2>", "<h2>Gravar</h2>", "<p>Gravar</p>", "<button>Gravar vídeo</button>",
+    "<ul><li>Gravar</li></ul>", '<img alt="Gravar" width="10" height="10">',
+])
+def test_visual_fallback_ignores_headings_text_and_nonmatching_control_names(page, element):
+    page.page.evaluate("(html) => document.body.insertAdjacentHTML('afterbegin', html)", element)
+
+    class Grounder:
+        def ground(self, description, png, size):
+            canvas = next(n for n in page.snapshot() if n.role == "canvas")
+            return canvas.bbox.left + 30, canvas.bbox.top + 30, 1.0
+
+    layer = VisualLayer()
+    assert layer.propose(Request("clique em gravar"), page.snapshot()) is not None
+    outcome = Kernel(page, ScriptedIO(), grounder=Grounder(), layers=[layer]).command("clique em gravar")
+    assert outcome.reason == "unverified" and status(page) == "Gravando"
+
+
+@pytest.mark.parametrize("element,role", [
+    ('<select aria-label="Gravar" disabled><option>Áudio</option></select>', "combobox"),
+    ('<input aria-label="Gravar" readonly>', "textbox"),
+    ('<input type="range" aria-label="Gravar">', "slider"),
+    ('<div role="switch" aria-label="Gravar" aria-checked="false">Off</div>', "switch"),
+    ('<div role="listbox"><div role="option" aria-label="Gravar">Áudio</div></div>', "option"),
+])
+def test_named_controls_without_click_actions_block_visual_fallback(page, element, role):
+    page.page.evaluate("(html) => document.body.insertAdjacentHTML('afterbegin', html)", element)
+    graph = page.snapshot()
+    control = next(node for node in graph if node.role == role and node.name == "Gravar")
+    assert not control.actions & {"invoke", "toggle"}
+    assert VisualLayer().propose(Request("clique em gravar"), graph) is None
+
+    class Grounder:
+        def ground(self, description, png, size):
+            pytest.fail("Named accessible control reached visual grounding")
+
+    program = loads_program('invoke visual "gravar"')
+    assert Interpreter(page, ScriptedIO(), grounder=Grounder()).run(program).reason == "not_found"
+
+
+@pytest.mark.parametrize("role", ["switch", "option"])
+def test_rule_click_invokes_a_native_button_with_an_interactive_aria_role(page, role):
+    page.page.evaluate("""(role) => {
+        const button = document.createElement('button');
+        button.setAttribute('role', role);
+        button.textContent = 'Áudio';
+        button.onclick = () => document.querySelector('#status').textContent = 'Áudio ativo';
+        document.body.append(button);
+    }""", role)
+    node = next(node for node in page.snapshot() if node.role == role)
+    assert (node.name, "invoke" in node.actions) == ("Áudio", True)
+
+    outcome = Kernel(page, ScriptedIO(), layers=[RuleLayer()]).command("clique em Áudio")
+    assert outcome.ok and outcome.layer == "L1" and outcome.traces[-1].method == "semantic"
+    assert status(page) == "Áudio ativo"
+
+
+def test_rule_click_selects_an_autocomplete_option_on_mousedown(page):
+    page.page.evaluate("""() => {
+        const option = document.createElement('button');
+        option.setAttribute('role', 'option');
+        option.textContent = 'Lisboa';
+        option.onmousedown = () => {
+            document.querySelector('#nome').value = option.textContent;
+            option.remove();
+        };
+        document.body.append(option);
+    }""")
+
+    outcome = Kernel(page, ScriptedIO(), layers=[RuleLayer()]).command("clique em Lisboa")
+    assert value(page, "Nome") == "Lisboa"
+    assert outcome.ok and outcome.layer == "L1"
 
 
 def test_policy_model_layer_and_prompt_injection_envelope(page):

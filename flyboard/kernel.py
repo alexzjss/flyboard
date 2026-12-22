@@ -9,7 +9,7 @@ from typing import Protocol
 from flyboard.core.io import UserIO
 from flyboard.core.safety import CancelToken, Envelope, Risk, classify_target
 from flyboard.dsl import Program, Selector, Step, substitute
-from flyboard.executor import REPAIRABLE, Grounder, Interpreter, RunResult, StepTrace
+from flyboard.executor import REPAIRABLE, UNVERIFIED, Grounder, Interpreter, RunResult, StepTrace
 from flyboard.verifier import resolve
 from flyboard.journal import Journal
 from flyboard.platform.base import Platform
@@ -162,7 +162,9 @@ class Kernel:
             touched = acted or last.method not in ("", "none") or any(
                 t.ok and t.risk >= Risk.EDIT for t in outcome.traces)
             if run.reason not in REPAIRABLE or touched:
-                if touched:
+                if run.reason == UNVERIFIED:
+                    self.io.notify("Cliquei, mas não consegui verificar o efeito solicitado.")
+                elif touched:
                     self.io.notify(f"Parei no passo {run.failed + 1}: {last.source}")
                 break
             skip.add(proposal.layer)
@@ -198,7 +200,9 @@ class Kernel:
             self.store.record(proposal.skill, ok=True)
             outcome.skill = proposal.skill.name
             return
-        if proposal.missing or proposal.unnamed:  # half a request, or a guessed target, is not what the words mean
+        if proposal.missing or proposal.unnamed or any(
+            step.selector and step.selector.kind == "visual" for step in proposal.program.steps
+        ):
             return
         confirmed = {t.index: t.confirmed for t in run.traces if t.confirmed}
         compiled = compile_skill(text, proposal.program, proposal.env, graph, confirmed, observations=run.observations)
@@ -214,7 +218,7 @@ class Kernel:
             return False
         graph = self.platform.snapshot()
         intent = substitute(step.intent, proposal.env).replace("{{", "{").replace("}}", "}")
-        skip = {"L0"}
+        skip = {"L0", "L2v"}
         while True:
             decision = self.router.route(Request(intent), graph, skip=skip)
             outcome.attempts += decision.attempts

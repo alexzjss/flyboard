@@ -14,9 +14,6 @@ from flyboard.app.build import build
 from flyboard.kernel import Outcome
 from flyboard.speech import COMMAND, COMPOSE, DICTATION, Utterance
 
-DEFAULT_CALIBRATION = Path(__file__).resolve().parents[2] / "configs" / "holo-fly-l9-q4_k_m-calibration.json"
-
-
 def _print_result(future: Future[Outcome | None]) -> None:
     error = future.exception()
     if error is not None:
@@ -62,12 +59,13 @@ def main() -> None:
     parser.add_argument("--headed", action="store_true", help="Mostrar a janela do navegador.")
     parser.add_argument("--skills", default=".flyboard/skills", help="Diretório da biblioteca de habilidades.")
     parser.add_argument("--journal", default=".flyboard/journal.jsonl", help="Caminho para o diário local.")
-    parser.add_argument("--llama-port", type=int, default=config.LLAMA_PORT, help="Porta do servidor llama.cpp local.")
+    parser.add_argument("--llama-port", type=int, default=config.LLAMA_PORT, help="Porta do servidor de texto.")
+    parser.add_argument("--vision-port", type=int, default=config.VISION_PORT, help="Porta do servidor de visão.")
+    parser.add_argument("--single-server", action="store_true", help="Usa um único servidor com LoRAs por requisição.")
     parser.add_argument("--stt-model", type=Path, help="Pasta do modelo faster-whisper (CTranslate2).")
     parser.add_argument("--stt-device", choices=("cpu", "cuda"), default="cpu", help="Dispositivo do STT.")
     parser.add_argument("--calibration", type=Path,
-                        default=DEFAULT_CALIBRATION if DEFAULT_CALIBRATION.is_file() else None,
-                        help="Calibração do modelo local (padrão: L9 Q4_K_M).")
+                        help="Sobrescreve a calibração padrão do modo de servidor escolhido.")
     parser.add_argument("--no-gui", action="store_true", help="Não abrir painel nem bandeja.")
     args = parser.parse_args()
     platform_name = args.platform
@@ -80,7 +78,8 @@ def main() -> None:
 
     assemble = partial(build, platform=platform_name, platform_options=options, skills=args.skills,
                        journal=args.journal, llama_port=args.llama_port, stt_model=args.stt_model,
-                       stt_device=args.stt_device, calibration=args.calibration)
+                       stt_device=args.stt_device, calibration=args.calibration,
+                       vision_port=args.vision_port, single_server=args.single_server)
     app = FlyboardApp(lambda io, cancel: assemble(io, cancel=cancel), gui=not args.no_gui,
                       hotkey_backend=PynputHotkeyBackend.create())
     try:

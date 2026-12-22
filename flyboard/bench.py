@@ -172,9 +172,9 @@ def run_scenarios(platform: Platform, journal: Journal, *,
     grounder = RecordedGrounder()
     visual = Kernel(platform, ScriptedIO(), journal=journal, grounder=grounder, cancel=cancel,
                     layers=[RuleLayer(), VisualLayer()]).command("clique em gravar")
-    _require(visual.ok and visual.layer == "L2v" and grounder.calls == 1
-             and bool(visual.traces) and all(t.method == "pixel" and t.verified for t in visual.traces)
-             and _has_text(platform, "Gravando"), "D4: clique visual com pós-condição")
+    _require(not visual.ok and visual.reason == "unverified" and visual.layer == "L2v" and grounder.calls == 1
+             and bool(visual.traces) and all(t.method == "pixel" and not t.verified for t in visual.traces)
+             and _has_text(platform, "Gravando"), "D4: clique visual com verificação independente")
     record("D4", visual)
     return outcomes
 

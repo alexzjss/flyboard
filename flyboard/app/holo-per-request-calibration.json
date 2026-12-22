@@ -1,0 +1,12 @@
+{
+  "model": "Holo-3.1-0.8B base Q4_K_M + L9 LoRA + L2v-2 LoRA F16",
+  "model_sha256": "4750857b196d67621e957db365e836b19003fb692ec7a99a3911c85af88e7831",
+  "mmproj_sha256": "ff706db120cb1445da2db2761ed700d5d4e9c3d69ab7b967742badf389a56645",
+  "adapter_sha256": "faf713ca826c93c41ad77b9f5240c4083f6388f407cc7876da69a7f24fd48cd2",
+  "text_adapter_sha256": "9c9e50b26cf9958deaada8452cd839499cba4db1fb61564c70d7cd68b5987a36",
+  "L2_samples": 120,
+  "L2v_samples": 160,
+  "L2_rates": [null, null, null, null, null, null, null, null, null, 0.93],
+  "L2v_rates": [null, null, null, null, null, 0.6666666666666666, 0.8829787234042553, 1, null, null],
+  "mode": "single-server per-request LoRA, llama.cpp b13562 CUDA, Tesla T4 ≠ GTX 1650 Super"
+}

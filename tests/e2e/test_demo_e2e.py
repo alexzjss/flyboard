@@ -17,18 +17,24 @@ from flyboard.journal import Journal
 from scripts import run_demo
 
 
-def test_d1_to_d4_browser_and_journal(tmp_path):
+def test_d1_to_d4_browser_and_journal(tmp_path, capsys):
     path = tmp_path / "journal.jsonl"
     approved = []
     with browser_desktop() as platform:
-        outcomes = run_scenarios(platform, Journal(path), confirm=lambda prompt: approved.append(prompt) or True)
+        outcomes = run_scenarios(platform, Journal(path), on_scenario=run_demo._show,
+                                 confirm=lambda prompt: approved.append(prompt) or True)
     assert list(outcomes) == ["D1", "D2", "D3", "D4"]
     assert [outcome.layer for outcome in outcomes.values()] == ["direct", "L2", "L0", "L2v"]
     assert outcomes["D2"].compiled and outcomes["D2"].skill == outcomes["D3"].skill
     assert not outcomes["D1"].attempts and not any(a.layer == "L2" for a in outcomes["D3"].attempts)
-    assert outcomes["D4"].traces[0].method == "pixel" and outcomes["D4"].traces[0].verified
+    assert outcomes["D4"].traces[0].method == "pixel" and not outcomes["D4"].traces[0].verified
+    assert not outcomes["D4"].ok and outcomes["D4"].reason == "unverified"
+    output = capsys.readouterr().out.splitlines()
+    assert " | verificado (input)" in next(line for line in output if line.startswith("D1 |"))
+    assert next(line for line in output if line.startswith("D4 |")).endswith(" | não verificado")
     assert len(approved) == 2 and all("Enviar" in prompt for prompt in approved)
-    assert all(row["count"] == 1 and row["ok_rate"] == 1 for row in aggregate_journal(path).values())
+    assert all(row["count"] == 1 and row["ok_rate"] == (layer != "L2v")
+               for layer, row in aggregate_journal(path).items())
 
 
 def test_declining_d2_never_sends(tmp_path):
@@ -52,7 +58,7 @@ def test_demo_reopens_fixture_for_each_scenario(tmp_path):
         outcomes = run_scenarios(platform, Journal(tmp_path / "journal.jsonl"),
                                  open_page=open_page, dictation_text="Ditado de uma linha: 東京 😀")
     assert len(opened) == 4 and len(set(opened)) == 1
-    assert all(outcome.ok for outcome in outcomes.values())
+    assert all(outcome.ok == (name != "D4") for name, outcome in outcomes.items())
 
 
 def test_native_demo_waits_for_its_edge_window(monkeypatch, capsys):

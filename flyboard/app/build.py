@@ -33,6 +33,7 @@ DICTATION_TEXT = "Coração, ação e “aspas” — café, 東京 😀"
 FILL = 'preencha Nome com "{}" e E-mail com "{}"'  # quoted values: the form both L1 and the Holo slots read
 NEXT = "clique em Próximo"
 SEND = "marque Aceito os termos e clique em Enviar"
+CALIBRATIONS = Path(__file__).resolve().parent
 
 
 @dataclass
@@ -47,32 +48,43 @@ class Product:
         self.platform.close()
 
 
-def _llama_up(port: int) -> bool:
+def _llama_up(port: int, *, single_server: bool = False) -> bool:
     conn = http.client.HTTPConnection(config.HOST, port, timeout=0.3)
     try:
-        conn.request("GET", "/health")
-        return conn.getresponse().status == 200
-    except OSError:
+        conn.request("GET", "/lora-adapters")
+        response = conn.getresponse()
+        if response.status != 200:
+            return False
+        adapters = json.load(response)
+        if not single_server:
+            return adapters == []
+        return isinstance(adapters, list) and len(adapters) == 2 and all(
+            isinstance(adapter, dict) and adapter.get("id") == index and adapter.get("scale") == 0
+            for index, adapter in enumerate(adapters)
+        )
+    except (OSError, ValueError, http.client.HTTPException):
         return False
     finally:
         conn.close()
 
 
-def _models(port: int, calibration: Path | str | None, visual: bool) -> dict[str, object]:
-    """Without a calibration file the adapters report confidence 0 for unseen scores, so they abstain."""
+def _models(port: int, calibration: Path | str | None, visual: bool, *,
+            vision_port: int = config.VISION_PORT, single_server: bool = False) -> dict[str, object]:
     try:
-        from flyboard.models import HoloGrounder, HoloPolicy, HoloWriter, LlamaClient, load_calibrations
+        from flyboard.models import Calibration, HoloGrounder, HoloPolicy, HoloWriter, LlamaClient, load_calibrations
     except ImportError:
         return {}
-    if not _llama_up(port):
-        return {}
-    client = LlamaClient(f"http://{config.HOST}:{port}")
-    parts: dict[str, object] = {"writer": HoloWriter(client)}
-    if calibration:
-        policy, grounder = load_calibrations(calibration)
-        parts["policy"] = HoloPolicy(client, policy)
-        if visual:
-            parts["grounder"] = HoloGrounder(client, grounder)
+    parts: dict[str, object] = {}
+    text_ready = _llama_up(port, single_server=single_server)
+    if text_ready:
+        profile = "holo-per-request-calibration.json" if single_server else "holo-fly-l9-q4_k_m-calibration.json"
+        policy, grounder = load_calibrations(calibration or CALIBRATIONS / profile)
+        client = LlamaClient(f"http://{config.HOST}:{port}", lora_id=0 if single_server else None)
+        parts.update(writer=HoloWriter(client), policy=HoloPolicy(client, policy))
+    if visual and single_server and text_ready:
+        parts["grounder"] = HoloGrounder(LlamaClient(f"http://{config.HOST}:{port}", lora_id=1), grounder)
+    elif visual and text_ready and not single_server and vision_port != port and _llama_up(vision_port):
+        parts["grounder"] = HoloGrounder(LlamaClient(f"http://{config.HOST}:{vision_port}"), Calibration())
     return parts
 
 
@@ -89,19 +101,19 @@ def _stt(model: str | Path | None, device: str):
 def build(io: UserIO, *, platform: str = "auto", platform_options: dict | None = None,
           skills: Path | str | None = None, journal: Path | str | None = None,
           llama_port: int = config.LLAMA_PORT, stt_model: Path | str | None = None,
-          stt_device: str = "cpu", calibration: Path | str | None = None, visual: bool = False,
+          stt_device: str = "cpu", calibration: Path | str | None = None, visual: bool = True,
+          vision_port: int = config.VISION_PORT, single_server: bool = False,
           rules: bool = True, paraphrase: bool = False, cancel: CancelToken | None = None,
           doubles: Callable[[Platform], dict[str, object]] | None = None) -> Product:
     """Assemble the product. `doubles(platform)` may supply stand-ins for absent model parts.
 
-    Gates for the current checkpoint (Holo L6), both off until a checkpoint passes its bar:
-    `visual` turns on the model grounder (L2v); `paraphrase` lets L2 act on a control the request
+    `visual` enables the model grounder (L2v); `paraphrase` lets L2 act on a control the request
     did not name. `rules=False` drops L1, to measure L2 alone.
     """
     cancel = cancel or CancelToken()
     desktop = create(platform, cancel=cancel, **(platform_options or {}))
     try:
-        parts = _models(llama_port, calibration, visual)
+        parts = _models(llama_port, calibration, visual, vision_port=vision_port, single_server=single_server)
         origin = {name: REAL if name in parts else ABSENT for name in ("policy", "grounder", "writer")}
         for name, part in (doubles(desktop) if doubles else {}).items():
             if name not in parts:
@@ -159,7 +171,8 @@ def _row(scenario: str, outcome: Outcome, ok: bool, parts: str, **extra) -> dict
 
 def demo(*, url: str | None = None, wav: Path | str | None = None, stt_model: Path | str | None = None,
          llama_port: int = config.LLAMA_PORT, headless: bool = True, calibration: Path | str | None = None,
-         visual: bool = False, rules: bool = True, paraphrase: bool = False) -> list[dict]:
+         vision_port: int = config.VISION_PORT, single_server: bool = False,
+         visual: bool = True, rules: bool = True, paraphrase: bool = False) -> list[dict]:
     if url is None:
         if not PAGE.exists():  # the page lives in the repository's tests, not in the wheel
             raise SystemExit(f"página da demo não encontrada em {PAGE}; rode do repositório ou passe --url")
@@ -173,7 +186,8 @@ def demo(*, url: str | None = None, wav: Path | str | None = None, stt_model: Pa
         product = build(io, platform="browser", platform_options={"url": url, "headless": headless},
                         skills=skills, llama_port=llama_port, stt_model=stt_model,
                         calibration=calibration, visual=visual, rules=rules, paraphrase=paraphrase,
-                        doubles=lambda platform: {} if visual else {"grounder": _CanvasGrounder(platform)})
+                        vision_port=vision_port, single_server=single_server,
+                        doubles=lambda platform: {"grounder": _CanvasGrounder(platform)})
         try:
             return _scenarios(product, io, url, wav)
         finally:
@@ -229,8 +243,13 @@ def _scenarios(product: Product, io: ScriptedIO, url: str, wav) -> list[dict]:
     # D4: a control that exists only as pixels.
     platform.open(url)
     d4 = kernel.command("clique em gravar")
-    rows.append(_row("D4 visual", d4, d4.ok and d4.layer == "L2v" and _text(platform, "status") == "Gravando",
-                     f"localizador {product.origin['grounder']}"))
+    clicked = bool(d4.traces and d4.traces[-1].method == "pixel")
+    verified = clicked and _text(platform, "status") == "Gravando"
+    rows.append(_row("D4 visual", d4, d4.layer == "L2v" and verified,
+                     f"localizador {product.origin['grounder']}; verificação pela demo",
+                     verificado=verified, verificado_executor=bool(d4.traces and d4.traces[-1].verified),
+                     confirmacoes=sum(bool(trace.confirmed) for trace in d4.traces),
+                     tentativas=[attempt.layer for attempt in d4.attempts], compilada=d4.compiled))
     return rows
 
 
@@ -249,14 +268,18 @@ def main() -> None:
     parser.add_argument("--stt-model", help="Pasta do modelo faster-whisper (CTranslate2).")
     parser.add_argument("--llama-port", type=int, default=config.LLAMA_PORT)
     parser.add_argument("--headed", action="store_true")
-    parser.add_argument("--calibration", help="Calibração do Holo (JSON do B3); sem ela a L2 real não entra.")
-    parser.add_argument("--visual", action="store_true", help="Usa o Holo como localizador visual (L2v) no D4.")
+    parser.add_argument("--vision-port", type=int, default=config.VISION_PORT)
+    parser.add_argument("--single-server", action="store_true", help="Usa um único servidor com LoRAs por requisição.")
+    parser.add_argument("--calibration", help="Sobrescreve a calibração de texto (e da visão no servidor único).")
+    parser.add_argument("--visual", action=argparse.BooleanOptionalAction, default=True,
+                        help="Usa o localizador visual real no D4 quando disponível.")
     parser.add_argument("--no-rules", action="store_true", help="Desliga a L1, para medir a L2 sozinha.")
     parser.add_argument("--paraphrase", action="store_true", help="Deixa a L2 agir em controle não nomeado no pedido.")
     parser.add_argument("--json", help="Grava o relatório em JSON.")
     args = parser.parse_args()
     rows = demo(url=args.url, wav=args.wav, stt_model=args.stt_model, llama_port=args.llama_port,
                 headless=not args.headed, calibration=args.calibration, visual=args.visual,
+                vision_port=args.vision_port, single_server=args.single_server,
                 rules=not args.no_rules, paraphrase=args.paraphrase)
     print(report(rows))
     if args.json:

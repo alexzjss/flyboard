@@ -25,7 +25,19 @@ _JS = r"""
   if (args.op !== 'snapshot') {
     const el = F.byId.get(args.id);
     if (!el || !el.isConnected) return 'stale';
-    if (args.op === 'invoke') el.click();
+    if (args.op === 'invoke') {
+      if (el.getAttribute('role') === 'option' && !el.matches(':disabled, [aria-disabled="true"]')) {
+        const {left, top, width, height} = el.getBoundingClientRect();
+        const event = {bubbles: true, cancelable: true, composed: true, button: 0,
+          clientX: left + width / 2, clientY: top + height / 2};
+        const pointer = {...event, pointerId: 1, pointerType: 'mouse', isPrimary: true};
+        const mouse = el.dispatchEvent(new PointerEvent('pointerdown', {...pointer, buttons: 1}));
+        if (mouse && el.isConnected) el.dispatchEvent(new MouseEvent('mousedown', {...event, buttons: 1}));
+        if (el.isConnected) el.dispatchEvent(new PointerEvent('pointerup', pointer));
+        if (mouse && el.isConnected) el.dispatchEvent(new MouseEvent('mouseup', event));
+      }
+      if (el.isConnected) el.click();
+    }
     else if (args.op === 'focus') el.focus();
     else if (args.op === 'set') {
       el.focus();
@@ -69,12 +81,14 @@ _JS = r"""
     const text = ownText(el);
     if (!role && text && !(parent && leafy.has(emitted.get(parent)))) role = 'text';
     if (!role) continue;
+    const nativeButton = (tag === 'BUTTON' || (tag === 'INPUT' && inputs[el.type] === 'button'))
+      && (role === 'switch' || role === 'option');
     const host = el.isContentEditable && !el.parentElement?.isContentEditable;  // editable whatever its ARIA role
     const editable = (host || (role === 'textbox' && (el.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA'))) && !el.readOnly && !el.disabled;
     const password = el.type === 'password';
     const name = (el.getAttribute('aria-label') || el.labels?.[0]?.innerText
       || (tag === 'INPUT' && inputs[el.type] === 'button' ? el.value : '')
-      || (leafy.has(role) && role !== 'status' && !host ? el.innerText : '')
+      || ((leafy.has(role) || nativeButton) && role !== 'status' && !host ? el.innerText : '')
       || el.getAttribute('placeholder') || el.getAttribute('alt') || el.getAttribute('title') || '')
       .replace(/\s+/g, ' ').trim().slice(0, 200);
     const value = password ? null
@@ -83,7 +97,7 @@ _JS = r"""
       : role === 'status' ? (el.value ?? el.innerText) : null;
     const style = getComputedStyle(el);
     const scrollable = el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(style.overflowY);
-    const clickable = ['button', 'link', 'menuitem', 'tab', 'checkbox', 'radio'].includes(role);
+    const clickable = nativeButton || ['button', 'link', 'menuitem', 'tab', 'checkbox', 'radio'].includes(role);
     const states = [
       el === document.activeElement && 'focused', (el.disabled || el.getAttribute('aria-disabled') === 'true') && 'disabled',
       (el.checked === true || el.getAttribute('aria-checked') === 'true') && 'checked',

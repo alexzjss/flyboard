@@ -34,6 +34,8 @@ $('send').onclick = () => { $('status').textContent = 'Enviado: ' + $('nome').va
 // A control that exists only as pixels: no DOM node, no accessible name.
 const c = $('cv').getContext('2d');
 c.fillStyle = '#c62828'; c.beginPath(); c.arc(30, 30, 22, 0, 7); c.fill();
+c.fillStyle = '#fff'; c.font = 'bold 10px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+c.fillText('Gravar', 30, 30);
 $('cv').onclick = e => { if (Math.hypot(e.offsetX - 30, e.offsetY - 30) <= 22) $('status').textContent = 'Gravando'; };
 </script>
 </body></html>
