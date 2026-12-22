@@ -23,7 +23,9 @@ _RESULT_ROLES = {"listitem", "row", "tab", "option", "link", "treeitem"}
 _KEYS = {"ctrl+t", "ctrl+l", "enter", "esc", "tab", "shift+tab", "up", "down", "alt+enter"}
 _GOAL = re.compile(r"(?:ent(?:re|rar)|navegue|v[aá] at[eé]|open|abra|go (?:to|into)|search|find|procure|pesquise"
                    r"|busque|play|toque|d[aá](?:\s+(?:o|um))?\s+play|reproduza|switch|mude|troque)\b", re.I)
-_FOLLOW_UP = re.compile(r"\b(?:nel[ae]|nisso|it|that (?:one|result)|primeir[oa] resultad[oa]|first result)\b", re.I)
+_FOLLOW_UP = re.compile(
+    r"\b(?:nel[ae]|nisso|ess[ae]|iss[oa]|it|that (?:one|result)|[oa] primeir[oa]|"
+    r"primeir[oa] resultad[oa]|(?:the )?first (?:one|result))\b", re.I)
 _SEARCH_GOAL = re.compile(r"\b(?:pesquise|busque|procure|search|find)\s+(?:(?:for|por)\s+)?(.+)$", re.I)
 _PLAY_GOAL = re.compile(r"^(?:play|toque|d[aá](?:\s+(?:o|um))?\s+play|reproduza)\s+(.+)$", re.I)
 _NAV_GOAL = re.compile(
@@ -34,6 +36,10 @@ _NEW_TAB = re.compile(r"\b(?:nov[ao] aba|new tab)\b", re.I)
 
 def in_app_goal(text: str) -> bool:
     return bool(_GOAL.match(text.strip()))
+
+
+def is_follow_up(text: str) -> bool:
+    return bool(_FOLLOW_UP.search(text))
 
 
 def _mentions(text: str, label: str) -> bool:
@@ -186,7 +192,7 @@ class InAppLoop:
         graph = initial = self.platform.snapshot()
         context = AppContext.capture(process, title, graph)
         previous_goal = previous_result = ""
-        if self.memory and self.memory[0] == identity and _FOLLOW_UP.search(request):
+        if self.memory and self.memory[0] == identity and is_follow_up(request):
             _, previous_goal, previous_result = self.memory
         completed = []
         result_label = previous_result

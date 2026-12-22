@@ -26,7 +26,7 @@ from flyboard.router import (
     RuleLayer,
     VisualLayer,
 )
-from flyboard.router.next_step import InAppLoop, NextStepPolicy, Trajectories, in_app_goal
+from flyboard.router.next_step import InAppLoop, NextStepPolicy, Trajectories, in_app_goal, is_follow_up
 from flyboard.skills import SkillLayer, SkillStore, compile_skill, patch
 from flyboard.skills.compiler import learned_steps
 from flyboard.speech import COMMAND, COMPOSE, CONTINUOUS, DICTATION, Utterance, format_dictation
@@ -148,7 +148,7 @@ class Kernel:
                     if run.traces or run.reason not in {"no_verified_steps", "invalid_next_step"}:
                         outcome.ok, outcome.reason, outcome.traces = run.ok, run.reason, run.traces
                         outcome.layer = "L2-loop"
-                        if run.ok:
+                        if run.ok and not is_follow_up(text):
                             self._learn(text, Proposal(program, 1.0, env=env), initial, run, outcome)
                         elif run.reason == "ask":
                             self.io.notify("Qual resultado ou controle do aplicativo você quer usar?")

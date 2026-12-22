@@ -90,7 +90,8 @@ def test_spotify_search_then_play_remembers_result_and_redacts_log(tmp_path):
     assert kernel.command("abre o Spotify").ok
     result = kernel.command(f'pesquise "{song}"')
     assert result.ok and result.compiled
-    assert kernel.command("dá play nela").ok
+    follow_up = kernel.command("dá play nela")
+    assert follow_up.ok and not follow_up.compiled
     assert script.contexts[-2].previous_result == song
     assert desktop.actions == ["open_app", "find", song, "enter", "result"]
     assert song not in path.read_text(encoding="utf-8")
