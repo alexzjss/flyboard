@@ -184,6 +184,31 @@ def test_browser_search_and_site_need_navigation(monkeypatch, command, literal, 
     assert keys == ["ctrl+l", *reset, "enter"]
 
 
+@pytest.mark.parametrize("page_text", ["Resultados para Flyboard", "https://search.example/?q=Flyboard"])
+def test_gecko_uses_readonly_panel_value_only_when_it_is_a_url(monkeypatch, page_text):
+    monkeypatch.setattr(windows_system, "_until", lambda cancel, check, **_: check())
+    win = SimpleNamespace(window=lambda: (1, None), title=lambda _: "Firefox", process_name=lambda _: "firefox.exe")
+    panel = Node("panel", "group", automation_id="tabbrowser-tabpanels")
+    document = Node("document", "textbox", parent=panel.id, value="https://start.example/")
+    address = Node("address", "combobox", automation_id="urlbar-input", value="https://start.example/",
+                   states=frozenset({"focused", "editable"}))
+
+    def press(key):
+        nonlocal document
+        if key == "enter":
+            document = replace(document, value=page_text)
+
+    def insert(text):
+        nonlocal address
+        address = replace(address, value=text.removeprefix("? "))
+
+    desktop = SimpleNamespace(_win=win, cancel=CancelToken(),
+                              snapshot=lambda: UIGraph({node.id: node for node in (panel, document, address)}),
+                              press=press, insert_text=insert)
+    result = windows_system.search_browser(desktop, "Flyboard")
+    assert result is (SystemResult.VERIFIED if page_text.startswith("https://") else SystemResult.UNVERIFIED)
+
+
 def test_app_discovery_opens_only_unique_catalog_match(monkeypatch, desktop):
     monkeypatch.setattr(windows_system, "_launch_target", lambda app: app)
     launch = Mock(return_value=SystemResult.VERIFIED)

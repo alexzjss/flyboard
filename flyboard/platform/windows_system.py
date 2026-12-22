@@ -173,9 +173,18 @@ def search_browser(platform, query: str, *, site: bool = False) -> SystemResult:
     def page_url(state):
         box, graph = state
         if gecko:
-            docs = [node.value for node in graph if node.role == "textbox" and node.value
-                    and not {"offscreen", "editable", "password"} & node.states
-                    and any(parent.automation_id == "tabbrowser-tabpanels" for parent in graph.ancestors(node))]
+            docs = []
+            for node in graph:
+                if (node.role != "textbox" or not node.value or {"offscreen", "editable", "password"} & node.states
+                        or not any(parent.automation_id == "tabbrowser-tabpanels"
+                                   for parent in graph.ancestors(node))):
+                    continue
+                try:
+                    parsed = urlsplit(node.value)
+                    if parsed.scheme in {"http", "https"} and parsed.hostname:
+                        docs.append(node.value)
+                except ValueError:
+                    continue
             if len(docs) == 1:
                 return docs[0]
         return box.value or ""
