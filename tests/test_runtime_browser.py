@@ -10,6 +10,7 @@ from flyboard.dsl import Program, Selector, Step, loads, loads_program
 from flyboard.executor import Interpreter, StepTrace
 from flyboard.router.base import Request
 from flyboard.router.model import ModelLayer, VisualLayer, uncovered
+from flyboard.router.rules import RuleLayer
 from flyboard.kernel import Kernel
 from flyboard.platform.browser import BrowserPlatform
 from flyboard.skills import SkillStore
@@ -361,6 +362,23 @@ def test_named_controls_without_click_actions_block_visual_fallback(page, elemen
 
     program = loads_program('invoke visual "gravar"')
     assert Interpreter(page, ScriptedIO(), grounder=Grounder()).run(program).reason == "not_found"
+
+
+@pytest.mark.parametrize("role", ["switch", "option"])
+def test_rule_click_invokes_a_native_button_with_an_interactive_aria_role(page, role):
+    page.page.evaluate("""(role) => {
+        const button = document.createElement('button');
+        button.setAttribute('role', role);
+        button.textContent = 'Áudio';
+        button.onclick = () => document.querySelector('#status').textContent = 'Áudio ativo';
+        document.body.append(button);
+    }""", role)
+    node = next(node for node in page.snapshot() if node.role == role)
+    assert (node.name, "invoke" in node.actions) == ("Áudio", True)
+
+    outcome = Kernel(page, ScriptedIO(), layers=[RuleLayer()]).command("clique em Áudio")
+    assert outcome.ok and outcome.layer == "L1" and outcome.traces[-1].method == "semantic"
+    assert status(page) == "Áudio ativo"
 
 
 def test_policy_model_layer_and_prompt_injection_envelope(page):
