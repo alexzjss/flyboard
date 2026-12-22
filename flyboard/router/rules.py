@@ -345,8 +345,8 @@ class RuleLayer:
                         explorer = True
                     elif system.op in {"open_app", "focus_app"}:
                         explorer = system.text == "explorer"
-                    elif system.op in {"search", "search_start", "search_browser", "settings", "wifi", "airplane",
-                                       "wifi_connect"}:
+                    elif system.op in {"search_start", "search_browser", "settings", "open_site", "app_search",
+                                       "switch_window", "close_window"}:
                         explorer = False
                     continue
             explorer = False
