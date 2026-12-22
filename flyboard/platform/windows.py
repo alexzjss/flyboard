@@ -988,11 +988,19 @@ class UIAPlatform:
 
             return app_action(self, str(action.value), action.op is SystemOp.OPEN_APP)
         if action.op in {SystemOp.SEARCH, SystemOp.SEARCH_START, SystemOp.SEARCH_EXPLORER, SystemOp.SEARCH_BROWSER}:
-            from flyboard.platform.windows_system import search, search_browser, search_explorer
+            from flyboard.platform.windows_system import BROWSER_PROCESSES, search, search_browser, search_explorer
 
             handler = {SystemOp.SEARCH_EXPLORER: search_explorer, SystemOp.SEARCH_BROWSER: search_browser}.get(
                 action.op, search)
+            if action.op is SystemOp.SEARCH and self._win.process_name(self._win.window()[0]) in BROWSER_PROCESSES:
+                handler = search_browser
             return handler(self, str(action.value))
+        if action.op in {SystemOp.OPEN_SITE, SystemOp.APP_SEARCH}:
+            from flyboard.platform.windows_system import search_app, search_browser
+
+            if action.op is SystemOp.APP_SEARCH:
+                return search_app(self, str(action.value))
+            return search_browser(self, str(action.value), site=True)
         if action.op in {SystemOp.SETTINGS, SystemOp.WIFI, SystemOp.WIFI_CONNECT, SystemOp.AIRPLANE}:
             from flyboard.platform import windows_system
 

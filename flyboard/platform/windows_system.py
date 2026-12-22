@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from flyboard.core.graph import norm
-from flyboard.core.system import APPS, SETTINGS_PAGES, SystemResult
+from flyboard.core.system import APP_ALIASES, APPS, SETTINGS_PAGES, SystemAmbiguous, SystemResult
 from flyboard.platform.base import ActionUnavailable
 
 _APP_PATHS = {
@@ -17,6 +17,7 @@ _APP_PATHS = {
     "chrome": ("Google/Chrome/Application/chrome.exe",),
     "firefox": ("Mozilla Firefox/firefox.exe",),
     "brave": ("BraveSoftware/Brave-Browser/Application/brave.exe",),
+    "zen": ("Zen Browser/zen.exe", "Zen Browser/Application/zen.exe"),
 }
 _SPOTIFY_PACKAGE = r"shell:AppsFolder\SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"
 _SEARCH_PROCESSES = {"searchhost.exe", "searchapp.exe", "searchui.exe"}
@@ -188,6 +189,21 @@ def search_browser(platform, query: str, *, site: bool = False) -> SystemResult:
         return SystemResult.VERIFIED if _until(platform.cancel, navigated) else SystemResult.UNVERIFIED
     except (ActionUnavailable, ValueError):
         return SystemResult.UNVERIFIED
+
+
+def search_app(platform, query: str) -> SystemResult:
+    from flyboard.router.rules import similarity
+
+    choices = [(app, max(similarity(query, name) for name in names)) for app, names in APP_ALIASES.items()]
+    installed = [(app, score) for app, score in choices if score >= .68
+                 and (_launch_target(app) or platform._win.app_windows(APPS[app]))]
+    best = max((score for _, score in installed), default=0)
+    matches = [app for app, score in installed if score >= best - .08]
+    if len(matches) == 1:
+        return app_action(platform, matches[0], True)
+    if matches:
+        raise SystemAmbiguous(tuple(APP_ALIASES[app][0] for app in matches))
+    return search(platform, query)
 
 
 def search_explorer(platform, query: str) -> SystemResult:
