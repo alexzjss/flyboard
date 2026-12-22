@@ -25,7 +25,19 @@ _JS = r"""
   if (args.op !== 'snapshot') {
     const el = F.byId.get(args.id);
     if (!el || !el.isConnected) return 'stale';
-    if (args.op === 'invoke') el.click();
+    if (args.op === 'invoke') {
+      if (el.getAttribute('role') === 'option' && !el.matches(':disabled, [aria-disabled="true"]')) {
+        const {left, top, width, height} = el.getBoundingClientRect();
+        const event = {bubbles: true, cancelable: true, composed: true, button: 0,
+          clientX: left + width / 2, clientY: top + height / 2};
+        const pointer = {...event, pointerId: 1, pointerType: 'mouse', isPrimary: true};
+        const mouse = el.dispatchEvent(new PointerEvent('pointerdown', {...pointer, buttons: 1}));
+        if (mouse && el.isConnected) el.dispatchEvent(new MouseEvent('mousedown', {...event, buttons: 1}));
+        if (el.isConnected) el.dispatchEvent(new PointerEvent('pointerup', pointer));
+        if (mouse && el.isConnected) el.dispatchEvent(new MouseEvent('mouseup', event));
+      }
+      if (el.isConnected) el.click();
+    }
     else if (args.op === 'focus') el.focus();
     else if (args.op === 'set') {
       el.focus();

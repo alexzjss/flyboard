@@ -381,6 +381,23 @@ def test_rule_click_invokes_a_native_button_with_an_interactive_aria_role(page, 
     assert status(page) == "Áudio ativo"
 
 
+def test_rule_click_selects_an_autocomplete_option_on_mousedown(page):
+    page.page.evaluate("""() => {
+        const option = document.createElement('button');
+        option.setAttribute('role', 'option');
+        option.textContent = 'Lisboa';
+        option.onmousedown = () => {
+            document.querySelector('#nome').value = option.textContent;
+            option.remove();
+        };
+        document.body.append(option);
+    }""")
+
+    outcome = Kernel(page, ScriptedIO(), layers=[RuleLayer()]).command("clique em Lisboa")
+    assert value(page, "Nome") == "Lisboa"
+    assert outcome.ok and outcome.layer == "L1"
+
+
 def test_policy_model_layer_and_prompt_injection_envelope(page):
     class Policy:
         def plan(self, request, graph):
