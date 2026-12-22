@@ -85,7 +85,7 @@ def test_spotify_search_then_play_remembers_result_and_redacts_log(tmp_path):
     script = Script(invoke("find"), set_text(song), key("enter"), NextDecision("done"),
                     invoke("result"), NextDecision("done"))
     path = tmp_path / "trajectory.jsonl"
-    kernel = Kernel(desktop, ScriptedIO([True]), next_step=script, trajectories=Trajectories(path))
+    kernel = Kernel(desktop, ScriptedIO([True] * 3), next_step=script, trajectories=Trajectories(path))
     assert kernel.command("abre o Spotify").ok
     result = kernel.command(f'pesquise "{song}"')
     assert result.ok and result.compiled
@@ -107,7 +107,7 @@ def test_spotify_search_then_play_remembers_result_and_redacts_log(tmp_path):
 ])
 def test_in_app_workflows(request_text, screens, steps, record_property):
     desktop = Desktop("app.exe", screens)
-    kernel = Kernel(desktop, ScriptedIO([True]), next_step=Script(*steps, NextDecision("done")))
+    kernel = Kernel(desktop, ScriptedIO([True] * 2), next_step=Script(*steps, NextDecision("done")))
     run, _, _, _, times = kernel.in_app.run(request_text, kernel.envelope)
     assert run.ok
     assert all(trace.verified for trace in run.traces)
@@ -121,6 +121,20 @@ def test_model_cannot_type_a_value_from_the_app():
     run, *_ = kernel.in_app.run("pesquise outra coisa", kernel.envelope)
     assert run.reason == "invalid_next_step"
     assert not desktop.actions
+
+
+@pytest.mark.parametrize(("control_", "step", "label"), [
+    (control("other", "Unrelated control"), invoke("other"), "Unrelated control"),
+    (search_box(), set_text("Flyboard"), "Buscar"),
+])
+def test_app_content_cannot_authorize_an_unrequested_click_or_an_edit(control_, step, label):
+    desktop = Desktop("spotify.exe", [[control_]])
+    io = ScriptedIO()
+    kernel = Kernel(desktop, io, next_step=Script(step))
+    run, *_ = kernel.in_app.run("pesquise Flyboard", kernel.envelope)
+    assert run.reason == "declined"
+    assert not desktop.actions
+    assert label in io.prompts[0]
 
 
 @pytest.mark.parametrize("prefix", ["", "Flyboard, "])

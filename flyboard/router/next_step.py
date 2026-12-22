@@ -6,6 +6,7 @@ import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Protocol
 from uuid import uuid4
@@ -16,6 +17,7 @@ from flyboard.dsl import Program, Selector, Step
 from flyboard.executor import RunResult
 from flyboard.platform.base import ActionUnavailable
 from flyboard.router.model import _outside
+from flyboard.router.rules import _fold
 
 _RESULT_ROLES = {"listitem", "row", "tab", "option", "link", "treeitem"}
 _KEYS = {"ctrl+t", "ctrl+l", "enter", "esc", "tab", "shift+tab", "up", "down", "alt+enter"}
@@ -26,6 +28,17 @@ _FOLLOW_UP = re.compile(r"\b(?:nel[ae]|nisso|it|that (?:one|result)|primeir[oa] 
 
 def in_app_goal(text: str) -> bool:
     return bool(_GOAL.match(text.strip()))
+
+
+def _mentions(text: str, label: str) -> bool:
+    words, target = re.findall(r"\w+", _fold(text)), re.findall(r"\w+", _fold(label))
+    size = len(target)
+    if not size:
+        return False
+    return any(candidate == target or (
+        len(" ".join(target)) >= 5
+        and SequenceMatcher(None, " ".join(candidate), " ".join(target)).ratio() >= .88
+    ) for start in range(len(words) - size + 1) if (candidate := words[start:start + size]))
 
 
 @dataclass(frozen=True)
@@ -170,6 +183,18 @@ class InAppLoop:
                     result.reason = "invalid_next_step"
                     break
                 step, env = validated
+                node = graph.get(step.selector.ref) if step.selector else graph.focused if step.op == "type" else None
+                confirmed = ""
+                if step.op in {"set", "type", "toggle"} or (
+                    step.op == "invoke" and not (_mentions(request, node.name) or (
+                        previous_result and _fold(previous_result) == _fold(node.name)))
+                ):
+                    label = node.name.strip() or f"{node.role} @{node.id}"
+                    confirmed = f"Confirmar: {step.op} em “{label}”?"
+                    if not self.interpreter._confirm(confirmed):
+                        result.reason = "declined"
+                        break
+                    cancel.check()
                 fresh = self.platform.snapshot()
                 if self.platform.app_context()[0] != identity or fresh.nodes != graph.nodes or fresh.focused != graph.focused:
                     result.reason = "app_changed"
@@ -182,7 +207,8 @@ class InAppLoop:
                 run = self.interpreter.run(Program((step,)), env, envelope=envelope)
                 self.interpreter._arm(True)
                 latency.append((time.perf_counter() - began) * 1000)
-                result.traces.extend(replace(trace, index=index) for trace in run.traces)
+                result.traces.extend(replace(trace, index=index, confirmed=trace.confirmed or confirmed)
+                                     for trace in run.traces)
                 observation = run.observations.get(0)
                 verified = run.ok and observation is not None and self.platform.app_context()[0] == identity
                 stalled = verified and not diff(*observation) and observation[0].focused == observation[1].focused
