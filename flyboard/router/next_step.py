@@ -24,6 +24,12 @@ _KEYS = {"ctrl+t", "ctrl+l", "enter", "esc", "tab", "shift+tab", "up", "down", "
 _GOAL = re.compile(r"(?:ent(?:re|rar)|navegue|v[aá] at[eé]|open|abra|go (?:to|into)|search|find|procure|pesquise"
                    r"|busque|play|toque|d[aá](?:\s+(?:o|um))?\s+play|reproduza|switch|mude|troque)\b", re.I)
 _FOLLOW_UP = re.compile(r"\b(?:nel[ae]|nisso|it|that (?:one|result)|primeir[oa] resultad[oa]|first result)\b", re.I)
+_SEARCH_GOAL = re.compile(r"\b(?:pesquise|busque|procure|search|find)\s+(?:(?:for|por)\s+)?(.+)$", re.I)
+_PLAY_GOAL = re.compile(r"^(?:play|toque|d[aá](?:\s+(?:o|um))?\s+play|reproduza)\s+(.+)$", re.I)
+_NAV_GOAL = re.compile(
+    r"^(?:entre|navegue|v[aá]|go|switch|mude|troque|abra|open)\s+"
+    r"(?:(?:em|at[eé]|para|to|into)\s+)?(?:(?:o|a|the)\s+)?(?:(?:chat|pasta|folder|aba|tab)\s+)?(.+)$", re.I)
+_NEW_TAB = re.compile(r"\b(?:nov[ao] aba|new tab)\b", re.I)
 
 
 def in_app_goal(text: str) -> bool:
@@ -39,6 +45,35 @@ def _mentions(text: str, label: str) -> bool:
         len(" ".join(target)) >= 5
         and SequenceMatcher(None, " ".join(candidate), " ".join(target)).ratio() >= .88
     ) for start in range(len(words) - size + 1) if (candidate := words[start:start + size]))
+
+
+def _goal_satisfied(request, context, initial, graph, steps, initial_title) -> bool:
+    if _NEW_TAB.search(request) and not any(step.op == "key" and step.text == "ctrl+t" for step in steps):
+        return False
+    changed = [node for node in graph if initial.get(node.id) != node
+               and not {"offscreen", "password"} & node.states]
+    title = context.title if context.title != initial_title else ""
+    if match := _SEARCH_GOAL.search(request):
+        target = match[1].strip(' .!?"“”')
+        return bool(target and (
+            _mentions(title, target) or any(
+                (node.role in _RESULT_ROLES | {"heading"} and _mentions(node.name, target))
+                or (node.role == "textbox" and _fold(node.value or "") == _fold(target)
+                    and re.search(r"busc|pesquis|search|address|endere[cç]|urlbar",
+                                  node.name + " " + node.automation_id, re.I))
+                for node in changed)))
+    if match := _PLAY_GOAL.match(request):
+        target = context.previous_result or match[1].strip(' .!?"“”')
+        return bool(target and any(
+            node.role == "status" and _mentions(node.name, target)
+            and re.search(r"\b(?:playing|tocando|reproduzindo)\b", _fold(node.name))
+            for node in changed))
+    if match := _NAV_GOAL.match(request):
+        target = match[1].strip(' .!?"“”')
+        return bool(target and (_mentions(title, target) or any(
+            _mentions(node.name, target) and (node.role in {"heading", "window"} or "selected" in node.states)
+            for node in changed)))
+    return False
 
 
 @dataclass(frozen=True)
@@ -147,6 +182,7 @@ class InAppLoop:
         steps, bindings, latency = [], {}, []
         cancel = self.interpreter.cancel
         identity, process, title = self.platform.app_context()
+        initial_title = title
         graph = initial = self.platform.snapshot()
         context = AppContext.capture(process, title, graph)
         previous_goal = previous_result = ""
@@ -169,7 +205,8 @@ class InAppLoop:
                 decision = self.policy.next_step(request, context)
                 cancel.check()
                 if decision.kind == "done":
-                    result.ok, result.reason = bool(steps), "" if steps else "no_verified_steps"
+                    result.ok = bool(steps) and _goal_satisfied(request, context, initial, graph, steps, initial_title)
+                    result.reason = "" if result.ok else "goal_unverified"
                     if result.ok:
                         self.memory = identity, request, result_label
                     break

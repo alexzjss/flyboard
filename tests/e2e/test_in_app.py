@@ -81,7 +81,8 @@ def search_box():
 def test_spotify_search_then_play_remembers_result_and_redacts_log(tmp_path):
     song = "Minha Faixa Privada"
     desktop = Desktop("spotify.exe", [[control("find", "Search")], [search_box()],
-                                      [control("result", song, role="listitem")], [Node("status", "status", "Playing")]])
+                                      [control("result", song, role="listitem")],
+                                      [Node("status", "status", f"Playing {song}")]])
     script = Script(invoke("find"), set_text(song), key("enter"), NextDecision("done"),
                     invoke("result"), NextDecision("done"))
     path = tmp_path / "trajectory.jsonl"
@@ -98,7 +99,8 @@ def test_spotify_search_then_play_remembers_result_and_redacts_log(tmp_path):
 
 @pytest.mark.parametrize(("request_text", "screens", "steps"), [
     ("entre em Documentos/Projetos", [[control("a", "Documentos", role="listitem")],
-                                      [control("b", "Projetos", role="listitem")], []],
+                                      [control("b", "Projetos", role="listitem")],
+                                      [Node("path", "heading", "Documentos/Projetos")]],
      (invoke("a"), invoke("b"))),
     ("abra nova aba e pesquise Flyboard", [[], [search_box()], [control("page", "Flyboard", role="link")]],
      (key("ctrl+t"), set_text("Flyboard"), key("enter"))),
@@ -121,6 +123,15 @@ def test_model_cannot_type_a_value_from_the_app():
     run, *_ = kernel.in_app.run("pesquise outra coisa", kernel.envelope)
     assert run.reason == "invalid_next_step"
     assert not desktop.actions
+
+
+def test_done_after_irrelevant_change_is_unverified_and_not_learned():
+    desktop = Desktop("claude.exe", [[control("history", "Chats")], [Node("help", "heading", "Help")]])
+    kernel = Kernel(desktop, ScriptedIO([True]), next_step=Script(invoke("history"), NextDecision("done")))
+    outcome = kernel.command('mude para o chat "Flyboard"')
+    assert not outcome.ok and outcome.reason == "goal_unverified"
+    assert not outcome.compiled
+    assert not kernel.store.skills
 
 
 @pytest.mark.parametrize(("control_", "step", "label"), [
