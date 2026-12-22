@@ -26,6 +26,22 @@ def _tabs(graph):
     return [node for node in graph if node.role == "tab" and not {"disabled", "offscreen"} & node.states]
 
 
+def _focused_tabs(graph, tabs):
+    focus = graph.focused
+    if not focus or len({tab.parent for tab in tabs}) < 2:
+        return tabs
+    ancestors = [focus, *graph.ancestors(focus)]
+
+    def distance(tab):
+        if tab in ancestors:
+            return 0
+        return min((i + j + 1 for i, node in enumerate(ancestors)
+                    for j, parent in enumerate(graph.ancestors(tab)) if node.id == parent.id), default=999)
+
+    nearest = min(map(distance, tabs))
+    return [tab for tab in tabs if distance(tab) == nearest]
+
+
 def prepare_close_window(platform, query):
     win = platform._win
     windows = win.named_windows()
@@ -112,11 +128,14 @@ def navigate(platform, action: SystemAction) -> SystemResult:
     tabs = _tabs(graph)
     if not tabs and not any(node.role == "tab" for node in graph):
         return _browser_cycle(platform, action, hwnd)
+    tabs = _focused_tabs(graph, tabs)
     if action.op is SystemOp.CYCLE_TAB:
         selected = [node for node in tabs if "selected" in node.states]
         if len(selected) != 1:
             return SystemResult.UNAVAILABLE
         group = [node for node in tabs if node.parent == selected[0].parent]
+        if len(group) < 2:
+            return SystemResult.UNVERIFIED
         offset = 1 if action.value == "next" else -1
         target = group[(group.index(selected[0]) + offset) % len(group)]
     else:
