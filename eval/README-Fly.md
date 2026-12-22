@@ -92,6 +92,22 @@ e executa o GGUF visual com projetor em outra porta (8092 é reservada ao STT).
 Nenhuma dessas opções de visão é ativada por padrão; medições em T4 não
 validam a GTX 1650 Super de 4 GB, sobretudo com STT simultâneo.
 
+### L2v-2 experimental
+
+O [notebook L2v-2 v1](https://www.kaggle.com/code/alexdejesussantana/flyboard-l2v2-sft/versions/1)
+treinou a LoRA visual separada em 12.800 exemplos (3.200 atualizações FP32)
+e exportou os pesos do [dataset privado L2v-2](https://www.kaggle.com/datasets/alexdejesussantana/flyboard-l2v2-gguf).
+No servidor único, a L2v-2 passou no teste corrigido (267/316 pontos e 84/84
+respostas `null`) e na cena fixa (5/5 presentes e 2/2 ausentes).
+Use a [calibração visual](../configs/holo-fly-l2v2-q4_k_m-per-request-calibration.json)
+somente com o Holo base Q4_K_M, o projetor e os adaptadores identificados pelos
+hashes no arquivo. Ela não calibra a L9 por requisição nem o GGUF visual mesclado.
+
+No b13562, verifique os IDs e zere as escalas globais com `POST /lora-adapters`
+e corpo `[]` se necessário; confirme escala zero no GET antes de selecionar
+o adaptador com `LlamaClient(lora_id=...)`. O pico em **Tesla T4 ≠ GTX 1650 Super**
+foi 1.151 MiB sem STT. Este teste não habilita a L2v no produto.
+
 ### Fluxo manual
 
 Em Linux, por exemplo, no Kaggle com GPU e Internet ativadas, a partir desta branch do Flyboard:
