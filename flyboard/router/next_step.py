@@ -28,7 +28,7 @@ _GOAL = re.compile(r"(?:ent(?:re|rar)|navegue|v[aá] at[eé]|open|abra|go (?:to|
                    r"|busque|play|toque|d[aá](?:\s+(?:o|um))?\s+play|reproduza|switch|mude|troque)\b", re.I)
 _FIRST_RESULT = r"(?:[oa] primeir[oa](?: resultad[oa])?|primeir[oa] resultad[oa]|(?:the )?first(?: one| result)?)"
 _FOLLOW_UP = re.compile(
-    rf"\b(?:nel[ae]|nisso|ess[ae]|iss[oa]|it|that (?:one|result)|{_FIRST_RESULT})\b", re.I)
+    rf"(?:nel[ae]|nisso|ess[ae]|iss[oa]|it|that(?: one| result)?|{_FIRST_RESULT})", re.I)
 _SEARCH_GOAL = re.compile(r"\b(?:pesquise|busque|procure|search|find)\s+(?:(?:for|por)\s+)?(.+)$", re.I)
 _PLAY_GOAL = re.compile(r"^(?:play|toque|d[aá](?:\s+(?:o|um))?\s+play|reproduza)\s+(.+)$", re.I)
 _NAV_GOAL = re.compile(
@@ -45,7 +45,9 @@ def in_app_goal(text: str) -> bool:
 
 
 def is_follow_up(text: str) -> bool:
-    return bool(_FOLLOW_UP.search(text))
+    text = text.strip().rstrip(" .!?")
+    match = _PLAY_GOAL.fullmatch(text) or _NAV_GOAL.fullmatch(text) or _SEARCH_GOAL.fullmatch(text)
+    return bool(match and _FOLLOW_UP.fullmatch(match[1]))
 
 
 def _mentions(text: str, label: str, *, fuzzy: bool = False) -> bool:

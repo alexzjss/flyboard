@@ -10,7 +10,7 @@ from flyboard.core.system import SystemResult
 from flyboard.dsl import Selector, Step
 from flyboard.kernel import Kernel
 from flyboard.router import ModelLayer
-from flyboard.router.next_step import NextDecision, Trajectories
+from flyboard.router.next_step import NextDecision, Trajectories, is_follow_up
 from flyboard.speech import CONTINUOUS, Utterance
 
 
@@ -226,6 +226,16 @@ def test_ordinal_playback_checks_first_visible_result(request_text, play_first):
     assert outcome.ok == play_first
     assert outcome.reason == ("" if play_first else "goal_unverified")
     assert not outcome.compiled
+
+
+@pytest.mark.parametrize(("request_text", "expected"), [
+    ("play First Day", False), ("play It Takes Two", False),
+    ('play "First Result"', False), ("pesquise First Day", False),
+    ("dá play nela", True), ("toque essa", True), ("switch to it", True),
+    ("play first result", True), ("toque o primeiro", True),
+])
+def test_follow_up_must_be_the_whole_unquoted_target(request_text, expected):
+    assert is_follow_up(request_text) == expected
 
 
 @pytest.mark.parametrize(("control_", "step", "label"), [
