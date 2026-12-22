@@ -15,7 +15,7 @@ def main():
     parser.add_argument("--owner", default=os.environ.get("KAGGLE_USERNAME"),
                         help="Kaggle username (defaults to KAGGLE_USERNAME)")
     parser.add_argument("--l9-source", default=L9_KERNEL, help="Accessible L9 source notebook owner/slug")
-    parser.add_argument("--resume-source", help="Private L11 notebook output with l11-adapter.zip; skip training")
+    parser.add_argument("--resume-dataset", help="Private dataset owner/slug with l11-adapter.zip; skip training")
     args = parser.parse_args()
     if not args.owner:
         parser.error("set KAGGLE_USERNAME or specify --owner")
@@ -24,8 +24,8 @@ def main():
         parser.error("install Kaggle CLI 2.x and add it to PATH")
     notebook = Path(__file__).resolve().parents[1] / "notebooks/kaggle_l11.ipynb"
     metadata = {
-        "id": f"{args.owner}/flyboard-l11-next-step" + ("-resume" if args.resume_source else ""),
-        "title": "Flyboard L11 Next Step" + (" Resume" if args.resume_source else ""),
+        "id": f"{args.owner}/flyboard-l11-next-step" + ("-resume" if args.resume_dataset else ""),
+        "title": "Flyboard L11 Next Step" + (" Resume" if args.resume_dataset else ""),
         "code_file": notebook.name,
         "language": "python",
         "kernel_type": "notebook",
@@ -33,9 +33,9 @@ def main():
         "enable_gpu": True,
         "enable_tpu": False,
         "enable_internet": True,
-        "dataset_sources": [],
+        "dataset_sources": [args.resume_dataset] if args.resume_dataset else [],
         "competition_sources": [],
-        "kernel_sources": [args.resume_source or args.l9_source],
+        "kernel_sources": [] if args.resume_dataset else [args.l9_source],
     }
     with TemporaryDirectory(prefix="flyboard-l11-kaggle-") as staging:
         path = Path(staging)
