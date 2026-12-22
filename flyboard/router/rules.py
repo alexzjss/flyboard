@@ -307,15 +307,18 @@ class RuleLayer:
                 _system_step(restore(part)) for part in system_clauses
             ):
                 clauses = _SPLIT.split(";".join(system_clauses))
+        explorer = False
         for index in range(0, len(clauses), 2):
             clause = clauses[index]
             if not clause:
                 continue
             if self.system:
-                explorer = bool(steps and steps[-1].op in {"open_app", "focus_app"} and steps[-1].text == "explorer")
                 if system := _system_step(restore(clause), explorer=explorer):
                     steps.append(system)
+                    if system.op not in {"volume", "media", "search_explorer"}:
+                        explorer = system.op in {"open_app", "focus_app"} and system.text == "explorer"
                     continue
+            explorer = False
             ambiguous_boundary = (index + 2 < len(clauses) and _BARE_CONJUNCTION.fullmatch(clauses[index + 1])
                                   and not _EXPLICIT_CLICK.match(clauses[index + 2]))
             plain = clause.rstrip(".!")
