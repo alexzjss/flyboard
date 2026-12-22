@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import wave
+from collections.abc import Callable
 from math import ceil
 from pathlib import Path
 from typing import Protocol
@@ -34,18 +35,40 @@ class FasterWhisper:
     def __init__(
         self, model: str | Path, *, device: str = "cpu", threads: int = 4,
         compute_type: str | None = None,
+        on_cuda_fallback: Callable[[str], None] | None = None,
     ) -> None:
         import numpy
         from faster_whisper import WhisperModel
 
         self._numpy = numpy
-        self._model = WhisperModel(
-            str(model), device=device, cpu_threads=threads, local_files_only=True,
-            compute_type=compute_type or ("int8" if device == "cpu" else "int8_float16"),
-        )
+        self._device = device
+        self._on_cuda_fallback = on_cuda_fallback
+        self._cpu_model = lambda: WhisperModel(str(model), device="cpu", cpu_threads=threads,
+                                               local_files_only=True, compute_type="int8")
+        try:
+            self._model = WhisperModel(
+                str(model), device=device, cpu_threads=threads, local_files_only=True,
+                compute_type=compute_type or ("int8" if device == "cpu" else "int8_float16"),
+            )
+        except (RuntimeError, OSError, ValueError) as error:
+            self._fallback(error)
 
     def transcribe(self, pcm: bytes) -> str:
         audio = self._numpy.frombuffer(pcm, dtype="<i2").astype("float32") / 32768
+        try:
+            return self._decode(audio)
+        except (RuntimeError, OSError, ValueError) as error:
+            self._fallback(error)
+            return self._decode(audio)
+
+    def _fallback(self, error: Exception) -> None:
+        if self._device != "cuda" or self._on_cuda_fallback is None:
+            raise error
+        self._on_cuda_fallback(f"Falha no reconhecimento por CUDA: {error}. Tentando CPU (int8).")
+        self._model = self._cpu_model()
+        self._device = "cpu"
+
+    def _decode(self, audio) -> str:
         segments, _ = self._model.transcribe(
             audio, language="pt", beam_size=1, temperature=0,
             without_timestamps=True, condition_on_previous_text=False,
