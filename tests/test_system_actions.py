@@ -277,6 +277,12 @@ def test_typing_skill_does_not_swallow_an_explicit_system_command():
     store.add(Skill("write", params=("text",), triggers=("type {text}",), steps=(Step("type", text="{text}"),)))
     assert store.match("type play and pause", UIGraph({}))[1] == {"text": "play and pause"}
     assert store.match("type hello and then mute", UIGraph({})) is None
+    assert store.match("type hello and then mute and pause the music", UIGraph({})) is None
+    store.add(Skill("quoted_write", params=("text",), triggers=('type "{text}"',),
+                    steps=(Step("type", text="{text}"),)))
+    assert store.match('type "hello and then mute and pause the music"', UIGraph({}))[1] == {
+        "text": "hello and then mute and pause the music",
+    }
 
 
 @pytest.mark.parametrize(("command", "op", "value"), [
