@@ -170,28 +170,32 @@ def search_browser(platform, query: str, *, site: bool = False) -> SystemResult:
             return matches[0], graph
         return None
 
-    def page_url(state):
+    def page_url(state, page_title):
         box, graph = state
+        address = box.value or ""
         if gecko:
+            if norm(page_title).replace("’", "'").startswith(("problem loading page", "hmm. we're having trouble")):
+                return None
             docs = []
-            for node in graph:
-                if (node.role != "textbox" or not node.value or {"offscreen", "editable", "password"} & node.states
-                        or not any(parent.automation_id == "tabbrowser-tabpanels"
-                                   for parent in graph.ancestors(node))):
-                    continue
+            values = (node.value for node in graph if node.role == "textbox" and node.value
+                      and not {"offscreen", "editable", "password"} & node.states
+                      and any(parent.automation_id == "tabbrowser-tabpanels" for parent in graph.ancestors(node)))
+            for index, value in enumerate((address, *values)):
                 try:
-                    parsed = urlsplit(node.value)
-                    if parsed.scheme in {"http", "https"} and parsed.hostname:
-                        docs.append(node.value)
+                    parsed = urlsplit(value)
+                    if parsed.scheme == "about" and parsed.path.casefold() in {"neterror", "certerror", "blocked"}:
+                        return None
+                    if index != 0 and parsed.scheme in {"http", "https"} and parsed.hostname:
+                        docs.append(value)
                 except ValueError:
                     continue
             if len(docs) == 1:
                 return docs[0]
-        return box.value or ""
+        return address
 
     before = observe()
-    previous_url = page_url(before) if before else ""
     title = win.title(hwnd)
+    previous_url = page_url(before, title) if before else ""
     literal = "https://" + query if site else "? " + query
     try:
         platform.press("ctrl+l")
@@ -234,8 +238,10 @@ def search_browser(platform, query: str, *, site: bool = False) -> SystemResult:
             current = observe()
             if not current:
                 return False
-            url = page_url(current)
             current_title = win.title(hwnd)
+            url = page_url(current, current_title)
+            if url is None:
+                return False
             if site:
                 parsed = urlsplit(url if "://" in url else "https://" + url)
                 return parsed.hostname == query and (

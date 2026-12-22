@@ -209,6 +209,43 @@ def test_gecko_uses_readonly_panel_value_only_when_it_is_a_url(monkeypatch, page
     assert result is (SystemResult.VERIFIED if page_text.startswith("https://") else SystemResult.UNVERIFIED)
 
 
+@pytest.mark.parametrize(("process", "document_url", "error_title"), [
+    ("firefox.exe", "about:neterror?e=dnsNotFound", "example.org — Firefox"),
+    ("firefox.exe", None, "Problem loading page — Mozilla Firefox"),
+    ("zen.exe", None, "Hmm. We’re having trouble finding that site — Zen"),
+])
+def test_gecko_error_page_does_not_verify_the_requested_site(monkeypatch, process, document_url, error_title):
+    monkeypatch.setattr(windows_system, "_until", lambda cancel, check, **_: check())
+    keys = []
+    win = SimpleNamespace(window=lambda: (1, None), process_name=lambda _: process,
+                          title=lambda _: error_title if "enter" in keys else "Start")
+    panel = Node("panel", "group", automation_id="tabbrowser-tabpanels")
+    address = Node("address", "combobox", automation_id="urlbar-input", value="https://start.example/",
+                   states=frozenset({"focused", "editable"}))
+
+    def snapshot():
+        nodes = [address, panel]
+        if document_url and "enter" in keys:
+            nodes.append(Node("document", "textbox", parent=panel.id, value=document_url))
+        return UIGraph({node.id: node for node in nodes})
+
+    def press(key):
+        nonlocal address
+        keys.append(key)
+        if key == "backspace":
+            address = replace(address, value="")
+        if key == "enter":
+            address = replace(address, states=frozenset({"editable"}))
+
+    def insert(text):
+        nonlocal address
+        address = replace(address, value=text)
+
+    desktop = SimpleNamespace(_win=win, cancel=CancelToken(), snapshot=snapshot, press=press, insert_text=insert)
+    assert windows_system.search_browser(desktop, "example.org", site=True) is SystemResult.UNVERIFIED
+    assert keys[-1] == "enter"
+
+
 def test_app_discovery_opens_only_unique_catalog_match(monkeypatch, desktop):
     monkeypatch.setattr(windows_system, "_launch_target", lambda app: app)
     launch = Mock(return_value=SystemResult.VERIFIED)
