@@ -17,7 +17,10 @@ $gpu = (Get-Content (Join-Path $tools 'backend.txt') -ErrorAction SilentlyContin
 function Start-ModelServer($Port, $ModelPath, $Projector, $UseGpu) {
     $modelArgs = @('-m', $ModelPath, '--host', '127.0.0.1', '--port', "$Port",
                    '--alias', 'holo', '--jinja', '-c', '2048', '-np', '1', '-ngl', $(if ($UseGpu) { '99' } else { '0' }))
-    if ($Projector) { $modelArgs += @('--mmproj', $Projector) }
+    if ($Projector) {
+        $modelArgs += @('--mmproj', $Projector)
+        if (-not $UseGpu) { $modelArgs += '--no-mmproj-offload' }
+    }
     Start-Process -FilePath $server.FullName -ArgumentList $modelArgs -WindowStyle Hidden -PassThru `
         -RedirectStandardError ".flyboard\llama-server-$Port.log"
 }
