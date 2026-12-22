@@ -5,6 +5,7 @@ import math
 import os
 import random
 import re
+import sys
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -12,6 +13,7 @@ from threading import Thread
 
 import pytest
 from PIL import Image
+from playwright.sync_api import Page
 
 from eval.fly_architect import (
     FORM,
@@ -242,6 +244,17 @@ def test_grounder_and_writer_handle_their_own_contracts_and_errors(server):
         LlamaClient("https://example.org")
 
 
+def test_llama_client_selects_lora_per_request(server):
+    client, received, responses = server
+    responses.extend([(200, "null", "stop")] * 3)
+    url = f"http://{client.host}:{client.port}"
+    for adapter in (0, 1, None):
+        LlamaClient(url, lora_id=adapter).complete("system", "request", max_tokens=32)
+    assert [payload.get("lora") for _, payload in received] == [
+        [{"id": 0, "scale": 1.0}], [{"id": 1, "scale": 1.0}], None,
+    ]
+
+
 def test_uncalibrated_model_confidence_stays_below_edit_and_commit_floors(server):
     client, _, responses = server
     responses.extend([(200, 'set @n1 = "{v1}"\ninvoke button "Enviar"', "stop"),
@@ -387,6 +400,30 @@ def test_compact_slots_require_editable_field_not_action():
         'Nome: {v1}, Ações: "Salvar"', {"v1": "Ana"})
 
 
+def test_compact_slots_fold_field_labels_without_changing_values():
+    graph = UIGraph({
+        "n1": Node("n1", "textbox", "Nome", actions=frozenset({"set_value"})),
+        "n2": Node("n2", "textbox", "E-mail", actions=frozenset({"set_value"})),
+        "n3": Node("n3", "textbox", "Endereço", actions=frozenset({"set_value"})),
+    })
+    request = 'Nome: "Ana", Email: "ana@example.com", ENDERECO: "São Paulo"'
+    assert slots_for(request, graph) == (
+        "Nome: {v1}, Email: {v2}, ENDERECO: {v3}",
+        {"v1": "Ana", "v2": "ana@example.com", "v3": "São Paulo"},
+    )
+
+
+def test_compact_slots_prefer_editable_label_over_action_verb():
+    graph = UIGraph({
+        "n1": Node("n1", "textbox", "Marca", actions=frozenset({"set_value"})),
+        "n2": Node("n2", "checkbox", "Marque", actions=frozenset({"toggle"})),
+    })
+    assert slots_for('Marca: "Toyota", Marque: "Seguro"', graph) == (
+        'Marca: {v1}, Marque: "Seguro"', {"v1": "Toyota"},
+    )
+    assert slots_for('Marca: "Toyota"') == ('Marca: "Toyota"', {})
+
+
 def test_bare_value_uses_first_separator_and_preserves_following_action():
     assert slots_for("preencha Nome com Ana com acento") == (
         "preencha Nome com {v1}", {"v1": "Ana com acento"})
@@ -394,6 +431,18 @@ def test_bare_value_uses_first_separator_and_preserves_following_action():
         "preencha Nome com {v1} e clique em Próximo", {"v1": "Ana"})
     assert slots_for('preencha Nome com Ana, e em seguida clique em "Próximo"') == (
         'preencha Nome com {v1}, e em seguida clique em "Próximo"', {"v1": "Ana"})
+
+
+@pytest.mark.parametrize(("extra_args", "expected_count"), [([], 5440), (["--count", "0"], 0)])
+def test_l10_cli_defaults_to_full_mix(tmp_path, monkeypatch, extra_args, expected_count):
+    calls = []
+    monkeypatch.setattr(fly_data, "generate", lambda directory, **kwargs: calls.append((directory, kwargs)))
+    monkeypatch.setattr(sys, "argv", ["fly_data", "--output", str(tmp_path), "--curriculum", "l10", *extra_args])
+    fly_data.main()
+    assert len(calls) == 1
+    assert calls[0][0] == tmp_path
+    assert calls[0][1]["count"] == expected_count
+    assert calls[0][1]["curriculum"] == "l10"
 
 
 def test_l10_copies_values_in_request_order_and_keeps_architect_held_out(tmp_path, monkeypatch):
@@ -622,9 +671,16 @@ def test_l2v1_visual_only_splits(tmp_path):
                 assert left <= x < right and top <= y < bottom
 
 
-def test_embedded_visual_board_shapes_do_not_overlap(tmp_path):
-    generate(tmp_path, count=0, calibration_count=0, test_count=400, curriculum="l2v1")
+@pytest.mark.parametrize(("profile", "count"), [("l2v1", 400), ("l2v2", 96)])
+def test_embedded_visual_board_shapes_do_not_overlap(tmp_path, profile, count):
+    generate(tmp_path, count=0, calibration_count=0, test_count=count, curriculum=profile)
     rows = [json.loads(line) for line in (tmp_path / "test.jsonl").read_text().splitlines()]
+    assert len(rows) == count
+    if profile == "l2v2":
+        assert set(map(tuple, (row["viewport"] for row in rows))) - set(fly_data.VISUAL_VIEWPORTS)
+        assert {row["task"] for row in rows} == {"ground"}
+        assert any(row["target"] == "null" for row in rows)
+        assert all(row["target"] == json.dumps(json.loads(row["target"]), separators=(",", ":")) for row in rows)
     for row in rows:
         if row["mode"] != "visual_board":
             continue
@@ -634,6 +690,35 @@ def test_embedded_visual_board_shapes_do_not_overlap(tmp_path):
         for i, (x, y, w, h) in enumerate(boxes):
             for xx, yy, ww, hh in boxes[i + 1:]:
                 assert x + w <= xx or xx + ww <= x or y + h <= yy or yy + hh <= y
+
+
+def test_visual_control_canvas_fits_narrow_label(tmp_path, monkeypatch):
+    set_content = Page.set_content
+
+    def record_text(page, html, **kwargs):
+        return set_content(page, html + """<script>
+        const fillText = CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText = function(text, x, y, maxWidth) {
+            this.canvas.dataset.labelWidth = this.measureText(text).width;
+            this.canvas.dataset.drawWidth = maxWidth ?? this.measureText(text).width;
+            fillText.apply(this, arguments);
+        };
+        </script>""", **kwargs)
+
+    monkeypatch.setattr(Page, "set_content", record_text)
+    screenshot = BrowserPlatform.screenshot
+
+    def check_canvas(platform):
+        canvas = platform.page.locator("canvas#target")
+        if canvas.count() and canvas.evaluate("(el) => Number(el.dataset.labelWidth) > el.width"):
+            assert canvas.evaluate("(el) => Number(el.dataset.drawWidth) < el.width")
+            narrow_canvases.append(canvas.evaluate("(el) => el.width"))
+        return screenshot(platform)
+
+    narrow_canvases = []
+    monkeypatch.setattr(BrowserPlatform, "screenshot", check_canvas)
+    generate(tmp_path, count=0, calibration_count=0, test_count=31, curriculum="l2v1")
+    assert narrow_canvases
 
 
 def test_native_grammar_200_samples(tmp_path):

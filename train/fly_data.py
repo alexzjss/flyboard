@@ -17,6 +17,7 @@ from flyboard.dsl import loads_program
 from flyboard.executor import Interpreter
 from flyboard.models.prompts import data, policy_prompt, policy_tree, slots_for
 from flyboard.platform.browser import BrowserPlatform
+from train.fly_l7_kaggle import PROFILES
 from train.fly_l8_data import FORM_MODES, form, visual_scene
 from train.fly_l10_data import L10_MODES
 from train.fly_l10_data import form as l10_form
@@ -38,6 +39,8 @@ L9_TARGET_END = L9_REPLAY_END + 1120
 L9_MIX_END = L9_TARGET_END + 160
 VISUAL_MODES = ("visual_board", "visual_control", "visual_control", "visual_board")
 VISUAL_VIEWPORTS = (*VIEWPORTS, (960, 540), (1280, 720), (768, 1024))
+L2V2_VIEWPORTS = (*VISUAL_VIEWPORTS, (480, 800), (900, 500), (1440, 900), (1280, 960),
+                  (1080, 640), (800, 450), (600, 900))
 
 
 def q(text: str) -> str:
@@ -127,10 +130,10 @@ def goal_holds(page, goal: dict, *, values_only: bool = False) -> bool:
         page.locator(goal["activated"]).get_attribute("data-activated") == "true")
 
 
-def make_row(platform, rng, split, mode, lang, surface, directory, name, *, l7=False, absent=None):
+def make_row(platform, rng, split, mode, lang, surface, directory, name, *, l7=False, absent=None, varied=False):
     page = platform.page
     if mode == "visual_board":
-        return visual_scene(rng, lang, name, directory, platform, absent=absent, embedded=True)
+        return visual_scene(rng, lang, name, directory, platform, absent=absent, embedded=True, varied=varied)
     if mode == "visual_scene":
         return visual_scene(rng, lang, name, directory, platform)
     if mode in FORM_MODES or mode in L10_MODES:
@@ -157,6 +160,13 @@ def make_row(platform, rng, split, mode, lang, surface, directory, name, *, l7=F
             page.locator(".shell").evaluate(
                 "(el, [x,y]) => { el.style.marginLeft = x+'vw'; el.style.marginTop = y+'vh'; }",
                 [rng.randrange(0, 32), rng.randrange(0, 45)])
+            if varied:
+                page.add_style_tag(content=".actions{flex-wrap:wrap}" + rng.choice((
+                    ".actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}",
+                    ".actions{flex-direction:column;align-items:flex-start}",
+                    "button{padding:4px 8px;font-size:12px}",
+                    "button{padding:12px 18px;font-size:17px}",
+                )))
         if (not separate or not absent) and rng.randrange(2):
             page.locator("#target").evaluate("""(button) => {
                 const canvas = document.createElement('canvas');
@@ -173,11 +183,15 @@ def make_row(platform, rng, split, mode, lang, surface, directory, name, *, l7=F
                 ctx.font = style.font;
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                ctx.fillText(button.innerText.trim(), canvas.width / 2, canvas.height / 2);
+                ctx.fillText(button.innerText.trim(), canvas.width / 2, canvas.height / 2,
+                             canvas.width - 4);
                 button.replaceWith(canvas);
             }""")
         box = None if separate and absent else page.locator("#target").bounding_box()
         width, height = platform.snapshot().size
+        if varied and box:
+            page.locator("#target").scroll_into_view_if_needed()
+            box = page.locator("#target").bounding_box()
         png = Path("images") / f"{name}.png"
         (directory / png).write_bytes(platform.screenshot())
         if not separate:
@@ -191,6 +205,9 @@ def make_row(platform, rng, split, mode, lang, surface, directory, name, *, l7=F
         target, bbox = "null", None
         if not absent:
             x, y, w, h = (box[key] for key in ("x", "y", "width", "height"))
+            if varied:
+                x, y, right, bottom = max(0, x), max(0, y), min(width, x + w), min(height, y + h)
+                w, h = right - x, bottom - y
             bbox = [x, y, x + w, y + h]
             target = f'{{"x":{round((x + w/2) * 1000 / width)},"y":{round((y + h/2) * 1000 / height)}}}'
         return {'task': "ground", 'request': description, 'prompt': data(description=description), 'target': target,
@@ -221,9 +238,9 @@ def generate(directory: Path, *, count: int, calibration_count: int, test_count:
                                       ("test", test_count, 1_000_003)):
             if count_ == 0:
                 continue
-            profile = curriculum if split == "train" or curriculum == "l2v1" else "standard"
+            profile = curriculum if split == "train" or curriculum in {"l2v1", "l2v2"} else "standard"
             modes = {"l7": L7_TRAIN_MODES, "l8": L8_TRAIN_MODES,
-                     "l2v1": VISUAL_MODES, "l10": L10_MODES}.get(profile, MODES)
+                     "l2v1": VISUAL_MODES, "l2v2": VISUAL_MODES, "l10": L10_MODES}.get(profile, MODES)
             rng = random.Random(seed + offset)
             with (directory / f"{split}.jsonl").open("w", encoding="utf-8") as stream:
                 for i in range(count_):
@@ -241,8 +258,10 @@ def generate(directory: Path, *, count: int, calibration_count: int, test_count:
                             modes, j = L9_TARGET_MODES, i - L9_REPLAY_END
                         else:
                             modes, j = ("neighbor_absent",) * 2, i - L9_TARGET_END
-                    visual = profile == "l2v1"
-                    width, height = rng.choice(VISUAL_VIEWPORTS if visual else VIEWPORTS)
+                    visual = profile in {"l2v1", "l2v2"}
+                    varied = profile == "l2v2"
+                    viewports = L2V2_VIEWPORTS if varied else VISUAL_VIEWPORTS if visual else VIEWPORTS
+                    width, height = rng.choice(viewports)
                     if not visual or i % 96 == 0:
                         page = browser.new_page(viewport={"width": width, "height": height})
                     else:
@@ -252,7 +271,8 @@ def generate(directory: Path, *, count: int, calibration_count: int, test_count:
                     lang = "pt" if mode in L10_MODES else ("pt", "en")[(j + j // len(modes)) % 2]
                     row = make_row(BrowserPlatform(page), rng, "train" if split == "train" else "test",
                                    mode, lang, rng.choice(list(SURFACES)), directory, name,
-                                   l7=profile != "standard", absent=rng.randrange(5) == 0 if visual else None)
+                                   l7=profile != "standard", absent=rng.randrange(5) == 0 if visual else None,
+                                   varied=varied)
                     stream.write(json.dumps(dict(row, split=split, id=name, mode=mode, language=lang,
                                                  viewport=[width, height]), ensure_ascii=False) + "\n")
                     if not visual or i % 96 == 95 or i == count_ - 1:
@@ -263,13 +283,16 @@ def generate(directory: Path, *, count: int, calibration_count: int, test_count:
 def main():
     parser = argparse.ArgumentParser(description="Generate synthetic Fly SFT and held-out rows")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--count", type=int, default=1600)
+    parser.add_argument("--count", type=int, help="Training rows (default: 5440 for L10, 1600 otherwise)")
     parser.add_argument("--calibration-count", type=int, default=160)
     parser.add_argument("--test-count", type=int, default=320)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--browser-path")
-    parser.add_argument("--curriculum", choices=("standard", "l7", "l8", "l9", "l2v1", "l10"), default="standard")
+    parser.add_argument("--curriculum", choices=("standard", "l7", "l8", "l9", "l2v1", "l2v2", "l10"),
+                        default="standard")
     args = parser.parse_args()
+    if args.count is None:
+        args.count = PROFILES["l10"][0] if args.curriculum == "l10" else 1600
     generate(args.output, count=args.count, calibration_count=args.calibration_count,
              test_count=args.test_count, seed=args.seed, browser_path=args.browser_path, curriculum=args.curriculum)
     print(f"Fly data: {args.count} treino, {args.calibration_count} calibração, {args.test_count} teste.")

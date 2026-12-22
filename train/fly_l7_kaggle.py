@@ -12,7 +12,8 @@ from pathlib import Path
 
 LLAMA = "b13562"
 NAMES = ("flyboard-Q4_K_M.gguf", "flyboard-Q5_K_M.gguf", "mmproj-flyboard-f16.gguf")
-PROFILES = {"l7": (2560, 640), "l8": (3840, 960), "l9": (3840, 960), "l10": (5440, 1360), "l2v1": (3200, 800)}
+PROFILES = {"l7": (2560, 640), "l8": (3840, 960), "l9": (3840, 960), "l10": (5440, 1360),
+            "l2v1": (3200, 800), "l2v2": (12800, 3200)}
 VISUAL_ADAPTER = "flyboard-l2v1-lora-f16.gguf"
 
 
@@ -55,8 +56,10 @@ def train(work, output, adapter, curriculum):
     summary = {"training_seconds": training_seconds, "counts": counts, "llama_cpp": LLAMA,
                "device": torch.cuda.get_device_name(0),
                "config": json.loads((adapter / "flyboard_config.json").read_text())}
-    if curriculum == "l2v1":
+    if curriculum in {"l2v1", "l2v2"}:
         summary["visual_only"] = True
+        if curriculum == "l2v2":
+            summary["visual_adapter_name"] = "flyboard-l2v2-lora-f16.gguf"
     summary_path = output / "fly-run.json"
     summary_path.write_text(json.dumps(summary, indent=2) + "\n")
     print(f"Training time: {training_seconds}s", flush=True)
@@ -89,14 +92,15 @@ def export_ggufs(work, output, adapter, summary, start):
         run(work / f"llama-{LLAMA}/llama-quantize", f16, output / name, quant)
     names = NAMES
     if summary.get("visual_only"):
+        name = summary.get("visual_adapter_name", VISUAL_ADAPTER)
         text_config = work / "text-config"
         text_config.mkdir()
         config = json.loads((merged / "config.json").read_text())["text_config"]
         config["architectures"] = ["Qwen3_5TextModel"]
         (text_config / "config.json").write_text(json.dumps(config))
         run(python, llama / "convert_lora_to_gguf.py", "--base", text_config,
-            "--outfile", output / VISUAL_ADAPTER, "--outtype", "f16", adapter)
-        names += (VISUAL_ADAPTER,)
+            "--outfile", output / name, "--outtype", "f16", adapter)
+        names += (name,)
     summary.update(total_seconds=round(time.monotonic() - start, 2), artifacts={})
     for name in names:
         path = output / name
