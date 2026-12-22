@@ -78,7 +78,7 @@ contra 191/312 e 85/88 no original. Não é uma comparação pareada.
 A calibração experimental `configs/holo-fly-l2v1-q4_k_m-calibration.json` vale
 somente para o GGUF visual mesclado Q4_K_M e o projetor F16 identificados pelos
 hashes no arquivo. Em CPU, o modelo acertou 191/312 pontos e retornou `null`
-em 85/88 ausências; na cena fixa, fez 5/5 e 2/2. **A L2v continua desligada**:
+em 85/88 ausências; na cena fixa, fez 5/5 e 2/2. **A L2v-1 não é usada no produto**:
 o resultado sintético em alvos presentes ficou abaixo de 80%.
 
 No llama-server b13562, o experimento de servidor único usa o Holo **base**,
@@ -89,10 +89,9 @@ o adaptador por requisição: `"lora": [{"id": 0, "scale": 1}]` para texto ou
 batch e a troca pode invalidar o cache do prompt. Não carregue a LoRA visual
 sobre o GGUF L9 já mesclado. O caminho isolado mantém a L9 Q4_K_M na porta 8091
 e executa o GGUF visual com projetor em outra porta (8092 é reservada ao STT).
-Nenhuma dessas opções de visão é ativada por padrão; medições em T4 não
-validam a GTX 1650 Super de 4 GB, sobretudo com STT simultâneo.
+O modo com dois servidores é somente uma referência de medição.
 
-### L2v-2 experimental
+### L2v-2 conservadora (padrão com servidor único)
 
 O [notebook L2v-2 v1](https://www.kaggle.com/code/alexdejesussantana/flyboard-l2v2-sft/versions/1)
 treinou a LoRA visual separada em 12.800 exemplos (3.200 atualizações FP32)
@@ -106,7 +105,55 @@ hashes no arquivo. Ela não calibra a L9 por requisição nem o GGUF visual mesc
 No b13562, verifique os IDs e zere as escalas globais com `POST /lora-adapters`
 e corpo `[]` se necessário; confirme escala zero no GET antes de selecionar
 o adaptador com `LlamaClient(lora_id=...)`. O pico em **Tesla T4 ≠ GTX 1650 Super**
-foi 1.151 MiB sem STT. Este teste não habilita a L2v no produto.
+foi 1.151 MiB sem STT. Isso não valida os 4 GB da GTX 1650 Super com STT.
+
+O produto usa L9 (ID 0) para texto e L2v-2 (ID 1) para visão na mesma porta.
+Suba o servidor com os pesos que correspondem aos SHA-256 do
+[perfil padrão](../flyboard/app/holo-per-request-calibration.json).
+O arquivo base é a quantização Q4_K_M **sem** mesclar a L9; o adaptador de
+texto é a LoRA F16 separada, não o GGUF mesclado usado no comparativo.
+
+```sh
+llama-server -m base-q4.gguf --mmproj mmproj-flyboard-f16.gguf \
+  --lora l9-adapter.gguf,flyboard-l2v2-lora-f16.gguf --lora-init-without-apply \
+  --host 127.0.0.1 --port 8091 --alias holo --jinja -c 2048 -np 1 -ngl 99
+# Em outro terminal, após /health indicar "ok":
+curl -fsS -H 'Content-Type: application/json' -d '[]' http://127.0.0.1:8091/lora-adapters
+curl -fsS http://127.0.0.1:8091/lora-adapters
+python -m flyboard.app.build --demo
+```
+
+Só há captura depois de L1/L2 e se não houver correspondência do alvo na árvore.
+A L2v só propõe um clique simples (`invoke`); não escreve, preenche, alterna nem
+compila skills. Abaixo de **1,00 de confiança calibrada**, o executor pergunta
+«Clicar em X aqui?»; pedidos de risco sempre exigem confirmação. `null` não clica.
+Na **Tesla T4 ≠ GTX 1650 Super**, o limiar 1,00 corresponde à faixa bruta [0,7; 0,8).
+No teste corrigido e separado, essa faixa aceitaria 19/400 casos antes dos
+filtros da aplicação, com 19/19 acertos. Ao incluir a faixa calibrada seguinte
+(0,883), seriam 246/282 acertos (87,23%). Esse é um critério empírico: 19/19 não
+demonstra que a precisão em produção seja de 98%.
+
+#### Recalibração textual — Tesla T4 ≠ GTX 1650 Super
+
+llama.cpp b13562 CUDA, Linux, Chromium headless, sem STT. Mesma suíte
+sintética: 120 exemplos textuais para ajuste e 240 separados para teste.
+Latência no cliente (inferência, sem captura, execução ou STT); p95 pelo
+posto mais próximo.
+
+| Configuração da L9 | p50 | p95 | Confiança prevista na faixa [0,9; 1] | Acerto observado nessa faixa |
+|---|---:|---:|---:|---:|
+| Servidor único, LoRA por requisição | 113,75 ms | 488,53 ms | 93% | 184/198 (92,93%) |
+| Dois servidores: L9 Q4_K_M mesclada, L2v-1 mesclada ociosa | 117,19 ms | 428,20 ms | 100% | 196/199 (98,49%) |
+
+Os outros bins do ajuste de texto estão vazios nas duas curvas. O comparativo
+mantém o segundo servidor carregado, sem enviar pedidos visuais durante o
+teste textual. O perfil da L9 mesclada não vale para o servidor único.
+
+No D4 com os modelos reais (**Tesla T4 ≠ GTX 1650 Super**, Chromium headless),
+o rótulo «Gravar» foi desenhado no canvas, sem nome acessível. A confiança de
+0,883 disparou a pergunta: recusar não alterou a página; aceitar mudou o status
+para «Gravando» e verificou a pós-condição sem compilar skill. Com o alvo
+presente na árvore (inclusive desabilitado), não houve inferência visual.
 
 ### Fluxo manual
 
@@ -192,9 +239,9 @@ confiança zero. O benchmark mede as propostas diretamente no executor, sem filt
 do roteador. O Writer só devolve um rascunho, sem confiança ou execução automática; o kernel
 pede aprovação explícita antes de inserir.
 
-Use o [perfil L9 Q4_K_M](../configs/holo-fly-l9-q4_k_m-calibration.json)
-para L2, ajustado em 160 exemplos. A seleção do modelo é feita no
-`llama-server`; a montagem do B6 deve carregar explicitamente a calibração:
+Para repetir a referência **mesclada** da L9 em modo dedicado, use o
+[perfil L9 Q4_K_M](../configs/holo-fly-l9-q4_k_m-calibration.json) somente com
+esse GGUF. A montagem padrão já carrega o perfil separado do servidor único:
 
 ```python
 from flyboard.models import HoloPolicy, load_calibrations
@@ -203,8 +250,8 @@ policy_cal, _ = load_calibrations("configs/holo-fly-l9-q4_k_m-calibration.json")
 policy = HoloPolicy(client, calibration=policy_cal)
 ```
 
-A L9 é o padrão apenas para L2. Não instancie o localizador visual na montagem
-do produto; a L2v permanece desligada.
+A L9 é o padrão para L2; a montagem habilita a L2v-2 conservadora quando
+encontra os dois adaptadores com escalas globais zeradas.
 
 Use somente com os GGUFs Q4_K_M e projetor F16 identificados pelos SHA-256 no arquivo;
 o loader lê as taxas, mas não verifica quais pesos estão no servidor. Recalibre para outros

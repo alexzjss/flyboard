@@ -26,6 +26,9 @@ test = ["pytest>=8,<10", "ruff>=0.14,<1"]
 include = ["datagen*", "train*", "eval*", "export*", "flyboard*"]
 namespaces = false
 
+[tool.setuptools.package-data]
+"flyboard.app" = ["holo-per-request-calibration.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
