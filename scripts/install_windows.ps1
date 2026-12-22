@@ -49,11 +49,16 @@ foreach ($archive in $archives) {
     $zip = Join-Path $tools $archive.Name
     if (-not (Test-Path $zip) -or (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $archive.Sha) {
         Write-Host "Baixando $($archive.Name)..."
-        Invoke-WebRequest "$release/$($archive.Name)" -OutFile $zip
-        if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $archive.Sha) {
-            Remove-Item $zip
+        $partial = "$zip.part"
+        if (-not (Test-Path $partial) -or (Get-FileHash $partial -Algorithm SHA256).Hash.ToLower() -ne $archive.Sha) {
+            & curl.exe --fail -L -C - --retry 3 --output $partial "$release/$($archive.Name)"
+            if ($LASTEXITCODE -ne 0) { throw "Download interrompido: $($archive.Name). Rode o instalador para retomar." }
+        }
+        if ((Get-FileHash $partial -Algorithm SHA256).Hash.ToLower() -ne $archive.Sha) {
+            Remove-Item $partial
             throw "SHA-256 inválido em $($archive.Name)"
         }
+        Move-Item $partial $zip -Force
     }
     Expand-Archive $zip $tools -Force
 }
