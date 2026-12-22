@@ -9,13 +9,20 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
 CHUNK = 1024 * 1024
+VISION_DATASET = "alexdejesussantana/flyboard-l2v2-gguf"
+VISION_FILES = {
+    "flyboard-Q4_K_M.gguf": "flyboard-l2v2-Q4_K_M.gguf",
+    "mmproj-flyboard-f16.gguf": "flyboard-l2v2-mmproj-f16.gguf",
+}
 
 
 @dataclass(frozen=True)
@@ -148,6 +155,30 @@ def fetch_file(spec: ModelFile, model_dir: Path) -> str:
     return "downloaded"
 
 
+def _is_gguf(path: Path) -> bool:
+    if not path.is_file() or path.stat().st_size < 24:
+        return False
+    with path.open("rb") as handle:
+        return handle.read(4) == b"GGUF"
+
+
+def fetch_vision(model_dir: Path) -> str:
+    target = model_dir / "flyboard"
+    if all(_is_gguf(target / name) for name in VISION_FILES.values()):
+        return "present"
+    target.mkdir(parents=True, exist_ok=True)
+    cli = Path(sys.executable).with_name("kaggle.exe" if sys.platform == "win32" else "kaggle")
+    with TemporaryDirectory(dir=target) as directory:
+        subprocess.run([str(cli), "datasets", "download", "-d", VISION_DATASET,
+                        "-p", directory, "--unzip"], check=True)
+        source = Path(directory)
+        if not all(_is_gguf(source / name) for name in VISION_FILES):
+            raise RuntimeError("L2v-2 dataset did not provide both GGUF files")
+        for source_name, target_name in VISION_FILES.items():
+            (source / source_name).replace(target / target_name)
+    return "downloaded"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -156,6 +187,8 @@ def main(argv: list[str] | None = None) -> int:
         "--only", action="append", choices=[spec.key for spec in MODELS],
         help="fetch one artifact; repeatable")
     parser.add_argument("--all", action="store_true", help="also fetch the optional base/whisper.cpp artifacts")
+    parser.add_argument("--vision-from-kaggle", action="store_true",
+                        help="also fetch L2v-2 using an authenticated Kaggle CLI with dataset access")
     parser.add_argument("--list", action="store_true", help="list artifacts and exit")
     args = parser.parse_args(argv)
 
@@ -166,13 +199,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.list:
         for spec in selected:
             print(f"{spec.key:14} {spec.size / 1_000_000:8.0f} MB  {spec.path}  {spec.description}")
+        if args.vision_from_kaggle:
+            print(f"L2v-2: private Kaggle dataset {VISION_DATASET}")
         return 0
 
     try:
         for spec in selected:
             status = fetch_file(spec, args.model_dir)
             print(f"{status:10} {spec.key} -> {args.model_dir / spec.path}")
-    except (OSError, RuntimeError, urllib.error.URLError) as error:
+        if args.vision_from_kaggle:
+            print(f"{fetch_vision(args.model_dir):10} L2v-2 -> {args.model_dir / 'flyboard'}")
+    except (OSError, RuntimeError, subprocess.CalledProcessError, urllib.error.URLError) as error:
         print(f"failed to fetch models: {error}", file=sys.stderr)
         return 1
     return 0

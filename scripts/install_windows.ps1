@@ -1,6 +1,6 @@
 # One-command Flyboard install for Windows: Python env, app extras, models, llama.cpp and a desktop shortcut.
 #   powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1 [-Cpu]
-param([switch]$Cpu)
+param([switch]$Cpu, [switch]$VisionFromKaggle)
 $ErrorActionPreference = 'Stop'
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
 Set-Location $repoRoot
@@ -25,7 +25,13 @@ if (-not $useCpu) {
 }
 
 Write-Host 'Baixando os modelos (modelo Flyboard L9 e reconhecimento de voz)...'
-& $py scripts\fetch_models.py
+if ($VisionFromKaggle) {
+    & $py -m pip install kaggle
+    if ($LASTEXITCODE -ne 0) { throw 'pip install kaggle falhou' }
+    & $py scripts\fetch_models.py --vision-from-kaggle
+} else {
+    & $py scripts\fetch_models.py
+}
 if ($LASTEXITCODE -ne 0) { throw 'download dos modelos falhou' }
 
 $release = 'https://github.com/ggml-org/llama.cpp/releases/download/b13562'
@@ -62,4 +68,4 @@ $link.Arguments = "-ExecutionPolicy Bypass -WindowStyle Minimized -File `"$(Join
 $link.WorkingDirectory = "$repoRoot"
 $link.Save()
 
-Write-Host "Pronto. Abra o Flyboard pelo atalho na Área de Trabalho ou rode scripts\start_flyboard.ps1."
+Write-Host "Pronto. Abra o Flyboard pelo atalho na Área de Trabalho ou rode scripts\start_flyboard.cmd."
