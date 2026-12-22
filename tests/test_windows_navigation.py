@@ -74,6 +74,15 @@ def test_cycle_uses_the_tab_strip_nearest_the_focused_control(desktop):
     assert desktop.invoke.call_args.args[0].id == "b"
 
 
+def test_exact_tab_outside_focused_strip_beats_fuzzy_target(desktop):
+    snapshot = desktop.snapshot
+    exact = Node("exact", "tab", "Documentação", parent="window", states=frozenset({"selected"}))
+    focused = Node("editor", "textbox", parent="strip", states=frozenset({"focused"}))
+    desktop.snapshot = lambda: UIGraph({**snapshot().nodes, exact.id: exact, focused.id: focused})
+    assert nav.navigate(desktop, SystemAction.parse("switch_tab", "Documentação")) is SystemResult.VERIFIED
+    desktop.invoke.assert_not_called()
+
+
 def test_window_close_requires_confirmation_and_verifies_disappearance(desktop):
     win = desktop._win
     win.named_windows = lambda: [(2, "Relatório - Bloco de notas")]
