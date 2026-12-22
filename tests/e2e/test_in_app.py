@@ -10,6 +10,7 @@ from flyboard.core.system import SystemResult
 from flyboard.dsl import Selector, Step
 from flyboard.kernel import Kernel
 from flyboard.router.next_step import NextDecision, Trajectories
+from flyboard.speech import CONTINUOUS, Utterance
 
 
 class Script:
@@ -119,4 +120,14 @@ def test_model_cannot_type_a_value_from_the_app():
     kernel = Kernel(desktop, ScriptedIO(), next_step=Script(set_text("invented")))
     run, *_ = kernel.in_app.run("pesquise outra coisa", kernel.envelope)
     assert run.reason == "invalid_next_step"
+    assert not desktop.actions
+
+
+@pytest.mark.parametrize("prefix", ["", "Flyboard, "])
+def test_continuous_mode_does_not_bypass_calibrated_routing(prefix):
+    desktop = Desktop("claude.exe", [[control("history", "Chats")]])
+    script = Script()
+    kernel = Kernel(desktop, ScriptedIO(), next_step=script)
+    assert kernel.handle(Utterance(f'{prefix}mude para o chat "Flyboard"', CONTINUOUS)) is None
+    assert not script.contexts
     assert not desktop.actions
