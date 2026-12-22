@@ -168,8 +168,10 @@ def test_done_after_typing_into_urlbar_does_not_verify_search():
     assert not run.ok and run.reason == "goal_unverified"
 
 
-def test_submitted_search_can_verify_with_a_new_url_and_unchanged_title():
-    address = replace(search_box(), name="Address bar", automation_id="urlbar-input", value="https://example.org/")
+@pytest.mark.parametrize("role", ["textbox", "combobox"])
+def test_submitted_search_can_verify_with_a_new_url_and_unchanged_title(role):
+    address = replace(search_box(), role=role, name="Address bar", automation_id="urlbar-input",
+                      value="https://example.org/")
     results = replace(address, value="https://example.org/search?q=Flyboard", states=frozenset({"editable"}))
     desktop = Desktop("firefox.exe", [[address], [results]])
     script = Script(set_text("Flyboard"), key("enter"), NextDecision("done"))

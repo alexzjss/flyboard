@@ -60,7 +60,8 @@ def _mentions(text: str, label: str, *, fuzzy: bool = False) -> bool:
 
 
 def _address(graph):
-    return next((node.value for node in graph if node.role == "textbox"
+    return next((node.value for node in graph if (node.role == "textbox"
+                 or (node.role == "combobox" and "editable" in node.states))
                  and not {"offscreen", "password"} & node.states
                  and (_ADDRESS_BAR.fullmatch(node.automation_id) or _ADDRESS_BAR.fullmatch(node.name))), None)
 
