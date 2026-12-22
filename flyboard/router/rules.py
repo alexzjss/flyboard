@@ -23,7 +23,8 @@ _SCROLL = r"role|rolar|rola|scroll"
 _KEY = r"aperte|pressione|tecle|use|press|hit"
 _NEXT = r"pr[oó]xim[oa]|seguinte|next"
 _PREVIOUS = r"anterior|previous|prev"
-_SYSTEM_VERBS = r"ajuste|defina|coloque|silencie|re[aá]tive|play|mute|unmute|set|pule|volte|pesquise|procure|search|foque|focus"
+_SYSTEM_VERBS = (r"ajuste|defina|coloque|silencie|re[aá]tive|play|pause|retome|mute|unmute|set|pule|volte|"
+                 r"pesquise|procure|search|foque|focus|ligue|desligue|conecte|connect|turn")
 _VERBS = "|".join((_CLICK, _WRITE, _FILL, _OFF, _ON, _SELECT, _OPEN, _SCROLL, _KEY, _NEXT, _PREVIOUS, _SYSTEM_VERBS))
 _ART = r"(?:(?:em|no|na|o|a|on|the)\s+)*"
 _RELATIVE = re.compile(rf"(?:(?:v[aá]|go)\s+(?:para|to)\s+{_ART})?(?P<t>{_NEXT}|{_PREVIOUS})", re.IGNORECASE)
@@ -91,6 +92,24 @@ def element_query(command: str) -> str | None:
 
 def _system_step(text: str) -> Step | None:
     folded = _fold(text.rstrip(".!"))
+    if match := re.fullmatch(
+            r"(?:abra|open) (?:as |the )?(?:configuracoes|settings)(?:(?: de| do| for)?) (.+)", folded):
+        pages = {"wi-fi": "wifi", "wifi": "wifi", "modo aviao": "airplane", "airplane mode": "airplane",
+                 "som": "sound", "sound": "sound", "tela": "display", "display": "display",
+                 "bluetooth": "bluetooth"}
+        if page := pages.get(match[1]):
+            return Step("settings", text=page, intent=quote(text))
+    for pattern, state in (
+        (r"(?:ligue|ative|enable|turn on) (?:o |the )?(wi-?fi|modo aviao|airplane mode)", "on"),
+        (r"(?:desligue|desative|disable|turn off) (?:o |the )?(wi-?fi|modo aviao|airplane mode)", "off"),
+    ):
+        if match := re.fullmatch(pattern, folded):
+            return Step("wifi" if match[1].startswith("wi") else "airplane", text=state, intent=quote(text))
+    if match := re.fullmatch(r'(?:conecte(?:-se)? (?:à|a) (?:rede )?|connect to (?:network )?)(.+)',
+                             text, re.IGNORECASE):
+        profile = match[1].strip()
+        if 0 < len(profile) <= 128 and profile.isprintable() and '"' not in profile:
+            return Step("wifi_connect", text=quote(profile), intent=quote(text))
     if match := re.fullmatch(r"(?:abra|abrir|open|launch|foque|focus|va para|switch to) (?:o |a |the )?(.+)", folded):
         aliases = {
             "edge": "edge", "microsoft edge": "edge", "chrome": "chrome", "google chrome": "chrome",
@@ -114,6 +133,8 @@ def _system_step(text: str) -> Step | None:
         (r"silencie(?: o (?:som|volume))?|mute(?: (?:the )?(?:sound|volume))?", "volume", "mute"),
         (r"reative (?:o )?(?:som|volume)|unmute(?: (?:the )?(?:sound|volume))?", "volume", "unmute"),
         (r"play\s*/\s*pause|(?:alternar|alterne|toggle) (?:a )?(?:reproducao|playback)", "media", "play_pause"),
+        (r"(?:pause|pausar) (?:a |the )?(?:musica|reproducao|music|playback)", "media", "pause"),
+        (r"(?:retome|play|resume) (?:a |the )?(?:musica|reproducao|music|playback)", "media", "play"),
         (r"(?:pule para a )?proxima (?:faixa|musica)|next (?:track|song)", "media", "next"),
         (r"(?:volte para a )?(?:faixa|musica) anterior|previous (?:track|song)", "media", "previous"),
     ):

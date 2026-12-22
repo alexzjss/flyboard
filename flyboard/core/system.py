@@ -12,6 +12,10 @@ class SystemOp(str, Enum):
     OPEN_APP = "open_app"
     FOCUS_APP = "focus_app"
     SEARCH = "search"
+    SETTINGS = "settings"
+    WIFI = "wifi"
+    WIFI_CONNECT = "wifi_connect"
+    AIRPLANE = "airplane"
 
 
 SYSTEM_OPS = frozenset(op.value for op in SystemOp)
@@ -19,6 +23,17 @@ APPS = {
     "edge": "msedge.exe", "chrome": "chrome.exe", "firefox": "firefox.exe", "brave": "brave.exe",
     "spotify": "spotify.exe", "explorer": "explorer.exe", "notepad": "notepad.exe",
 }
+SETTINGS_PAGES = {
+    "wifi": ("network-wifi", ("Wi-Fi",)),
+    "airplane": ("network-airplanemode", ("Modo avião", "Airplane mode")),
+    "sound": ("sound", ("Som", "Sound")),
+    "display": ("display", ("Tela", "Ecrã", "Display")),
+    "bluetooth": ("bluetooth", ("Bluetooth e dispositivos", "Bluetooth & devices")),
+}
+
+
+def needs_confirmation(op: str, value: str) -> bool:
+    return op in {"wifi_connect", "airplane"} or (op == "wifi" and value != "on")
 
 
 class SystemResult(Enum):
@@ -40,10 +55,16 @@ class SystemAction:
                 return cls(kind, int(value))
             if value in {"mute", "unmute"}:
                 return cls(kind, value)
-        if kind is SystemOp.MEDIA and value in {"play_pause", "next", "previous"}:
+        if kind is SystemOp.MEDIA and value in {"play_pause", "play", "pause", "next", "previous"}:
             return cls(kind, value)
         if kind in {SystemOp.OPEN_APP, SystemOp.FOCUS_APP} and value in APPS:
             return cls(kind, value)
         if kind is SystemOp.SEARCH and 0 < len(value.strip()) <= 160 and value.isprintable():
+            return cls(kind, value.strip())
+        if kind is SystemOp.SETTINGS and value in SETTINGS_PAGES:
+            return cls(kind, value)
+        if kind in {SystemOp.WIFI, SystemOp.AIRPLANE} and value in {"on", "off"}:
+            return cls(kind, value)
+        if kind is SystemOp.WIFI_CONNECT and 0 < len(value.strip()) <= 128 and value.isprintable() and '"' not in value:
             return cls(kind, value.strip())
         raise ValueError(f"invalid {op} argument")

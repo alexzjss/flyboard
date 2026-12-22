@@ -121,7 +121,7 @@ def build(io: UserIO, *, platform: str = "auto", platform_options: dict | None =
         stt = _stt(stt_model, stt_device)
         origin["stt"] = REAL if stt else ABSENT
         store = SkillStore(skills)
-        layers: list = [SkillLayer(store)] + ([RuleLayer()] if rules else [])
+        layers: list = [SkillLayer(store)] + ([RuleLayer(system=hasattr(desktop, "system_action"))] if rules else [])
         if "policy" in parts:
             layers.append(ModelLayer(parts["policy"], named_targets=not paraphrase))
         if "grounder" in parts:

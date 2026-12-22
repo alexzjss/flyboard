@@ -122,8 +122,15 @@ confirmação e desarma ao terminar. Mexer no mouse parado, falando ou confirman
   `KEYEVENTF_UNICODE` em lote, DPI awareness, hooks físicos para o kill switch. Nunca foi executado.
 - **`macos`**: mesma interface sobre AXUIElement. Fora do escopo de 30/12.
 
-O mesmo conjunto de testes de contrato roda contra qualquer backend (ticket B1), que é como Alex
-valida o UIA no PC dele.
+O conjunto de testes de contrato roda contra os backends de referência. Os contratos de sistema
+nativos são opt-in: `python -m pytest -q tests/contract --platform=windows`.
+
+O L1 no Windows emite ações de sistema tipadas: `volume`, `media`, `open_app`, `focus_app`,
+`search`, `settings`, `wifi`, `wifi_connect` e `airplane`. O executor valida os argumentos,
+aplica a confirmação para ações que podem interromper a rede e delega ao adaptador nativo.
+O L2 não emite esses verbos. A verificação usa o estado do endpoint de áudio, a sessão de mídia,
+o processo em primeiro plano, UIA ou o estado de rede. Um efeito sem evidência fica `unverified`;
+mudanças na árvore não são usadas como prova genérica. As bibliotecas nativas são carregadas sob demanda.
 
 ### 4.3 Executor
 

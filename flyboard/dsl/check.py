@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from flyboard.core.safety import COMMIT_STEMS, Risk, _fold
+from flyboard.core.safety import COMMIT_STEMS, Risk, _fold, classify
+from flyboard.core.system import SYSTEM_OPS
 from flyboard.dsl.ast import Selector, Skill, Step, holes
 
 
@@ -18,7 +19,9 @@ def static_risk(step: Step) -> Risk:
     """Upper bound knowable without a screen. The runtime gate re-classifies against the real node."""
     if step.op in {"wait", "confirm"}:
         return Risk.OBSERVE
-    if step.op in {"focus", "scroll", "open", "open_app", "focus_app", "search"}:
+    if step.op in SYSTEM_OPS:
+        return classify(step.op, step.text or "")
+    if step.op in {"focus", "scroll", "open"}:
         return Risk.NAVIGATE
     if step.op == "key":
         return Risk.COMMIT if any(k in (step.text or "").lower() for k in ("enter", "return", "delete")) \

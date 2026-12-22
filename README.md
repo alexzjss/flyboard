@@ -66,6 +66,14 @@ Ele fica na bandeja do sistema, com um painel discreto que mostra o que está fa
 
 Sem microfone, use o modo console: rode `scripts\start_flyboard.ps1 -NoGui` e digite os pedidos.
 
+### Comandos de sistema (Windows)
+
+- **Áudio:** “ajuste o volume para 35%”, “silencie o som”, “pause a música” ou “próxima faixa”. As teclas de mídia controlam a sessão que o Windows seleciona, não necessariamente o Spotify.
+- **Apps e busca:** “abra o Spotify”, “foque o Explorador de Arquivos” ou “pesquise por Calculadora”. A busca do Iniciar não executa resultados. O catálogo inclui Edge, Chrome, Firefox, Brave, Spotify, Explorador e Bloco de Notas; controle dentro de um app depende do que ele expõe via UI Automation.
+- **Configurações e rede:** “abra as Configurações de Wi-Fi”, “ligue o Wi-Fi”, “conecte à rede Minha Rede” (perfil Wi-Fi já salvo) ou “desligue o modo avião”. Desligar o Wi-Fi, conectar a outra rede e mudar o modo avião exigem confirmação. Algumas operações dependem das permissões e dos controles expostos pela versão do Windows.
+
+Sem acesso ao rádio Wi-Fi, o Flyboard tenta abrir a página correspondente sem afirmar que alterou o rádio. Se não puder confirmar o efeito solicitado, informa **comando enviado, não verificado**. Os comandos de sistema não precisam do modelo nem aceitam comandos de shell.
+
 ## Como funciona
 
 Cada pedido passa por camadas, da mais rápida para a mais cara:
@@ -75,7 +83,7 @@ Cada pedido passa por camadas, da mais rápida para a mais cara:
 3. **L2, modelo de texto:** o Holo 3.1 0.8B transforma o pedido num pequeno programa verificável, de até 4 passos.
 4. **L2v, visão:** localiza na imagem um controle sem nome acessível.
 
-Toda ação é conferida depois de executada. O texto digitado é sempre copiado do pedido, nunca inventado pelo modelo.
+O executor tenta conferir o efeito de cada ação. No ditado, o texto digitado é copiado do pedido; a composição é um fluxo separado.
 Detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Desempenho medido

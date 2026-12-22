@@ -8,6 +8,7 @@ from typing import Protocol
 
 from flyboard.core.io import UserIO
 from flyboard.core.safety import CancelToken, Envelope, Risk, classify_target
+from flyboard.core.system import SYSTEM_OPS
 from flyboard.dsl import Program, Selector, Step, substitute
 from flyboard.executor import REPAIRABLE, UNVERIFIED, Grounder, Interpreter, RunResult, StepTrace
 from flyboard.verifier import resolve
@@ -203,7 +204,8 @@ class Kernel:
             outcome.skill = proposal.skill.name
             return
         if proposal.missing or proposal.unnamed or any(
-            step.selector and step.selector.kind == "visual" for step in proposal.program.steps
+            step.op in SYSTEM_OPS or (step.selector and step.selector.kind == "visual")
+            for step in proposal.program.steps
         ):
             return
         confirmed = {t.index: t.confirmed for t in run.traces if t.confirmed}

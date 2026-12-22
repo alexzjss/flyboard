@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from enum import IntEnum
 
 from flyboard.core.graph import Node, UIGraph
+from flyboard.core.system import needs_confirmation
 
 
 class Risk(IntEnum):
@@ -45,9 +46,11 @@ def classify(op: str, label: str = "", role: str = "", graph: UIGraph | None = N
     """
     if op in {"wait", "confirm"}:
         return Risk.OBSERVE
-    if op in {"focus", "scroll", "open", "open_app", "focus_app", "search"}:
+    if needs_confirmation(op, label):
+        return Risk.COMMIT
+    if op in {"focus", "scroll", "open", "open_app", "focus_app", "search", "settings"}:
         return Risk.NAVIGATE
-    if op in {"set", "type", "toggle", "volume", "media"}:
+    if op in {"set", "type", "toggle", "volume", "media", "wifi"}:
         return Risk.EDIT
     if op == "key":
         focused = graph.focused if graph else None

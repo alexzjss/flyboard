@@ -692,6 +692,14 @@ class _Tree:
         try:
             if action == "focus":
                 element.SetFocus()
+            elif action in {"system_toggle", "system_toggle_state"}:
+                pattern = self._typed_pattern(element, _TOGGLE)
+                if not pattern:
+                    raise ActionUnavailable("UIA TogglePattern is unavailable")
+                if action == "system_toggle_state":
+                    state = pattern.CurrentToggleState
+                    return bool(state) if state in (0, 1) else None
+                pattern.Toggle()
             elif action == "set_value":
                 pattern = self._typed_pattern(element, _VALUE)
                 if not pattern or pattern.CurrentIsReadOnly:
@@ -904,9 +912,10 @@ class UIAPlatform:
 
             return volume(action.value)
         if action.op is SystemOp.MEDIA:
-            vk = _MEDIA_KEYS[str(action.value)]
-            self._send([_key(vk), _key(vk, up=True)])
-            return SystemResult.UNVERIFIED
+            from flyboard.platform.windows_system import media
+
+            vk = _MEDIA_KEYS.get(str(action.value), _MEDIA_KEYS["play_pause"])
+            return media(self.cancel, str(action.value), lambda: self._send([_key(vk), _key(vk, up=True)]))
         if action.op in {SystemOp.OPEN_APP, SystemOp.FOCUS_APP}:
             from flyboard.platform.windows_system import app_action
 
@@ -915,6 +924,16 @@ class UIAPlatform:
             from flyboard.platform.windows_system import search
 
             return search(self, str(action.value))
+        if action.op in {SystemOp.SETTINGS, SystemOp.WIFI, SystemOp.WIFI_CONNECT, SystemOp.AIRPLANE}:
+            from flyboard.platform import windows_system
+
+            if action.op is SystemOp.SETTINGS:
+                return windows_system.settings(self, str(action.value))
+            if action.op is SystemOp.WIFI:
+                return windows_system.wifi(self, action.value == "on")
+            if action.op is SystemOp.WIFI_CONNECT:
+                return windows_system.wifi_connect(self, str(action.value))
+            return windows_system.airplane(self, action.value == "on")
         return SystemResult.UNAVAILABLE
 
     def set_value(self, node: Node, text: str) -> None:

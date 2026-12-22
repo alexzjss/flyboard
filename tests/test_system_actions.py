@@ -1,10 +1,12 @@
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 
+from flyboard.app.build import build
 from flyboard.core.graph import Node, UIGraph
 from flyboard.core.io import ScriptedIO
-from flyboard.core.safety import CancelToken
+from flyboard.core.safety import CancelToken, Envelope, Risk
 from flyboard.core.system import SystemAction, SystemResult
 from flyboard.dsl import FlySyntaxError, loads_program
 from flyboard.kernel import Kernel
@@ -35,6 +37,9 @@ class Desktop:
     ("abra o Spotify", 'open_app "spotify"'),
     ("foque o Explorador de Arquivos", 'focus_app "explorer"'),
     ("search for Calculadora", 'search "Calculadora"'),
+    ("abra as Configurações de Wi-Fi", 'settings "wifi"'),
+    ("turn on Wi-Fi", 'wifi "on"'),
+    ("pause a música", 'media "pause"'),
 ])
 def test_l1_system_commands(command, fly):
     desktop, io = Desktop(), ScriptedIO()
@@ -45,7 +50,10 @@ def test_l1_system_commands(command, fly):
     assert not io.prompts
 
 
-@pytest.mark.parametrize("fly", ['volume "101"', 'media "cmd.exe"', 'media "next" => changed'])
+@pytest.mark.parametrize("fly", [
+    'volume "101"', 'media "cmd.exe"', 'media "next" => changed', 'open_app "powershell"',
+    'settings "ms-settings:arbitrary"', 'wifi "toggle"',
+])
 def test_invalid_system_steps_are_rejected(fly):
     with pytest.raises(FlySyntaxError):
         loads_program(fly)
@@ -145,3 +153,93 @@ def test_start_search_never_runs_a_result():
     assert windows_system.search(desktop, "Calculadora") is SystemResult.VERIFIED
     assert desktop.keys == ["win+s", "ctrl+a"]
     assert desktop.value == "Calculadora"
+
+
+@pytest.mark.parametrize(("command", "op", "value"), [
+    ("desligue o Wi-Fi", "wifi", "off"),
+    ('conecte à rede "Minha Rede"', "wifi_connect", "Minha Rede"),
+    ("ligue o modo avião", "airplane", "on"),
+    ("turn off airplane mode", "airplane", "off"),
+])
+@pytest.mark.parametrize("approved", [False, True])
+def test_radio_and_network_confirm_even_with_commit_envelope(command, op, value, approved):
+    desktop, io = Desktop(), ScriptedIO([approved])
+    outcome = Kernel(desktop, io, envelope=Envelope(max_risk=Risk.COMMIT)).command(command)
+    assert len(io.prompts) == 1 and value in io.prompts[0]
+    if approved:
+        assert outcome.ok and desktop.actions == [SystemAction.parse(op, value)]
+    else:
+        assert outcome.reason == "declined" and not desktop.actions
+
+
+def test_settings_does_not_verify_on_sidebar_text(monkeypatch):
+    node = Node("sidebar", "text", name="Sound")
+    desktop = Desktop()
+    desktop.cancel = CancelToken()
+    desktop.snapshot = lambda: UIGraph({"sidebar": node})
+    monkeypatch.setattr(windows_system, "_settings_window", lambda platform: True)
+    monkeypatch.setattr(windows_system, "_open_settings", lambda page: True)
+    monkeypatch.setattr(windows_system, "_until", lambda cancel, check: check())
+    assert windows_system.settings(desktop, "sound") is SystemResult.UNVERIFIED
+    node = Node("header", "text", name="Sound", automation_id="PageHeader")
+    assert windows_system.settings(desktop, "sound") is SystemResult.VERIFIED
+
+
+def test_media_verifies_session_change_and_does_not_blindly_toggle(monkeypatch):
+    reads = iter([("Spotify", "playing", None), ("Spotify", "paused", None), None])
+
+    async def session(track):
+        assert not track
+        return next(reads)
+
+    sent = []
+    monkeypatch.setattr(windows_system, "_media_session", session)
+    assert windows_system.media(CancelToken(), "pause", lambda: sent.append(True)) is SystemResult.VERIFIED
+    assert windows_system.media(CancelToken(), "play", lambda: sent.append(True)) is SystemResult.UNAVAILABLE
+    assert sent == [True]
+
+
+def test_wifi_verifies_native_radio_state(monkeypatch):
+    class Radio:
+        kind = "wifi"
+        state = "on"
+
+        @staticmethod
+        async def get_radios_async():
+            return [radio]
+
+        @staticmethod
+        async def request_access_async():
+            return "allowed"
+
+        async def set_state_async(self, state):
+            self.state = state
+            return "allowed"
+
+    radio = Radio()
+    api = SimpleNamespace(Radio=Radio, RadioKind=SimpleNamespace(WI_FI="wifi"),
+                          RadioState=SimpleNamespace(ON="on", OFF="off"),
+                          RadioAccessStatus=SimpleNamespace(ALLOWED="allowed"))
+    monkeypatch.setattr(windows_system, "_radio_api", lambda: api)
+    assert windows_system.wifi(SimpleNamespace(cancel=CancelToken()), False) is SystemResult.VERIFIED
+    assert radio.state == "off"
+
+
+def test_product_routes_windows_system_actions_without_models(monkeypatch):
+    desktop = Desktop()
+    monkeypatch.setattr("flyboard.app.build.create", lambda *args, **kwargs: desktop)
+    monkeypatch.setattr("flyboard.app.build._models", lambda *args, **kwargs: {})
+    product = build(ScriptedIO(), platform="windows")
+    assert product.kernel.command("abra o Spotify").ok
+    assert desktop.actions == [SystemAction.parse("open_app", "spotify")]
+
+
+def test_wifi_settings_fallback_does_not_verify_radio_state(monkeypatch):
+    def unavailable():
+        raise ImportError
+
+    pages = []
+    monkeypatch.setattr(windows_system, "_radio_api", unavailable)
+    monkeypatch.setattr(windows_system, "_open_settings", lambda page: pages.append(page) or True)
+    assert windows_system.wifi(SimpleNamespace(cancel=CancelToken()), True) is SystemResult.UNVERIFIED
+    assert pages == ["wifi"]

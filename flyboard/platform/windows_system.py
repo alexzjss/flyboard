@@ -1,13 +1,15 @@
 """Windows system actions. Native clients are loaded only when used."""
 from __future__ import annotations
 
+import asyncio
 import os
+import subprocess
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
 from flyboard.core.graph import norm
-from flyboard.core.system import APPS, SystemResult
+from flyboard.core.system import APPS, SETTINGS_PAGES, SystemResult
 from flyboard.platform.base import ActionUnavailable
 
 _APP_PATHS = {
@@ -92,11 +94,12 @@ def app_action(platform, app: str, launch: bool) -> SystemResult:
 
 def search(platform, query: str) -> SystemResult:
     def searchbox():
-        graph = platform.snapshot()
-        box = graph.focused
         hwnd, _ = platform._win.window()
+        if platform._win.process_name(hwnd) not in _SEARCH_PROCESSES:
+            return None
+        box = platform.snapshot().focused
         if box and box.role == "textbox" and "editable" in box.states and "password" not in box.states \
-                and platform._win.process_name(hwnd) in _SEARCH_PROCESSES:
+                and platform._win.window()[0] == hwnd:
             return box
         return None
 
@@ -111,8 +114,199 @@ def search(platform, query: str) -> SystemResult:
     except ActionUnavailable:
         return SystemResult.UNVERIFIED
     return (SystemResult.VERIFIED if _until(platform.cancel, lambda: (
-        (box := searchbox()) is not None and box.value is not None and norm(box.value) == norm(query)
+        (box := searchbox()) is not None and box.value == query
     )) else SystemResult.UNVERIFIED)
+
+
+def _settings_window(platform) -> bool:
+    hwnd, _ = platform._win.window()
+    return platform._win.process_name(hwnd) == "systemsettings.exe"
+
+
+def _open_settings(page: str) -> bool:
+    try:
+        os.startfile("ms-settings:" + SETTINGS_PAGES[page][0])
+    except OSError:
+        return False
+    return True
+
+
+def settings(platform, page: str) -> SystemResult:
+    def page_visible():
+        if not _settings_window(platform):
+            return False
+        graph = platform.snapshot()
+        titles = {norm(name) for name in SETTINGS_PAGES[page][1]}
+        return _settings_window(platform) and any(
+            norm(node.name) in titles and "offscreen" not in node.states
+            and (node.role == "heading" or
+                 (node.role == "text" and "header" in node.automation_id.casefold()))
+            for node in graph
+        )
+
+    if not _open_settings(page):
+        return SystemResult.UNAVAILABLE
+    return SystemResult.VERIFIED if _until(platform.cancel, page_visible) else SystemResult.UNVERIFIED
+
+
+def _radio_api():
+    from winrt.windows.devices import radios
+
+    return radios
+
+
+async def _set_wifi(enabled: bool, cancel) -> SystemResult:
+    api = _radio_api()
+    dispatched = False
+    try:
+        radios = [radio for radio in await asyncio.wait_for(api.Radio.get_radios_async(), 3)
+                  if radio.kind == api.RadioKind.WI_FI]
+        if len(radios) != 1:
+            return SystemResult.UNAVAILABLE
+        radio = radios[0]
+        desired = api.RadioState.ON if enabled else api.RadioState.OFF
+        if radio.state == desired:
+            return SystemResult.VERIFIED
+        if await asyncio.wait_for(api.Radio.request_access_async(), 3) != api.RadioAccessStatus.ALLOWED:
+            return SystemResult.UNAVAILABLE
+        cancel.check()
+        dispatched = True
+        if await asyncio.wait_for(radio.set_state_async(desired), 3) != api.RadioAccessStatus.ALLOWED:
+            return SystemResult.UNAVAILABLE
+        for _ in range(20):
+            cancel.check()
+            if radio.state == desired:
+                return SystemResult.VERIFIED
+            await asyncio.sleep(0.05)
+    except (OSError, asyncio.TimeoutError):
+        return SystemResult.UNVERIFIED if dispatched else SystemResult.UNAVAILABLE
+    return SystemResult.UNVERIFIED
+
+
+def wifi(platform, enabled: bool) -> SystemResult:
+    try:
+        result = asyncio.run(_set_wifi(enabled, platform.cancel))
+    except ImportError:
+        result = SystemResult.UNAVAILABLE
+    if result is SystemResult.UNAVAILABLE:
+        platform.cancel.check()
+        if _open_settings("wifi"):
+            return SystemResult.UNVERIFIED
+    return result
+
+
+def _active_wifi_profiles() -> set[str]:
+    from winrt.windows.networking.connectivity import NetworkConnectivityLevel, NetworkInformation
+
+    return {profile.profile_name for profile in NetworkInformation.get_connection_profiles()
+            if profile.is_wlan_connection_profile
+            and profile.get_network_connectivity_level() != NetworkConnectivityLevel.NONE}
+
+
+def wifi_connect(platform, profile: str) -> SystemResult:
+    try:
+        if profile in _active_wifi_profiles():
+            return SystemResult.VERIFIED
+    except (ImportError, OSError):
+        return SystemResult.UNAVAILABLE
+    cmd = str(Path(os.environ["SystemRoot"]) / "System32" / "netsh.exe")
+    platform.cancel.check()
+    try:
+        process = subprocess.run([cmd, "wlan", "connect", f"name={profile}"],
+                                 capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW,
+                                 timeout=3, check=False)
+    except subprocess.TimeoutExpired:
+        return SystemResult.UNVERIFIED
+    except OSError:
+        return SystemResult.UNAVAILABLE
+    if process.returncode:
+        return SystemResult.UNAVAILABLE
+    try:
+        matched = _until(platform.cancel, lambda: profile in _active_wifi_profiles(), seconds=5)
+    except OSError:
+        matched = False
+    return SystemResult.VERIFIED if matched else SystemResult.UNVERIFIED
+
+
+def airplane(platform, enabled: bool) -> SystemResult:
+    names = {norm(name) for name in SETTINGS_PAGES["airplane"][1]}
+
+    def switch():
+        if not _settings_window(platform):
+            return None
+        graph = platform.snapshot()
+        matches = [node for node in graph if norm(node.name) in names and "toggle" in node.actions
+                   and not {"disabled", "offscreen"} & node.states]
+        return matches[0] if len(matches) == 1 and _settings_window(platform) else None
+
+    if not _open_settings("airplane"):
+        return SystemResult.UNAVAILABLE
+    node = _until(platform.cancel, switch)
+    if node is None:
+        return SystemResult.UNVERIFIED
+    try:
+        state = platform._call("act", "system_toggle_state", node)
+        if state is None:
+            return SystemResult.UNVERIFIED
+        if state == enabled:
+            return SystemResult.VERIFIED
+        platform.cancel.check()
+        platform._call("act", "system_toggle", node)
+        confirmed = _until(platform.cancel, lambda: (target := switch()) is not None
+                           and platform._call("act", "system_toggle_state", target) == enabled)
+    except ActionUnavailable:
+        return SystemResult.UNVERIFIED
+    return SystemResult.VERIFIED if confirmed else SystemResult.UNVERIFIED
+
+
+async def _media_session(track: bool):
+    from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager
+
+    manager = await GlobalSystemMediaTransportControlsSessionManager.request_async()
+    session = manager.get_current_session()
+    if session is None:
+        return None
+    info = session.get_playback_info()
+    status = info.playback_status.name.casefold() if info is not None else ""
+    metadata = await session.try_get_media_properties_async() if track else None
+    item = (metadata.title, metadata.artist, metadata.track_number) if metadata else None
+    return session.source_app_user_model_id, status, item
+
+
+def media(cancel, action: str, send) -> SystemResult:
+    track = action in {"next", "previous"}
+    desired = {"play": "playing", "pause": "paused"}.get(action)
+
+    async def perform():
+        async def read():
+            try:
+                return await asyncio.wait_for(_media_session(track), 0.5)
+            except (ImportError, OSError, asyncio.TimeoutError):
+                return None
+
+        before = await read()
+        if desired:
+            if not before or before[1] not in {"playing", "paused"}:
+                return SystemResult.UNAVAILABLE
+            if before[1] == desired:
+                return SystemResult.VERIFIED
+        cancel.check()
+        send()
+        if before is not None:
+            until = time.monotonic() + 1.5
+            while time.monotonic() < until:
+                cancel.check()
+                after = await read()
+                if after is not None and after[0] == before[0]:
+                    if track and before[2] and after[2] and before[2] != after[2]:
+                        return SystemResult.VERIFIED
+                    if not track and after[1] in {"playing", "paused"} and before[1] in {"playing", "paused"}:
+                        if after[1] == desired or (desired is None and after[1] != before[1]):
+                            return SystemResult.VERIFIED
+                await asyncio.sleep(0.05)
+        return SystemResult.UNVERIFIED
+
+    return asyncio.run(perform())
 
 
 @contextmanager
@@ -123,6 +317,8 @@ def _audio_endpoint():
     comtypes.CoInitialize()
     try:
         yield AudioUtilities.GetSpeakers().EndpointVolume
+    except comtypes.COMError as error:
+        raise OSError("Core Audio unavailable") from error
     finally:
         comtypes.CoUninitialize()
 

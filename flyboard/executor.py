@@ -30,7 +30,10 @@ REPAIRABLE = frozenset({NOT_FOUND, AMBIGUOUS, POSTCONDITION})
 
 
 _VERBS = {"invoke": "acionar", "key": "pressionar", "set": "preencher", "type": "digitar",
-          "toggle": "alternar", "open": "abrir"}
+          "toggle": "alternar", "open": "abrir", "volume": "ajustar volume para", "media": "controlar mídia",
+          "open_app": "abrir aplicativo", "focus_app": "focar aplicativo", "search": "pesquisar",
+          "settings": "abrir Configurações", "wifi": "alterar Wi-Fi para", "wifi_connect": "conectar à rede",
+          "airplane": "alterar modo avião para"}
 _REGROUND_TOLERANCE_PX = 4
 
 
@@ -157,7 +160,7 @@ class Interpreter:
             return graph, trace.ok
 
         if step.op in SYSTEM_OPS:
-            return self._system(step, env, envelope, graph, trace, observations), False
+            return self._system(step, env, envelope, graph, trace, observations, granted), False
 
         node, point, visual_confidence = None, None, None
         if step.selector is not None:
@@ -265,7 +268,7 @@ class Interpreter:
             time.sleep(0.02)
 
     def _system(self, step: Step, env, envelope: Envelope, graph: UIGraph, trace: StepTrace,
-                observations: dict[int, tuple[UIGraph, UIGraph]]) -> UIGraph:
+                observations: dict[int, tuple[UIGraph, UIGraph]], granted: bool) -> UIGraph:
         dispatch = getattr(self.platform, "system_action", None)
         try:
             action = SystemAction.parse(step.op, render(step.text or "", env))
@@ -279,7 +282,7 @@ class Interpreter:
         if trace.risk > envelope.ceiling:
             trace.reason = DENIED
             return graph
-        if trace.risk == Risk.COMMIT or trace.risk > envelope.max_risk:
+        if not granted and (trace.risk == Risk.COMMIT or trace.risk > envelope.max_risk):
             prompt = self._prompt(step, None, env)
             if not self._confirm(prompt):
                 trace.reason = DECLINED
