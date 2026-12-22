@@ -234,7 +234,12 @@ class _Win32:
     def activate(self, hwnd: int) -> None:
         if self.user.IsIconic(hwnd):
             self.user.ShowWindowAsync(hwnd, 9)  # SW_RESTORE
-        self.user.SetForegroundWindow(hwnd)
+        if not self.user.SetForegroundWindow(hwnd) and self.user.GetForegroundWindow() != hwnd:
+            try:
+                self.send([_key(0x12), _key(0x12, up=True)])  # VK_MENU
+            except ActionUnavailable:
+                return
+            self.user.SetForegroundWindow(hwnd)
 
     def send(self, batch: list[_Input]) -> None:
         if batch and self.user.SendInput(len(batch), (_Input * len(batch))(*batch), ct.sizeof(_Input)) != len(batch):
