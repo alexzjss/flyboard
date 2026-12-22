@@ -5,7 +5,8 @@ import json
 import re
 
 from flyboard.core.graph import ROLES, STATES
-from flyboard.dsl.ast import Cond, Program, Selector, Skill, Step
+from flyboard.core.system import SYSTEM_OPS, SystemAction
+from flyboard.dsl.ast import Cond, Program, Selector, Skill, Step, holes, render
 
 _TOKEN = re.compile(r"""
     (?P<str>"(?:[^"\\]|\\.)*") | (?P<intent>--.*$) | (?P<sym>=>|==|[=(),:]) |
@@ -97,6 +98,13 @@ class _Line:
         arg = ""
         if op in {"open", "type", "key", "confirm"}:
             text = self.string()
+        elif op in SYSTEM_OPS:
+            text = self.string()
+            if not holes(text):
+                try:
+                    SystemAction.parse(op, render(text, {}))
+                except ValueError as error:
+                    self.fail(str(error))
         elif op in {"invoke", "focus"}:
             selector = self.selector()
         elif op == "set":
@@ -112,6 +120,8 @@ class _Line:
             self.fail(f"unknown step {op!r}")
         expect = []
         if self.accept("=>"):
+            if op in SYSTEM_OPS:
+                self.fail("system actions verify their own effect")
             expect.append(self.cond())
             while self.accept("and"):
                 expect.append(self.cond())

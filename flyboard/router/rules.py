@@ -23,7 +23,8 @@ _SCROLL = r"role|rolar|rola|scroll"
 _KEY = r"aperte|pressione|tecle|use|press|hit"
 _NEXT = r"pr[oó]xim[oa]|seguinte|next"
 _PREVIOUS = r"anterior|previous|prev"
-_VERBS = "|".join((_CLICK, _WRITE, _FILL, _OFF, _ON, _SELECT, _OPEN, _SCROLL, _KEY, _NEXT, _PREVIOUS))
+_SYSTEM_VERBS = r"ajuste|defina|coloque|silencie|re[aá]tive|pause|toque|play|resume|mute|unmute|set|pule|volte"
+_VERBS = "|".join((_CLICK, _WRITE, _FILL, _OFF, _ON, _SELECT, _OPEN, _SCROLL, _KEY, _NEXT, _PREVIOUS, _SYSTEM_VERBS))
 _ART = r"(?:(?:em|no|na|o|a|on|the)\s+)*"
 _RELATIVE = re.compile(rf"(?:(?:v[aá]|go)\s+(?:para|to)\s+{_ART})?(?P<t>{_NEXT}|{_PREVIOUS})", re.IGNORECASE)
 _FIELD = r"(?:(?:o|a|the)\s+)?(?:(?:campo|field|caixa)\s+)?"
@@ -85,6 +86,25 @@ def element_query(command: str) -> str | None:
                 query = match["t"].strip()
                 quoted = _QUOTED.fullmatch(query)
                 return next(g for g in quoted.groups() if g is not None) if quoted else query
+    return None
+
+
+def _system_step(text: str) -> Step | None:
+    folded = _fold(text.rstrip(".!"))
+    if match := re.fullmatch(
+            r"(?:(?:ajuste|defina|coloque|set) (?:o |the )?)?volume (?:para |em |to )?([0-9]{1,3})\s*%?", folded):
+        if int(match[1]) <= 100:
+            return Step("volume", text=match[1], intent=quote(text))
+        return None
+    for pattern, op, value in (
+        (r"silencie(?: o (?:som|volume))?|mute(?: (?:the )?(?:sound|volume))?", "volume", "mute"),
+        (r"reative (?:o )?(?:som|volume)|unmute(?: (?:the )?(?:sound|volume))?", "volume", "unmute"),
+        (r"play\s*/\s*pause|(?:alternar|alterne|toggle) (?:a )?(?:reproducao|playback)", "media", "play_pause"),
+        (r"(?:pule para a )?proxima (?:faixa|musica)|next (?:track|song)", "media", "next"),
+        (r"(?:volte para a )?(?:faixa|musica) anterior|previous (?:track|song)", "media", "previous"),
+    ):
+        if re.fullmatch(pattern, folded):
+            return Step(op, text=value, intent=quote(text))
     return None
 
 
@@ -223,6 +243,9 @@ class RuleLayer:
         for index in range(0, len(clauses), 2):
             clause = clauses[index]
             if not clause:
+                continue
+            if system := _system_step(restore(clause)):
+                steps.append(system)
                 continue
             ambiguous_boundary = (index + 2 < len(clauses) and _BARE_CONJUNCTION.fullmatch(clauses[index + 1])
                                   and not _EXPLICIT_CLICK.match(clauses[index + 2]))

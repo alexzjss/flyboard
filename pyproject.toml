@@ -11,7 +11,10 @@ dependencies = []
 
 [project.optional-dependencies]
 runtime = ["playwright>=1.51,<2", "pillow>=10,<14"]
-windows = ["comtypes>=1.4,<2; sys_platform == 'win32'"]
+windows = [
+  "comtypes>=1.4,<2; sys_platform == 'win32'",
+  "pycaw>=20251023; sys_platform == 'win32'",
+]
 speech = ["sounddevice>=0.5,<1", "webrtcvad-wheels>=2,<3", "faster-whisper==1.2.1"]
 app = ["pynput>=1.7,<2", "pystray>=0.19,<1"]
 train = [

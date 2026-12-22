@@ -14,6 +14,7 @@ from typing import Protocol
 from flyboard.core.graph import Node, UIGraph
 from flyboard.core.io import UserIO
 from flyboard.core.safety import Cancelled, CancelToken, Envelope, Risk, classify, classify_target
+from flyboard.core.system import SYSTEM_OPS, SystemAction, SystemResult
 from flyboard.dsl.ast import Program, Step, render
 from flyboard.dsl.parser import dump_step
 from flyboard.platform.base import ActionUnavailable, KillSwitch, Platform
@@ -155,6 +156,9 @@ class Interpreter:
             trace.reason = "" if trace.ok else DECLINED
             return graph, trace.ok
 
+        if step.op in SYSTEM_OPS:
+            return self._system(step, env, envelope, graph, trace, observations), False
+
         node, point, visual_confidence = None, None, None
         if step.selector is not None:
             if step.selector.kind == "visual":
@@ -259,6 +263,41 @@ class Interpreter:
                 return self._restore(step, node, env, after), False
             self.cancel.check()
             time.sleep(0.02)
+
+    def _system(self, step: Step, env, envelope: Envelope, graph: UIGraph, trace: StepTrace,
+                observations: dict[int, tuple[UIGraph, UIGraph]]) -> UIGraph:
+        dispatch = getattr(self.platform, "system_action", None)
+        try:
+            action = SystemAction.parse(step.op, render(step.text or "", env))
+        except (KeyError, ValueError):
+            trace.reason = UNAVAILABLE
+            return graph
+        if dispatch is None or step.expect or step.selector is not None:
+            trace.reason = UNAVAILABLE
+            return graph
+        trace.risk = classify(step.op, str(action.value))
+        if trace.risk > envelope.ceiling:
+            trace.reason = DENIED
+            return graph
+        if trace.risk == Risk.COMMIT or trace.risk > envelope.max_risk:
+            prompt = self._prompt(step, None, env)
+            if not self._confirm(prompt):
+                trace.reason = DECLINED
+                return graph
+            trace.confirmed = prompt
+        self.cancel.check()
+        result = dispatch(action)
+        if result is SystemResult.UNAVAILABLE:
+            trace.reason = UNAVAILABLE
+            return graph
+        trace.method = "system"
+        after = self.platform.snapshot()
+        if result is SystemResult.VERIFIED:
+            trace.ok = trace.verified = True
+            observations[trace.index] = (graph, after)
+        else:
+            trace.reason = UNVERIFIED
+        return after
 
     def _one_line(self, step: Step, node: Node | None, env) -> bool:
         """True (and the user is told) when the step would put a line break into a one-line field."""

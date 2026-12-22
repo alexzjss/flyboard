@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import Protocol
 
 from flyboard.core.graph import UIGraph, norm
+from flyboard.core.system import SYSTEM_OPS
 from flyboard.dsl import (
     FlySyntaxError,
     Program,
@@ -134,6 +135,8 @@ class ModelLayer:
             return None  # grammar-constrained decoding makes this unreachable in production
         used: set[str] = set()
         for step in program.steps:
+            if step.op in SYSTEM_OPS:
+                return None
             rewrite(step, lambda part: used.update(holes(part)) or part)
         if not used <= env.keys() or not all(env[name] and env[name] in request.text for name in used):
             return None

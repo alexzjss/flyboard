@@ -163,7 +163,9 @@ class Kernel:
                 t.ok and t.risk >= Risk.EDIT for t in outcome.traces)
             if run.reason not in REPAIRABLE or touched:
                 if run.reason == UNVERIFIED:
-                    self.io.notify("Cliquei, mas não consegui verificar o efeito solicitado.")
+                    self.io.notify("Comando enviado, mas não consegui verificar o efeito solicitado."
+                                   if last.method == "system"
+                                   else "Cliquei, mas não consegui verificar o efeito solicitado.")
                 elif touched:
                     self.io.notify(f"Parei no passo {run.failed + 1}: {last.source}")
                 break

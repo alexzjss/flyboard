@@ -47,7 +47,7 @@ def classify(op: str, label: str = "", role: str = "", graph: UIGraph | None = N
         return Risk.OBSERVE
     if op in {"focus", "scroll", "open"}:
         return Risk.NAVIGATE
-    if op in {"set", "type", "toggle"}:
+    if op in {"set", "type", "toggle", "volume", "media"}:
         return Risk.EDIT
     if op == "key":
         focused = graph.focused if graph else None

@@ -45,6 +45,7 @@ from urllib.parse import urlsplit
 from flyboard import config
 from flyboard.core.graph import Node, Rect, UIGraph
 from flyboard.core.safety import CancelToken
+from flyboard.core.system import SystemAction, SystemOp, SystemResult
 from flyboard.platform.base import ActionUnavailable
 
 # UIA ControlType programmatic names -> Flyboard roles.
@@ -111,6 +112,7 @@ _KEYS = {
     **{f"f{i}": 0x6F + i for i in range(1, 25)},
 }
 _MOUSE_BUTTONS = {"left": (2, 4), "right": (8, 16), "middle": (32, 64)}
+_MEDIA_KEYS = {"play_pause": 0xB3, "next": 0xB0, "previous": 0xB1}
 _MOUSE_STOP_PX = 4
 
 
@@ -844,6 +846,17 @@ class UIAPlatform:
 
     def invoke(self, node: Node) -> None:
         self._call("act", "invoke", node)
+
+    def system_action(self, action: SystemAction) -> SystemResult:
+        if action.op is SystemOp.VOLUME:
+            from flyboard.platform.windows_system import volume
+
+            return volume(action.value)
+        if action.op is SystemOp.MEDIA:
+            vk = _MEDIA_KEYS[str(action.value)]
+            self._send([_key(vk), _key(vk, up=True)])
+            return SystemResult.UNVERIFIED
+        return SystemResult.UNAVAILABLE
 
     def set_value(self, node: Node, text: str) -> None:
         self._call("act", "set_value", node, text)

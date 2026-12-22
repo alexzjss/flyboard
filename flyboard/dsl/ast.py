@@ -5,7 +5,10 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 
-OPS = ("open", "invoke", "focus", "set", "type", "toggle", "key", "scroll", "wait", "confirm")
+from flyboard.core.system import SystemOp
+
+OPS = ("open", "invoke", "focus", "set", "type", "toggle", "key", "scroll", "wait", "confirm",
+       *(op.value for op in SystemOp))
 CONDS = ("exists", "gone", "focused", "value", "state", "changed")
 _HOLE = re.compile(r"\{\{|\}\}|\{(\w+)\}")
 
