@@ -183,7 +183,8 @@ def make_row(platform, rng, split, mode, lang, surface, directory, name, *, l7=F
                 ctx.font = style.font;
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                ctx.fillText(button.innerText.trim(), canvas.width / 2, canvas.height / 2);
+                ctx.fillText(button.innerText.trim(), canvas.width / 2, canvas.height / 2,
+                             canvas.width - 4);
                 button.replaceWith(canvas);
             }""")
         box = None if separate and absent else page.locator("#target").bounding_box()

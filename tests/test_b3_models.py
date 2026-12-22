@@ -13,6 +13,7 @@ from threading import Thread
 
 import pytest
 from PIL import Image
+from playwright.sync_api import Page
 
 from eval.fly_architect import (
     FORM,
@@ -689,6 +690,35 @@ def test_embedded_visual_board_shapes_do_not_overlap(tmp_path, profile, count):
         for i, (x, y, w, h) in enumerate(boxes):
             for xx, yy, ww, hh in boxes[i + 1:]:
                 assert x + w <= xx or xx + ww <= x or y + h <= yy or yy + hh <= y
+
+
+def test_visual_control_canvas_fits_narrow_label(tmp_path, monkeypatch):
+    set_content = Page.set_content
+
+    def record_text(page, html, **kwargs):
+        return set_content(page, html + """<script>
+        const fillText = CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText = function(text, x, y, maxWidth) {
+            this.canvas.dataset.labelWidth = this.measureText(text).width;
+            this.canvas.dataset.drawWidth = maxWidth ?? this.measureText(text).width;
+            fillText.apply(this, arguments);
+        };
+        </script>""", **kwargs)
+
+    monkeypatch.setattr(Page, "set_content", record_text)
+    screenshot = BrowserPlatform.screenshot
+
+    def check_canvas(platform):
+        canvas = platform.page.locator("canvas#target")
+        if canvas.count() and canvas.evaluate("(el) => Number(el.dataset.labelWidth) > el.width"):
+            assert canvas.evaluate("(el) => Number(el.dataset.drawWidth) < el.width")
+            narrow_canvases.append(canvas.evaluate("(el) => el.width"))
+        return screenshot(platform)
+
+    narrow_canvases = []
+    monkeypatch.setattr(BrowserPlatform, "screenshot", check_canvas)
+    generate(tmp_path, count=0, calibration_count=0, test_count=31, curriculum="l2v1")
+    assert narrow_canvases
 
 
 def test_native_grammar_200_samples(tmp_path):
