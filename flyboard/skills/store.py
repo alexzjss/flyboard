@@ -11,7 +11,7 @@ from flyboard.core.graph import UIGraph
 from flyboard.dsl import Skill, dumps, errors, loads
 from flyboard.dsl.ast import _HOLE
 from flyboard.router.base import Proposal, Request
-from flyboard.router.rules import _FILL, _PAIR, _PAIR_SPLIT, _QUOTED, _SPLIT, _VERBS
+from flyboard.router.rules import _BARE_CONJUNCTION, _FILL, _PAIR, _PAIR_SPLIT, _QUOTED, _SPLIT, _VERBS, _system_step
 from flyboard.verifier import resolve
 
 _VERB = re.compile(rf"(?:{_VERBS})\b", re.IGNORECASE)
@@ -20,7 +20,9 @@ _FILL_VERB = re.compile(rf"(?:{_FILL})\b", re.IGNORECASE)
 
 def _swallowed(value: str, fill: bool) -> bool:
     """The slot captured a further command or fill assignment instead of just a value."""
-    if any(_VERB.match(value, found.end()) for found in _SPLIT.finditer(value)):
+    if any(_VERB.match(value, found.end()) or (
+        not _BARE_CONJUNCTION.fullmatch(found[0]) and _system_step(value[found.end():])
+    ) for found in _SPLIT.finditer(value)):
         return True
     return fill and any(_PAIR.fullmatch(piece) for piece in _PAIR_SPLIT.split(value)[2::2])
 

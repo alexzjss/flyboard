@@ -25,13 +25,22 @@ _NEXT = r"pr[oó]xim[oa]|seguinte|next"
 _PREVIOUS = r"anterior|previous|prev"
 _SYSTEM_VERBS = (r"ajuste|defina|coloque|silencie|re[aá]tive|play|pause|retome|mute|unmute|set|pule|volte|"
                  r"pesquise|procure|search|foque|focus|ligue|desligue|conecte|connect|turn")
-_VERBS = "|".join((_CLICK, _WRITE, _FILL, _OFF, _ON, _SELECT, _OPEN, _SCROLL, _KEY, _NEXT, _PREVIOUS, _SYSTEM_VERBS))
+_VERBS = "|".join((_CLICK, _WRITE, _FILL, _OFF, _ON, _SELECT, _OPEN, _SCROLL, _KEY, _NEXT, _PREVIOUS))
+_COMMAND_START = re.compile(rf"(?:{_VERBS})\b", re.IGNORECASE)
+_SEARCH = re.compile(r"(?:pesquise|procure|search)(?: por| for)?\s+(.+)", re.IGNORECASE)
 _ART = r"(?:(?:em|no|na|o|a|on|the)\s+)*"
 _RELATIVE = re.compile(rf"(?:(?:v[aá]|go)\s+(?:para|to)\s+{_ART})?(?P<t>{_NEXT}|{_PREVIOUS})", re.IGNORECASE)
 _FIELD = r"(?:(?:o|a|the)\s+)?(?:(?:campo|field|caixa)\s+)?"
-_SPLIT = re.compile(
-    rf"(\s*(?:;|,?\s+e\s+depois\s+|,?\s+depois\s+|,?\s+ent[ãa]o\s+|,?\s+and\s+then\s+|,?\s+then\s+"
-    rf"|,?\s+(?:e|and)\s+(?=(?:{_VERBS})\b))\s*)", re.IGNORECASE)
+
+
+def _command_split(verbs: str) -> re.Pattern:
+    return re.compile(
+        rf"(\s*(?:;|,?\s+e\s+depois\s+|,?\s+depois\s+|,?\s+ent[ãa]o\s+|,?\s+and\s+then\s+|,?\s+then\s+"
+        rf"|,?\s+(?:e|and)\s+(?=(?:{verbs})\b))\s*)", re.IGNORECASE)
+
+
+_SPLIT = _command_split(_VERBS)
+_SYSTEM_SPLIT = _command_split(f"{_VERBS}|{_SYSTEM_VERBS}")
 _BARE_CONJUNCTION = re.compile(r"\s*,?\s*(?:e|and)\s+", re.IGNORECASE)
 _EXPLICIT_CLICK = re.compile(rf"(?:{_CLICK})\s+(?:em|no|na|on)\s+", re.IGNORECASE)
 _PATTERNS = (
@@ -120,7 +129,7 @@ def _system_step(text: str) -> Step | None:
         if app := aliases.get(match[1].strip('"\'')):
             mode = "open_app" if folded.split()[0] in {"abra", "abrir", "open", "launch"} else "focus_app"
             return Step(mode, text=app, intent=quote(text))
-    if match := re.fullmatch(r"(?:pesquise|procure|search)(?: por| for)?\s+(.+)", text, re.IGNORECASE):
+    if match := _SEARCH.fullmatch(text):
         query = match[1].strip()
         if 0 < len(query) <= 160 and query.isprintable():
             return Step("search", text=quote(query), intent=quote(text))
@@ -275,7 +284,20 @@ class RuleLayer:
             literal = quote(env[hole.strip("{}")])
             return quote(restore(fragment)).replace(literal, hole, 1)
 
-        clauses = _SPLIT.split(text)
+        clauses = (_SYSTEM_SPLIT if self.system else _SPLIT).split(text)
+        if self.system:
+            parts, clauses = clauses, clauses[:1]
+            for separator, right in zip(parts[1::2], parts[2::2]):
+                left = clauses[-1]
+                if _BARE_CONJUNCTION.fullmatch(separator):
+                    system_right = _system_step(restore(right))
+                    literal_type = re.fullmatch(rf"(?:{_WRITE})\s+(.+)", left, re.IGNORECASE)
+                    if (_SEARCH.fullmatch(left)
+                            or (not _COMMAND_START.match(right) and not system_right)
+                            or (system_right and literal_type and not _QUOTED_SLOT.fullmatch(literal_type[1]))):
+                        clauses[-1] += separator + right
+                        continue
+                clauses.extend((separator, right))
         for index in range(0, len(clauses), 2):
             clause = clauses[index]
             if not clause:

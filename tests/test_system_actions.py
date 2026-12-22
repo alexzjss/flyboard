@@ -8,11 +8,13 @@ from flyboard.core.graph import Node, UIGraph
 from flyboard.core.io import ScriptedIO
 from flyboard.core.safety import CancelToken, Envelope, Risk
 from flyboard.core.system import SystemAction, SystemResult
-from flyboard.dsl import FlySyntaxError, loads_program
+from flyboard.dsl import FlySyntaxError, Skill, Step, loads_program, render
 from flyboard.kernel import Kernel
 from flyboard.platform import windows_system
 from flyboard.router.base import Request
 from flyboard.router.model import ModelLayer
+from flyboard.router.rules import RuleLayer
+from flyboard.skills.store import SkillStore
 
 
 class Desktop:
@@ -164,6 +166,34 @@ def test_open_uses_topmost_window_when_chrome_has_multiple_windows():
     desktop = SimpleNamespace(_win=win, cancel=CancelToken())
     assert windows_system.app_action(desktop, "chrome", True) is SystemResult.VERIFIED
     assert active == [3]
+
+
+@pytest.mark.parametrize("system", [False, True])
+def test_type_keeps_system_words_as_literal_text(system):
+    proposal = RuleLayer(system=system).propose(Request("digite play and pause"), UIGraph({}))
+    assert [step.op for step in proposal.program.steps] == ["type"]
+    assert proposal.env == {"v1": "play and pause"}
+
+
+@pytest.mark.parametrize("query", ["Play and Pause Music", "Design and Open Source"])
+def test_windows_search_keeps_command_words_in_query(query):
+    proposal = RuleLayer(system=True).propose(Request(f"pesquise {query}"), UIGraph({}))
+    step, = proposal.program.steps
+    assert step.op == "search" and render(step.text, proposal.env) == query
+
+
+def test_windows_search_can_be_followed_by_an_explicit_command():
+    proposal = RuleLayer(system=True).propose(
+        Request("pesquise Play and Pause Music e depois foque o Chrome"), UIGraph({}))
+    assert [step.op for step in proposal.program.steps] == ["search", "focus_app"]
+    assert proposal.program.steps[0].text == "Play and Pause Music"
+
+
+def test_typing_skill_does_not_swallow_an_explicit_system_command():
+    store = SkillStore()
+    store.add(Skill("write", params=("text",), triggers=("type {text}",), steps=(Step("type", text="{text}"),)))
+    assert store.match("type play and pause", UIGraph({}))[1] == {"text": "play and pause"}
+    assert store.match("type hello and then mute", UIGraph({})) is None
 
 
 @pytest.mark.parametrize(("command", "op", "value"), [
