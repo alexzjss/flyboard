@@ -28,7 +28,8 @@ SETTINGS_PAGES = {
     "airplane": ("network-airplanemode", ("Modo avião", "Airplane mode")),
     "sound": ("sound", ("Som", "Sound")),
     "display": ("display", ("Tela", "Ecrã", "Display")),
-    "bluetooth": ("bluetooth", ("Bluetooth e dispositivos", "Bluetooth & devices")),
+    "bluetooth": ("bluetooth", ("Bluetooth e dispositivos", "Bluetooth & devices",
+                               "Bluetooth e outros dispositivos", "Bluetooth & other devices")),
 }
 
 

@@ -74,17 +74,40 @@ def app_action(platform, app: str, launch: bool) -> SystemResult:
             return hwnd
         return None
 
+    def activate(hwnd):
+        foreground, _ = win.window()
+        if win.process_name(foreground) in _SEARCH_PROCESSES:
+            try:
+                platform.press("esc")
+            except ActionUnavailable:
+                return
+            _until(platform.cancel, lambda: win.window()[0] != foreground, seconds=0.5)
+        platform.cancel.check()
+        win.activate(hwnd)
+
     platform.cancel.check()
     if active():
         return SystemResult.VERIFIED
     candidates = win.app_windows(exe)
     if candidates:
-        win.activate(candidates[0])
+        activate(candidates[0])
     elif launch and (target := _launch_target(app)):
         try:
             os.startfile(target)
         except OSError:
             return SystemResult.UNAVAILABLE
+        attempted = False
+
+        def launched():
+            nonlocal attempted
+            if hwnd := active():
+                return hwnd
+            if not attempted and (windows := win.app_windows(exe)):
+                attempted = True
+                activate(windows[0])
+            return None
+
+        return SystemResult.VERIFIED if _until(platform.cancel, launched) else SystemResult.UNVERIFIED
     else:
         return SystemResult.UNAVAILABLE
     return SystemResult.VERIFIED if _until(platform.cancel, active) else SystemResult.UNVERIFIED
@@ -118,7 +141,7 @@ def search(platform, query: str) -> SystemResult:
 
 def _settings_window(platform) -> bool:
     hwnd, _ = platform._win.window()
-    return platform._win.process_name(hwnd) == "systemsettings.exe"
+    return platform._win.hosts_settings(hwnd)
 
 
 def _open_settings(page: str) -> bool:
@@ -130,6 +153,17 @@ def _open_settings(page: str) -> bool:
 
 
 def settings(platform, page: str) -> SystemResult:
+    def is_header(graph, node):
+        if node.role == "heading":
+            return True
+        if node.role != "text":
+            return False
+        if "header" in node.automation_id.casefold():
+            return True
+        ancestors = tuple(graph.ancestors(node))
+        return (not node.automation_id and len(ancestors) >= 2 and ancestors[0].role == "group"
+                and all(parent.role == "window" for parent in ancestors[1:]))
+
     def page_visible():
         if not _settings_window(platform):
             return False
@@ -137,8 +171,7 @@ def settings(platform, page: str) -> SystemResult:
         titles = {norm(name) for name in SETTINGS_PAGES[page][1]}
         return _settings_window(platform) and any(
             norm(node.name) in titles and "offscreen" not in node.states
-            and (node.role == "heading" or
-                 (node.role == "text" and "header" in node.automation_id.casefold()))
+            and is_header(graph, node)
             for node in graph
         )
 
@@ -314,7 +347,10 @@ def _audio_endpoint():
 
     comtypes.CoInitialize()
     try:
-        yield AudioUtilities.GetSpeakers().EndpointVolume
+        speakers = AudioUtilities.GetSpeakers()
+        if speakers is None:
+            raise OSError("No default audio playback endpoint")
+        yield speakers.EndpointVolume
     except comtypes.COMError as error:
         raise OSError("Core Audio unavailable") from error
     finally:

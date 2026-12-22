@@ -23,11 +23,13 @@ _SCROLL = r"role|rolar|rola|scroll"
 _KEY = r"aperte|pressione|tecle|use|press|hit"
 _NEXT = r"pr[oó]xim[oa]|seguinte|next"
 _PREVIOUS = r"anterior|previous|prev"
-_SYSTEM_VERBS = (r"ajuste|defina|coloque|silencie|re[aá]tive|play|pause|retome|mute|unmute|set|pule|volte|"
+_SYSTEM_VERBS = (r"ajuste|defina|coloque|abaixe|baixe|mudo|silencie|re[aá]tive|play|pause|retome|mute|unmute|set|pule|volte|"
+                 r"v[aá] para|switch to|"
                  r"pesquise|procure|search|foque|focus|ligue|desligue|conecte|connect|turn")
 _VERBS = "|".join((_CLICK, _WRITE, _FILL, _OFF, _ON, _SELECT, _OPEN, _SCROLL, _KEY, _NEXT, _PREVIOUS))
 _COMMAND_START = re.compile(rf"(?:{_VERBS})\b", re.IGNORECASE)
 _SEARCH = re.compile(r"(?:pesquise|procure|search)(?: por| for)?\s+(.+)", re.IGNORECASE)
+_START_SUFFIX = re.compile(r"\s+(?:no Iniciar|in (?:the )?Start(?: menu)?)[.!]?$", re.IGNORECASE)
 _ART = r"(?:(?:em|no|na|o|a|on|the)\s+)*"
 _RELATIVE = re.compile(rf"(?:(?:v[aá]|go)\s+(?:para|to)\s+{_ART})?(?P<t>{_NEXT}|{_PREVIOUS})", re.IGNORECASE)
 _FIELD = r"(?:(?:o|a|the)\s+)?(?:(?:campo|field|caixa)\s+)?"
@@ -130,16 +132,17 @@ def _system_step(text: str) -> Step | None:
             mode = "open_app" if folded.split()[0] in {"abra", "abrir", "open", "launch"} else "focus_app"
             return Step(mode, text=app, intent=quote(text))
     if match := _SEARCH.fullmatch(text):
-        query = match[1].strip()
+        query = _START_SUFFIX.sub("", match[1]).strip()
         if 0 < len(query) <= 160 and query.isprintable():
             return Step("search", text=quote(query), intent=quote(text))
     if match := re.fullmatch(
-            r"(?:(?:ajuste|defina|coloque|set) (?:o |the )?)?volume (?:para |em |to )?([0-9]{1,3})\s*%?", folded):
+            r"(?:(?:ajuste|defina|coloque|abaixe|baixe|set) (?:o |the )?)?"
+            r"volume (?:para |em |to )?([0-9]{1,3})\s*%?", folded):
         if int(match[1]) <= 100:
             return Step("volume", text=match[1], intent=quote(text))
         return None
     for pattern, op, value in (
-        (r"silencie(?: o (?:som|volume))?|mute(?: (?:the )?(?:sound|volume))?", "volume", "mute"),
+        (r"mudo|silencie(?: o (?:som|volume))?|mute(?: (?:the )?(?:sound|volume))?", "volume", "mute"),
         (r"reative (?:o )?(?:som|volume)|unmute(?: (?:the )?(?:sound|volume))?", "volume", "unmute"),
         (r"play\s*/\s*pause|(?:alternar|alterne|toggle) (?:a )?(?:reproducao|playback)", "media", "play_pause"),
         (r"(?:pause|pausar) (?:a |the )?(?:musica|reproducao|music|playback)", "media", "pause"),
@@ -298,6 +301,11 @@ class RuleLayer:
                         clauses[-1] += separator + right
                         continue
                 clauses.extend((separator, right))
+            system_clauses = [part for clause in clauses[::2] for part in re.split(r"\s*,\s*", clause)]
+            if len(system_clauses) > len(clauses[::2]) and all(
+                _system_step(restore(part)) for part in system_clauses
+            ):
+                clauses = _SPLIT.split(";".join(system_clauses))
         for index in range(0, len(clauses), 2):
             clause = clauses[index]
             if not clause:

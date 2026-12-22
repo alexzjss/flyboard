@@ -22,12 +22,18 @@ def system_desktop():
 
 def test_native_volume_reads_current_endpoint(system_desktop):
     pytest.importorskip("pycaw")
-    with windows_system._audio_endpoint() as endpoint:
-        original = endpoint.GetMasterVolumeLevelScalar()
-        try:
-            action = SystemAction.parse("volume", str(round(original * 100)))
-            assert system_desktop.system_action(action) is SystemResult.VERIFIED
-        finally:
+    try:
+        with windows_system._audio_endpoint() as endpoint:
+            original = endpoint.GetMasterVolumeLevelScalar()
+    except OSError:
+        assert system_desktop.system_action(SystemAction.parse("volume", "30")) is SystemResult.UNAVAILABLE
+        assert system_desktop.system_action(SystemAction.parse("volume", "mute")) is SystemResult.UNAVAILABLE
+        return
+    try:
+        action = SystemAction.parse("volume", str(round(original * 100)))
+        assert system_desktop.system_action(action) is SystemResult.VERIFIED
+    finally:
+        with windows_system._audio_endpoint() as endpoint:
             endpoint.SetMasterVolumeLevelScalar(original, None)
 
 

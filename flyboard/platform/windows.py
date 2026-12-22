@@ -172,6 +172,8 @@ class _Win32:
         self._bind(self.user, "ShowWindowAsync", wt.BOOL, wt.HWND, ct.c_int)
         self._bind(self.user, "SetForegroundWindow", wt.BOOL, wt.HWND)
         self._bind(self.user, "GetClassNameW", ct.c_int, wt.HWND, wt.LPWSTR, ct.c_int)
+        self._bind(self.user, "GetWindow", wt.HWND, wt.HWND, wt.UINT)
+        self._bind(self.user, "FindWindowExW", wt.HWND, wt.HWND, wt.HWND, wt.LPCWSTR, wt.LPCWSTR)
         self._enum_callback = ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
         self._bind(self.user, "EnumWindows", wt.BOOL, self._enum_callback, wt.LPARAM)
         self._bind(self.kernel, "OpenProcess", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
@@ -214,10 +216,28 @@ class _Win32:
             self.kernel.CloseHandle(handle)
         return ""
 
-    def is_app_window(self, hwnd: int) -> bool:
+    def window_class(self, hwnd: int) -> str:
         name = ct.create_unicode_buffer(128)
-        return bool(hwnd and self.user.IsWindowVisible(hwnd) and self.user.GetClassNameW(hwnd, name, len(name))
-                    and name.value not in {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"})
+        return name.value if hwnd and self.user.GetClassNameW(hwnd, name, len(name)) else ""
+
+    def is_app_window(self, hwnd: int) -> bool:
+        if not hwnd or not self.user.IsWindowVisible(hwnd):
+            return False
+        kind = self.window_class(hwnd)
+        if self.process_name(hwnd) == "explorer.exe":
+            return kind in {"CabinetWClass", "ExploreWClass"}
+        return bool(kind and not self.user.GetWindow(hwnd, 4))  # GW_OWNER
+
+    def hosts_settings(self, hwnd: int) -> bool:
+        if self.process_name(hwnd) == "systemsettings.exe":
+            return True
+        if self.window_class(hwnd) != "ApplicationFrameWindow" or self.process_name(hwnd) != "applicationframehost.exe":
+            return False
+        child = None
+        while child := self.user.FindWindowExW(hwnd, child, "Windows.UI.Core.CoreWindow", None):
+            if self.process_name(child) == "systemsettings.exe":
+                return True
+        return False
 
     def app_windows(self, executable: str) -> list[int]:
         """Return matching top-level windows in foreground-to-background order."""
@@ -225,7 +245,7 @@ class _Win32:
 
         @self._enum_callback
         def collect(hwnd, _):
-            if self.is_app_window(hwnd) and self.process_name(hwnd) == executable:
+            if self.process_name(hwnd) == executable and self.is_app_window(hwnd):
                 matches.append(hwnd)
             return True
 

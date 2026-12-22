@@ -32,13 +32,17 @@ class Desktop:
 
 @pytest.mark.parametrize(("command", "fly"), [
     ("ajuste o volume para 35%", 'volume "35"'),
+    ("abaixe o volume para 30%", 'volume "30"'),
+    ("baixe o volume para 30%", 'volume "30"'),
     ("set volume to 10", 'volume "10"'),
     ("silencie o som", 'volume "mute"'),
+    ("mudo", 'volume "mute"'),
     ("próxima faixa", 'media "next"'),
     ("play/pause", 'media "play_pause"'),
     ("abra o Spotify", 'open_app "spotify"'),
     ("foque o Explorador de Arquivos", 'focus_app "explorer"'),
     ("search for Calculadora", 'search "Calculadora"'),
+    ("pesquise calculadora no Iniciar", 'search "calculadora"'),
     ("abra as Configurações de Wi-Fi", 'settings "wifi"'),
     ("turn on Wi-Fi", 'wifi "on"'),
     ("pause a música", 'media "pause"'),
@@ -59,6 +63,14 @@ def test_l1_system_commands(command, fly):
 def test_invalid_system_steps_are_rejected(fly):
     with pytest.raises(FlySyntaxError):
         loads_program(fly)
+
+
+def test_system_demo_routes_all_four_steps():
+    desktop = Desktop()
+    outcome = Kernel(desktop, ScriptedIO()).command(
+        "abra o Spotify, baixe o volume para 30%, vá para o Explorador e pesquise Downloads",
+    )
+    assert outcome.ok and [action.value for action in desktop.actions] == ["spotify", 30, "explorer", "Downloads"]
 
 
 def test_model_cannot_emit_privileged_system_verbs():
@@ -123,6 +135,70 @@ def test_focus_checks_foreground_executable(monkeypatch):
     monkeypatch.setattr(desktop._win, "activate", lambda hwnd: None)
     monkeypatch.setattr(windows_system, "_until", lambda cancel, check: check())
     assert windows_system.app_action(desktop, "spotify", False) is SystemResult.UNVERIFIED
+
+
+def test_open_activates_new_window_when_shell_launches_in_background(monkeypatch):
+    class Win:
+        foreground = 1
+        launched = False
+
+        def window(self):
+            return self.foreground, None
+
+        def process_name(self, hwnd):
+            return {1: "notepad.exe", 2: "brave.exe"}[hwnd]
+
+        def is_app_window(self, hwnd):
+            return True
+
+        def app_windows(self, executable):
+            return [2] if self.launched else []
+
+        def activate(self, hwnd):
+            self.foreground = hwnd
+
+    win = Win()
+    desktop = SimpleNamespace(_win=win, cancel=CancelToken())
+    monkeypatch.setattr(windows_system, "_launch_target", lambda app: "brave.exe")
+    monkeypatch.setattr(windows_system.os, "startfile", lambda exe: setattr(win, "launched", True), raising=False)
+    assert windows_system.app_action(desktop, "brave", True) is SystemResult.VERIFIED
+
+
+def test_focus_dismisses_start_search_before_switching_apps():
+    foreground = [1]
+    win = SimpleNamespace(
+        window=lambda: (foreground[0], None),
+        process_name=lambda hwnd: {1: "searchapp.exe", 2: "spotify.exe", 3: "explorer.exe"}[hwnd],
+        is_app_window=lambda hwnd: True,
+        app_windows=lambda exe: [2],
+    )
+
+    def dismiss(keys):
+        assert keys == "esc"
+        foreground[0] = 3
+
+    def activate(hwnd):
+        assert foreground[0] == 3
+        foreground[0] = hwnd
+
+    win.activate = activate
+    desktop = SimpleNamespace(_win=win, cancel=CancelToken(), press=dismiss)
+    assert windows_system.app_action(desktop, "spotify", False) is SystemResult.VERIFIED
+
+
+@pytest.mark.parametrize(("readback", "expected"), [
+    (True, SystemResult.VERIFIED), (False, SystemResult.UNVERIFIED),
+])
+def test_core_audio_verifies_mute_read_back(monkeypatch, readback, expected):
+    @contextmanager
+    def audio():
+        def mute(target, event):
+            assert target is True
+
+        yield SimpleNamespace(SetMute=mute, GetMute=lambda: readback)
+
+    monkeypatch.setattr(windows_system, "_audio_endpoint", audio)
+    assert windows_system.volume("mute") is expected
 
 
 def test_start_search_never_runs_a_result():
@@ -223,6 +299,12 @@ def test_settings_does_not_verify_on_sidebar_text(monkeypatch):
     monkeypatch.setattr(windows_system, "_until", lambda cancel, check: check())
     assert windows_system.settings(desktop, "sound") is SystemResult.UNVERIFIED
     node = Node("header", "text", name="Sound", automation_id="PageHeader")
+    assert windows_system.settings(desktop, "sound") is SystemResult.VERIFIED
+
+    root = Node("window", "window", name="Settings")
+    panel = Node("group", "group", parent=root.id)
+    title = Node("title", "text", name="Sound", parent=panel.id)
+    desktop.snapshot = lambda: UIGraph({n.id: n for n in (root, panel, title)})
     assert windows_system.settings(desktop, "sound") is SystemResult.VERIFIED
 
 
