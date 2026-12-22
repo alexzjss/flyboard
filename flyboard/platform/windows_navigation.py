@@ -31,10 +31,10 @@ def _focused_tabs(graph, tabs):
     if not focus or len({tab.parent for tab in tabs}) < 2:
         return tabs
     ancestors = [focus, *graph.ancestors(focus)]
+    if tab := next((node for node in ancestors if node in tabs), None):
+        return [node for node in tabs if node.parent == tab.parent]
 
     def distance(tab):
-        if tab in ancestors:
-            return 0
         return min((i + j + 1 for i, node in enumerate(ancestors)
                     for j, parent in enumerate(graph.ancestors(tab)) if node.id == parent.id), default=999)
 
@@ -46,6 +46,9 @@ def prepare_close_window(platform, query):
     win = platform._win
     windows = win.named_windows()
     exact = [(hwnd, title) for hwnd, title in windows if norm(query) == norm(title)]
+    if not exact:
+        query = query.rstrip(" .!?…\t\r\n")
+        exact = [(hwnd, title) for hwnd, title in windows if norm(query) == norm(title)]
     if len(exact) != 1:
         suggestions = [title for _, title in windows if similarity(query, title) >= .68]
         if suggestions:
@@ -128,8 +131,9 @@ def navigate(platform, action: SystemAction) -> SystemResult:
     tabs = _tabs(graph)
     if not tabs and not any(node.role == "tab" for node in graph):
         return _browser_cycle(platform, action, hwnd)
-    tabs = _focused_tabs(graph, tabs)
+    focused_tabs = _focused_tabs(graph, tabs)
     if action.op is SystemOp.CYCLE_TAB:
+        tabs = focused_tabs
         selected = [node for node in tabs if "selected" in node.states]
         if len(selected) != 1:
             return SystemResult.UNAVAILABLE
@@ -139,7 +143,9 @@ def navigate(platform, action: SystemAction) -> SystemResult:
         offset = 1 if action.value == "next" else -1
         target = group[(group.index(selected[0]) + offset) % len(group)]
     else:
-        target = graph.get(_match(str(action.value), ((node.id, node.name) for node in tabs)))
+        query = str(action.value)
+        exact = [node for node in tabs if norm(query) == norm(node.name)]
+        target = graph.get(_match(query, ((node.id, node.name) for node in (exact or focused_tabs))))
         if target is None:
             return SystemResult.UNAVAILABLE
 

@@ -113,6 +113,33 @@ def test_console_stop_cancels_and_mutes_continuous_voice(monkeypatch):
         app.close()
 
 
+def test_mute_toggle_does_not_cancel_pending_push_to_talk():
+    backend = SyntheticHotkeyBackend()
+    from threading import Event
+
+    entered, release = Event(), Event()
+
+    def handle(_):
+        entered.set()
+        release.wait(3)
+
+    product = SimpleNamespace(kernel=SimpleNamespace(handle=handle), stt=None, close=lambda: None)
+    app = FlyboardApp(lambda *_: product, gui=False, hotkey_backend=backend)
+    app.start()
+    try:
+        future = app.submit(Utterance("explicit", COMMAND))
+        assert entered.wait(3)
+        backend.emit(config.MUTE_LISTENING)
+        assert app._muted and not app.cancel.cancelled
+        backend.emit(config.MUTE_LISTENING)
+        assert not app._muted and not app.cancel.cancelled
+        release.set()
+        future.result(timeout=3)
+    finally:
+        release.set()
+        app.close()
+
+
 @pytest.mark.parametrize("approved", [True, False])
 def test_app_composition_shows_draft_and_only_types_after_approval(approved):
     class Writer:
