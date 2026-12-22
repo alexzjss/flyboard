@@ -8,7 +8,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from flyboard.core.graph import UIGraph
-from flyboard.dsl import Skill, dumps, errors, loads
+from flyboard.core.safety import is_close_shortcut
+from flyboard.dsl import Skill, Step, dumps, errors, loads
 from flyboard.dsl.ast import _HOLE
 from flyboard.router.base import Proposal, Request
 from flyboard.router.rules import _COMMAND_START, _FILL, _PAIR, _PAIR_SPLIT, _POSSIBLE_SPLIT, _QUOTED, _system_step
@@ -71,6 +72,17 @@ _COURTESY_PREFIX = re.compile(r"^(?:por favor|please)[,\s]+", re.I)
 _COURTESY_SUFFIX = re.compile(r"[,\s]+(?:por favor|please)$", re.I)
 
 
+def _with_close_confirmations(skill: Skill) -> Skill:
+    steps = []
+    for step in skill.steps:
+        if step.op == "key" and is_close_shortcut(step.text or "") and (
+            not steps or steps[-1].op != "confirm"
+        ):
+            steps.append(Step("confirm", text=f"Confirmar atalho “{step.text}”?"))
+        steps.append(step)
+    return replace(skill, steps=tuple(steps))
+
+
 class SkillStore:
     """In memory when `path` is None. A skill is quarantined after `max_streak` straight failures."""
 
@@ -87,6 +99,7 @@ class SkillStore:
                 self.stats = json.loads((self.path / "stats.json").read_text(encoding="utf-8"))
             for file in sorted(self.path.glob("*.fly")):
                 for skill in loads(file.read_text(encoding="utf-8")):
+                    skill = _with_close_confirmations(skill)
                     if errors(skill):
                         continue  # hand-edited or shared file that fails the static checks
                     self._index(replace(skill, version=self.stats.get(skill.name, {}).get("version", 1)))

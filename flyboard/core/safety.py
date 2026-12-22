@@ -33,10 +33,19 @@ COMMIT_STEMS = re.compile(
     r"|(?:restore|restaurar)\s+(?:backup|data|dados|system|sistema|defaults|padrao)\b)",
     re.IGNORECASE)
 NAVIGATE_ROLES = frozenset({"tab", "menu", "menuitem", "link", "heading", "listitem", "combobox"})
+_CLOSE_SHORTCUTS = {
+    (frozenset({"alt"}), "f4"), (frozenset({"ctrl"}), "f4"), (frozenset({"ctrl"}), "q"),
+    (frozenset({"ctrl"}), "w"), (frozenset({"ctrl", "shift"}), "w"),
+}
 
 
 def _fold(text: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
+
+
+def is_close_shortcut(label: str) -> bool:
+    *modifiers, key = (part.strip() for part in label.casefold().split("+"))
+    return (frozenset("ctrl" if part == "control" else part for part in modifiers), key) in _CLOSE_SHORTCUTS
 
 
 def classify(op: str, label: str = "", role: str = "", graph: UIGraph | None = None) -> Risk:
@@ -55,6 +64,8 @@ def classify(op: str, label: str = "", role: str = "", graph: UIGraph | None = N
     if op in {"set", "type", "toggle", "volume", "media", "wifi"}:
         return Risk.EDIT
     if op == "key":
+        if is_close_shortcut(label):
+            return Risk.COMMIT
         focused = graph.focused if graph else None
         if (focused is not None and (focused.role == "button" or "invoke" in focused.actions)
                 and (label == " " or label.rsplit("+", 1)[-1].strip().lower() == "space")

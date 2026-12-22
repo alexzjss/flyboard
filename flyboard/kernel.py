@@ -11,7 +11,7 @@ from flyboard.core.io import UserIO
 from flyboard.core.safety import CancelToken, Envelope, Risk, classify_target
 from flyboard.core.system import SYSTEM_OPS
 from flyboard.dsl import Program, Selector, Step, substitute
-from flyboard.executor import REPAIRABLE, UNVERIFIED, Grounder, Interpreter, RunResult, StepTrace
+from flyboard.executor import DECLINED, REPAIRABLE, UNVERIFIED, Grounder, Interpreter, RunResult, StepTrace
 from flyboard.verifier import resolve
 from flyboard.journal import Journal
 from flyboard.platform.base import Platform
@@ -193,7 +193,9 @@ class Kernel:
             # A step that failed its post-condition has already acted: never run it a second time.
             acted = run.traces[-1].method not in ("", "none")
             if proposal.skill:
-                if run.reason in REPAIRABLE and not acted and not continuous and self._repair(proposal, run, outcome):
+                if run.reason in REPAIRABLE and not acted and self._repair(proposal, run, outcome):
+                    break
+                if outcome.reason == DECLINED:
                     break
                 self.store.record(proposal.skill, ok=False)
             # Another layer may retry from scratch only while nothing has been changed yet.
@@ -285,14 +287,14 @@ class Kernel:
             return False
         # Express the fix in the skill's own parameters: same value -> same parameter, else literal.
         by_value = {value: "{" + name + "}" for name, value in proposal.env.items()}
-        mapping = {hole: by_value.get(value, value.replace("{", "{{").replace("}", "}}"))
-                   for hole, value in fix.env.items()}
-        confirmed = {t.index: t.confirmed for t in patched.traces if t.confirmed}
-        steps = learned_steps(fix.program, mapping, fix.env, graph, patched.observations, confirmed)
-        new = patch(skill, index, steps) if steps else None
-        if new:
-            self.store.add(new)
-            outcome.repaired = True
+        if len(by_value) == len(proposal.env):
+            mapping = {hole: by_value.get(value, value.replace("{", "{{").replace("}", "}}"))
+                       for hole, value in fix.env.items()}
+            confirmed = {t.index: t.confirmed for t in patched.traces if t.confirmed}
+            steps = learned_steps(fix.program, mapping, fix.env, graph, patched.observations, confirmed)
+            if steps and (new := patch(skill, index, steps)):
+                self.store.add(new)
+                outcome.repaired = True
         self.store.record(skill, ok=True)
         outcome.skill, outcome.layer = skill.name, f"L0+{fix.layer}"
         return True
