@@ -222,13 +222,16 @@ class _Win32:
         name = ct.create_unicode_buffer(128)
         return name.value if hwnd and self.user.GetClassNameW(hwnd, name, len(name)) else ""
 
+    def root_owner(self, hwnd: int) -> int:
+        return self.user.GetAncestor(hwnd, 3) if hwnd else None  # GA_ROOTOWNER
+
     def is_app_window(self, hwnd: int, executable: str = "") -> bool:
         if not hwnd or not self.user.IsWindowVisible(hwnd):
             return False
         if self.user.GetWindow(hwnd, 4):  # GW_OWNER
             if not executable or not self.user.IsWindowEnabled(hwnd):
                 return False
-            hwnd = self.user.GetAncestor(hwnd, 3)  # GA_ROOTOWNER
+            hwnd = self.root_owner(hwnd)
             if not hwnd:
                 return False
         process = self.process_name(hwnd)

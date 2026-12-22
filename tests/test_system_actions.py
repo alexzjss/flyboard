@@ -245,17 +245,24 @@ def test_start_search_never_runs_a_result():
     assert desktop.value == "Calculadora"
 
 
-@pytest.mark.parametrize("readback", ["Downloads", "wrong"])
-def test_explorer_search_only_submits_verified_search_box(monkeypatch, readback):
+@pytest.mark.parametrize(("readback", "focus_hwnd", "expected_keys"), [
+    ("Downloads", 1, ["ctrl+a", "enter"]),
+    ("Downloads", 2, ["ctrl+a", "enter"]),
+    ("Downloads", 3, []),
+    ("wrong", 1, ["ctrl+a"]),
+])
+def test_explorer_search_only_submits_verified_search_box(monkeypatch, readback, focus_hwnd, expected_keys):
     keys = []
+    foreground = 1
     box = Node("search", "textbox", value="", automation_id="SearchEditBox", actions=frozenset({"focus"}),
                states=frozenset({"editable"}))
     other = Node("address", "textbox", states=frozenset({"editable", "focused"}))
     graph = UIGraph({box.id: box, other.id: other})
 
     def focus(node):
-        nonlocal graph
+        nonlocal foreground, graph
         assert node == box
+        foreground = focus_hwnd
         graph = UIGraph({box.id: Node(box.id, box.role, value="", automation_id=box.automation_id,
                                      states=frozenset({"editable", "focused"}))})
 
@@ -265,16 +272,14 @@ def test_explorer_search_only_submits_verified_search_box(monkeypatch, readback)
         graph = UIGraph({box.id: Node(box.id, box.role, value=readback, automation_id=box.automation_id,
                                      states=frozenset({"editable", "focused"}))})
 
-    win = SimpleNamespace(window=lambda: (1, None), process_name=lambda hwnd: "explorer.exe",
-                          is_app_window=lambda hwnd: True)
+    win = SimpleNamespace(window=lambda: (foreground, None), root_owner=lambda hwnd: {1: 1, 2: 1, 3: 3}[hwnd],
+                          is_app_window=lambda hwnd, exe: hwnd == 1 and exe == "explorer.exe")
     desktop = SimpleNamespace(_win=win, cancel=CancelToken(), snapshot=lambda: graph,
                               focus=focus, press=keys.append, insert_text=insert)
     monkeypatch.setattr(windows_system, "_until", lambda cancel, check: check())
     result = windows_system.search_explorer(desktop, "Downloads")
-    if readback == "Downloads":
-        assert result is SystemResult.VERIFIED and keys == ["ctrl+a", "enter"]
-    else:
-        assert result is SystemResult.UNVERIFIED and keys == ["ctrl+a"]
+    expected = SystemResult.VERIFIED if "enter" in expected_keys else SystemResult.UNVERIFIED
+    assert result is expected and keys == expected_keys
 
 
 def test_open_uses_topmost_window_when_chrome_has_multiple_windows():

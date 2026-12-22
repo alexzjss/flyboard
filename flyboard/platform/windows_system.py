@@ -141,17 +141,18 @@ def search(platform, query: str) -> SystemResult:
 
 def search_explorer(platform, query: str) -> SystemResult:
     win = platform._win
-    hwnd, _ = win.window()
-    if win.process_name(hwnd) != APPS["explorer"] or not win.is_app_window(hwnd):
+    hwnd = win.root_owner(win.window()[0])
+    if not win.is_app_window(hwnd, APPS["explorer"]):
         return SystemResult.UNAVAILABLE
 
     def searchbox(*, focused=False):
-        if win.window()[0] != hwnd:
+        foreground = win.window()[0]
+        if win.root_owner(foreground) != hwnd:
             return None
         graph = platform.snapshot()
         boxes = [node for node in graph if node.automation_id == "SearchEditBox" and node.role == "textbox"
                  and "editable" in node.states and not {"password", "disabled", "offscreen"} & node.states]
-        if len(boxes) == 1 and (not focused or graph.focused == boxes[0]) and win.window()[0] == hwnd:
+        if len(boxes) == 1 and (not focused or graph.focused == boxes[0]) and win.window()[0] == foreground:
             return boxes[0]
         return None
 
