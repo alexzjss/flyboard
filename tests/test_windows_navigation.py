@@ -93,7 +93,7 @@ def test_window_close_requires_confirmation_and_verifies_disappearance(desktop):
     kernel = Kernel(desktop, io)
     assert kernel.command("feche a janela Relatório 2025").reason == "unavailable"
     assert not io.prompts
-    assert kernel.command("feche a janela Relatório - Bloco de notas").reason == "declined"
+    assert kernel.command("feche a janela Relatório - Bloco de notas!").reason == "declined"
     assert io.prompts == ["Confirmar: fechar a janela “Relatório - Bloco de notas”?"]
     win.request_close.assert_not_called()
     assert kernel.command("close window Relatório - Bloco de notas").reason == "unverified"

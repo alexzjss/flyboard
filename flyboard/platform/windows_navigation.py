@@ -46,6 +46,9 @@ def prepare_close_window(platform, query):
     win = platform._win
     windows = win.named_windows()
     exact = [(hwnd, title) for hwnd, title in windows if norm(query) == norm(title)]
+    if not exact:
+        query = query.rstrip(" .!?…\t\r\n")
+        exact = [(hwnd, title) for hwnd, title in windows if norm(query) == norm(title)]
     if len(exact) != 1:
         suggestions = [title for _, title in windows if similarity(query, title) >= .68]
         if suggestions:
