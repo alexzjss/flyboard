@@ -6,7 +6,7 @@ from time import perf_counter
 
 
 class MicrophoneSpeech:
-    def __init__(self, stt) -> None:
+    def __init__(self, stt, *, notify=None) -> None:
         import sounddevice
 
         from flyboard.speech.capture import LocalSpeech, Press, Release
@@ -20,6 +20,7 @@ class MicrophoneSpeech:
         self._input_stream = sounddevice.RawInputStream
         self._sample_rate, self._blocksize = SAMPLE_RATE, FRAME_BYTES // 2
         self._speech = LocalSpeech(stt, events=self._capture())
+        self._speech.on_error = notify
 
     def _capture(self):
         with self._input_stream(samplerate=self._sample_rate, blocksize=self._blocksize,

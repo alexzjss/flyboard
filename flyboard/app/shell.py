@@ -147,7 +147,7 @@ class FlyboardApp:
             product = self._ready.result()
             if self.speech is None and product.stt is not None:
                 try:
-                    self.speech = self._microphone = MicrophoneSpeech(product.stt)
+                    self.speech = self._microphone = MicrophoneSpeech(product.stt, notify=self.overlay.notify)
                 except (ImportError, OSError, RuntimeError) as error:
                     self.overlay.notify(f"Microfone indisponível: {error}")
             self._view = TkOverlayView.create(self.overlay, self.gui)

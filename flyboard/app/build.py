@@ -88,13 +88,14 @@ def _models(port: int, calibration: Path | str | None, visual: bool, *,
     return parts
 
 
-def _stt(model: str | Path | None, device: str):
+def _stt(model: str | Path | None, device: str, notify: Callable[[str], None]):
     if not model or not Path(model).is_dir():
         return None
     try:
         from flyboard.speech.engines import FasterWhisper
-        return FasterWhisper(model, device=device)
-    except (ImportError, RuntimeError, ValueError):
+        return FasterWhisper(model, device=device, on_cuda_fallback=notify)
+    except (ImportError, OSError, RuntimeError, ValueError) as error:
+        notify(f"Reconhecimento de voz indisponível: {error}")
         return None
 
 
@@ -118,7 +119,7 @@ def build(io: UserIO, *, platform: str = "auto", platform_options: dict | None =
         for name, part in (doubles(desktop) if doubles else {}).items():
             if name not in parts:
                 parts[name], origin[name] = part, DOUBLE
-        stt = _stt(stt_model, stt_device)
+        stt = _stt(stt_model, stt_device, io.notify)
         origin["stt"] = REAL if stt else ABSENT
         store = SkillStore(skills)
         layers: list = [SkillLayer(store)] + ([RuleLayer(system=hasattr(desktop, "system_action"))] if rules else [])

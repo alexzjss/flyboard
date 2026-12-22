@@ -36,7 +36,7 @@ import threading
 import time
 from concurrent.futures import Future
 from ctypes import wintypes as wt
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from queue import Queue
 from types import MappingProxyType
@@ -653,7 +653,16 @@ class _Tree:
             element = entry.element.BuildUpdatedCache(self.element_cache)
             self.entries[node_id] = _Entry(self._node(element, node_id, entry.node.parent), element, entry.children)
 
-    def _publish(self) -> UIGraph:
+    def _focus_id(self) -> str:
+        try:
+            element = self.api.GetFocusedElementBuildCache(self.event_cache)
+            return _runtime_id(element) if element else ""
+        except self.com_error as exc:
+            if exc.args[:1] == (_EVENT_E_ALL_SUBSCRIBERS_FAILED,):
+                raise
+            return ""
+
+    def _publish(self, focus_id: str) -> UIGraph:
         ordered = {}
 
         def visit(node_id):
@@ -664,8 +673,13 @@ class _Tree:
 
         if self.root:
             visit(self.root)
+        if focus_id in ordered:
+            for node_id, node in ordered.items():
+                states = node.states | {"focused"} if node_id == focus_id else node.states - {"focused"}
+                if states != node.states:
+                    ordered[node_id] = replace(node, states=states)
         left, top, right, bottom = self.bounds
-        self.graph = UIGraph(MappingProxyType(ordered), (right - left, bottom - top), self.graph.epoch + 1)
+        self.graph = UIGraph(MappingProxyType(ordered), (right - left, bottom - top), self.graph.epoch + 1, focus_id)
         self.focused = self.graph.focused
         return self.graph
 
@@ -683,7 +697,7 @@ class _Tree:
         dirty, focus = self.events.take()
         if hwnd != self.hwnd or bounds != self.bounds or (hwnd and not self.root):
             self._rebuild(hwnd, bounds)
-            return self._publish()
+            return self._publish(self._focus_id() if hwnd else "")
         now = time.perf_counter()
         for doc_id, deadline in tuple(self.invoke_rechecks.items()):
             if now >= deadline or doc_id not in self.entries:
@@ -692,15 +706,12 @@ class _Tree:
                     dirty[doc_id] = True
         if not self.root or not (dirty or focus):
             return self.graph
+        focus_id = self.graph.focus_id
         if focus:
             if self.focused:
                 dirty.setdefault(self.focused.id, False)
-            try:
-                focused = _runtime_id(self.api.GetFocusedElementBuildCache(self.event_cache))
-                dirty.setdefault(focused, not focused)
-            except self.com_error as exc:
-                if exc.args[:1] == (_EVENT_E_ALL_SUBSCRIBERS_FAILED,):
-                    raise
+            focus_id = self._focus_id()
+            dirty.setdefault(focus_id, not focus_id or focus_id not in self.entries)
         rebuild = False
         for node_id, subtree in dirty.items():
             if node_id not in self.entries:
@@ -728,7 +739,7 @@ class _Tree:
                         rebuild = True
         if rebuild:
             self._rebuild(hwnd, bounds)
-        return self._publish()
+        return self._publish(focus_id)
 
     def act(self, action: str, node: Node, text: str | None = None) -> bool | None:
         if self.win.window()[0] != self.hwnd or node.id not in self.entries:
