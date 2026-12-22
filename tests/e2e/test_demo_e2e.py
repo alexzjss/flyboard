@@ -17,17 +17,21 @@ from flyboard.journal import Journal
 from scripts import run_demo
 
 
-def test_d1_to_d4_browser_and_journal(tmp_path):
+def test_d1_to_d4_browser_and_journal(tmp_path, capsys):
     path = tmp_path / "journal.jsonl"
     approved = []
     with browser_desktop() as platform:
-        outcomes = run_scenarios(platform, Journal(path), confirm=lambda prompt: approved.append(prompt) or True)
+        outcomes = run_scenarios(platform, Journal(path), on_scenario=run_demo._show,
+                                 confirm=lambda prompt: approved.append(prompt) or True)
     assert list(outcomes) == ["D1", "D2", "D3", "D4"]
     assert [outcome.layer for outcome in outcomes.values()] == ["direct", "L2", "L0", "L2v"]
     assert outcomes["D2"].compiled and outcomes["D2"].skill == outcomes["D3"].skill
     assert not outcomes["D1"].attempts and not any(a.layer == "L2" for a in outcomes["D3"].attempts)
     assert outcomes["D4"].traces[0].method == "pixel" and not outcomes["D4"].traces[0].verified
     assert not outcomes["D4"].ok and outcomes["D4"].reason == "unverified"
+    output = capsys.readouterr().out.splitlines()
+    assert " | verificado (input)" in next(line for line in output if line.startswith("D1 |"))
+    assert next(line for line in output if line.startswith("D4 |")).endswith(" | não verificado")
     assert len(approved) == 2 and all("Enviar" in prompt for prompt in approved)
     assert all(row["count"] == 1 and row["ok_rate"] == (layer != "L2v")
                for layer, row in aggregate_journal(path).items())

@@ -18,7 +18,8 @@ from flyboard.kernel import Outcome
 
 def _show(name: str, outcome: Outcome, pause: bool = False) -> None:
     methods = ", ".join(t.method for t in outcome.traces if t.verified)
-    print(f"{name} | {outcome.layer} | {outcome.ms:.1f} ms | verificado ({methods})", flush=True)
+    status = f"verificado ({methods})" if outcome.ok and methods else "não verificado"
+    print(f"{name} | {outcome.layer} | {outcome.ms:.1f} ms | {status}", flush=True)
     if pause:
         time.sleep(1)
 
