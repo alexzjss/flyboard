@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -60,8 +61,9 @@ def server(binary, libraries, model, log):
     env = os.environ.copy()
     env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, (str(libraries), env.get("LD_LIBRARY_PATH"))))
     with log.open("w", encoding="utf-8") as stream:
-        process = subprocess.Popen([str(binary), "-m", str(model), "--alias", "holo", "--jinja", "-ngl", "99",
-                                    "-c", "4096", "-np", "1", "--host", "127.0.0.1", "--port", "8091"],
+        process = subprocess.Popen([str(binary), "-m", str(model), "--alias", "holo", "--jinja",
+                                    "--device", "CUDA0", "-ngl", "99", "-lv", "4", "-c", "4096", "-np", "1",
+                                    "--host", "127.0.0.1", "--port", "8091"],
                                    stdout=stream, stderr=subprocess.STDOUT, env=env)
         try:
             for _ in range(120):
@@ -76,7 +78,7 @@ def server(binary, libraries, model, log):
                 time.sleep(1)
             else:
                 raise RuntimeError(f"llama-server did not become ready; see {log}")
-            if "CUDA0" not in log.read_text(encoding="utf-8"):
+            if not re.search(r"\boffloaded [1-9]\d*/\d+ layers to GPU\b", log.read_text(encoding="utf-8")):
                 raise RuntimeError(f"no CUDA offload reported; see {log}")
             yield
         finally:

@@ -2,6 +2,7 @@ import json
 from collections import defaultdict
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import MagicMock
 from zipfile import ZipFile
 
 import pytest
@@ -159,3 +160,28 @@ def test_resume_preserves_adapter_and_regenerates_frozen_eval_inputs(tmp_path, m
     for split in ("val", "test"):
         rows = [json.loads(line) for line in (data / f"{split}.jsonl").read_text(encoding="utf-8").splitlines()]
         assert rows == list(generate(split, DEFAULT_COUNTS[split]))
+
+
+@pytest.mark.parametrize("offloaded", [0, 25])
+def test_server_requires_actual_cuda_offload(tmp_path, monkeypatch, offloaded):
+    proc, health = MagicMock(), MagicMock()
+    proc.poll.return_value = None
+    health.__enter__.return_value.status = 200
+    monkeypatch.setattr(fly_l11_kaggle.urllib.request, "urlopen", lambda *a, **kw: health)
+
+    def launch(args, *, stdout, **kwargs):
+        assert args[args.index("--device") + 1] == "CUDA0"
+        assert args[args.index("-lv") + 1] == "4"
+        stdout.write(f"load_tensors: offloaded {offloaded}/25 layers to GPU\n")
+        stdout.flush()
+        return proc
+
+    monkeypatch.setattr(fly_l11_kaggle.subprocess, "Popen", launch)
+    server = fly_l11_kaggle.server("llama-server", tmp_path, "model.gguf", tmp_path / "server.log")
+    if offloaded:
+        with server:
+            proc.terminate.assert_not_called()
+    else:
+        with pytest.raises(RuntimeError, match="no CUDA offload"), server:
+            pass
+    proc.terminate.assert_called_once()
