@@ -283,15 +283,28 @@ class Interpreter:
         if trace.risk > envelope.ceiling:
             trace.reason = DENIED
             return graph
-        if not granted and (trace.risk == Risk.COMMIT or trace.risk > envelope.max_risk):
-            prompt = self._prompt(step, None, env)
+        close = None
+        prompt = self._prompt(step, None, env)
+        prepare = getattr(self.platform, "prepare_close_window", None)
+        if step.op == "close_window" and prepare:
+            try:
+                prepared = prepare(str(action.value))
+            except SystemAmbiguous as error:
+                self.io.notify(f"Qual você quis dizer? {', '.join(error.choices)}.")
+                prepared = None
+            if prepared is None:
+                trace.reason = UNAVAILABLE
+                return graph
+            title, close = prepared
+            prompt = f"Confirmar: fechar a janela “{title}”?"
+        if close or (not granted and (trace.risk == Risk.COMMIT or trace.risk > envelope.max_risk)):
             if not self._confirm(prompt):
                 trace.reason = DECLINED
                 return graph
             trace.confirmed = prompt
         self.cancel.check()
         try:
-            result = dispatch(action)
+            result = close() if close else dispatch(action)
         except SystemAmbiguous as error:
             self.io.notify(f"Qual você quis dizer? {', '.join(error.choices)}.")
             trace.reason = UNAVAILABLE

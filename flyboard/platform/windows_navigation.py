@@ -26,21 +26,39 @@ def _tabs(graph):
     return [node for node in graph if node.role == "tab" and not {"disabled", "offscreen"} & node.states]
 
 
+def prepare_close_window(platform, query):
+    win = platform._win
+    windows = win.named_windows()
+    exact = [(hwnd, title) for hwnd, title in windows if norm(query) == norm(title)]
+    if len(exact) != 1:
+        suggestions = [title for _, title in windows if similarity(query, title) >= .68]
+        if suggestions:
+            raise SystemAmbiguous(tuple(suggestions[:5]))
+        return None
+    hwnd, title = exact[0]
+
+    def close():
+        platform.cancel.check()
+        if (hwnd, title) not in win.named_windows() or not win.request_close(hwnd):
+            return SystemResult.UNAVAILABLE
+        return (SystemResult.VERIFIED if _until(platform.cancel, lambda: not win.user.IsWindow(hwnd))
+                else SystemResult.UNVERIFIED)
+
+    return title, close
+
+
 def _window(platform, action):
     win, query = platform._win, str(action.value)
+    if action.op is SystemOp.CLOSE_WINDOW:
+        prepared = prepare_close_window(platform, query)
+        return prepared[1]() if prepared else SystemResult.UNAVAILABLE
     target = _match(query, win.named_windows())
     if target is None:
         return SystemResult.UNAVAILABLE
     platform.cancel.check()
-    if action.op is SystemOp.CLOSE_WINDOW:
-        if not win.request_close(target):
-            return SystemResult.UNAVAILABLE
-        return (SystemResult.VERIFIED if _until(platform.cancel, lambda: not win.user.IsWindow(target))
-                else SystemResult.UNVERIFIED)
-    else:
-        win.activate(target)
-        return (SystemResult.VERIFIED if _until(platform.cancel, lambda: win.window()[0] == target)
-                else SystemResult.UNVERIFIED)
+    win.activate(target)
+    return (SystemResult.VERIFIED if _until(platform.cancel, lambda: win.window()[0] == target)
+            else SystemResult.UNVERIFIED)
 
 
 def _browser_cycle(platform, action, hwnd):

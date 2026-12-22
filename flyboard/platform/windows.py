@@ -979,6 +979,11 @@ class UIAPlatform:
     def invoke(self, node: Node) -> None:
         self._call("act", "invoke", node)
 
+    def prepare_close_window(self, title: str):
+        from flyboard.platform.windows_navigation import prepare_close_window
+
+        return prepare_close_window(self, title)
+
     def system_action(self, action: SystemAction) -> SystemResult:
         if action.op in {SystemOp.SWITCH_TAB, SystemOp.CLOSE_TAB, SystemOp.CYCLE_TAB,
                          SystemOp.SWITCH_WINDOW, SystemOp.CLOSE_WINDOW}:

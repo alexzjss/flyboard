@@ -66,13 +66,17 @@ def test_window_close_requires_confirmation_and_verifies_disappearance(desktop):
     win.named_windows = lambda: [(2, "Relatório - Bloco de notas")]
     win.request_close = Mock(return_value=True)
     win.user = SimpleNamespace(IsWindow=lambda _: True)
+    desktop.prepare_close_window = lambda query: nav.prepare_close_window(desktop, query)
     io = ScriptedIO([False, True, True])
     kernel = Kernel(desktop, io)
-    assert kernel.command("feche a janela Relatório").reason == "declined"
+    assert kernel.command("feche a janela Relatório 2025").reason == "unavailable"
+    assert not io.prompts
+    assert kernel.command("feche a janela Relatório - Bloco de notas").reason == "declined"
+    assert io.prompts == ["Confirmar: fechar a janela “Relatório - Bloco de notas”?"]
     win.request_close.assert_not_called()
-    assert kernel.command("close window Relatório").reason == "unverified"
+    assert kernel.command("close window Relatório - Bloco de notas").reason == "unverified"
     win.user.IsWindow = lambda _: False
-    assert kernel.command("close window Relatório").ok
+    assert kernel.command("close window Relatório - Bloco de notas").ok
 
 
 def test_zen_title_fallback_is_bounded_and_only_verifies_matching_title(desktop):
