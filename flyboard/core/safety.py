@@ -48,7 +48,7 @@ def classify(op: str, label: str = "", role: str = "", graph: UIGraph | None = N
         return Risk.OBSERVE
     if needs_confirmation(op, label):
         return Risk.COMMIT
-    if op in {"focus", "scroll", "open", "open_app", "focus_app", "search", "settings"}:
+    if op in {"focus", "scroll", "open", "open_app", "focus_app", "search", "search_explorer", "settings"}:
         return Risk.NAVIGATE
     if op in {"set", "type", "toggle", "volume", "media", "wifi"}:
         return Risk.EDIT

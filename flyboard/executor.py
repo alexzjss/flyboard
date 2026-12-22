@@ -32,6 +32,7 @@ REPAIRABLE = frozenset({NOT_FOUND, AMBIGUOUS, POSTCONDITION})
 _VERBS = {"invoke": "acionar", "key": "pressionar", "set": "preencher", "type": "digitar",
           "toggle": "alternar", "open": "abrir", "volume": "ajustar volume para", "media": "controlar mídia",
           "open_app": "abrir aplicativo", "focus_app": "focar aplicativo", "search": "pesquisar",
+          "search_explorer": "pesquisar no Explorador",
           "settings": "abrir Configurações", "wifi": "alterar Wi-Fi para", "wifi_connect": "conectar à rede",
           "airplane": "alterar modo avião para"}
 _REGROUND_TOLERANCE_PX = 4

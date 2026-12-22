@@ -99,7 +99,7 @@ def element_query(command: str) -> str | None:
     return None
 
 
-def _system_step(text: str) -> Step | None:
+def _system_step(text: str, *, explorer: bool = False) -> Step | None:
     folded = _fold(text.rstrip(".!"))
     if match := re.fullmatch(
             r"(?:abra|open) (?:as |the )?(?:configuracoes|settings)(?:(?: de| do| for)?) (.+)", folded):
@@ -130,9 +130,11 @@ def _system_step(text: str) -> Step | None:
             mode = "open_app" if folded.split()[0] in {"abra", "abrir", "open", "launch"} else "focus_app"
             return Step(mode, text=app, intent=quote(text))
     if match := _SEARCH.fullmatch(text):
-        query = _START_SUFFIX.sub("", match[1]).strip()
+        query, explicit_start = _START_SUFFIX.subn("", match[1])
+        query = query.strip()
         if 0 < len(query) <= 160 and query.isprintable():
-            return Step("search", text=quote(query), intent=quote(text))
+            return Step("search_explorer" if explorer and not explicit_start else "search",
+                        text=quote(query), intent=quote(text))
     if match := re.fullmatch(
             r"(?:(?:ajuste|defina|coloque|abaixe|baixe|set) (?:o |the )?)?"
             r"volume (?:para |em |to )?([0-9]{1,3})\s*%?", folded):
@@ -309,9 +311,11 @@ class RuleLayer:
             clause = clauses[index]
             if not clause:
                 continue
-            if self.system and (system := _system_step(restore(clause))):
-                steps.append(system)
-                continue
+            if self.system:
+                explorer = bool(steps and steps[-1].op in {"open_app", "focus_app"} and steps[-1].text == "explorer")
+                if system := _system_step(restore(clause), explorer=explorer):
+                    steps.append(system)
+                    continue
             ambiguous_boundary = (index + 2 < len(clauses) and _BARE_CONJUNCTION.fullmatch(clauses[index + 1])
                                   and not _EXPLICIT_CLICK.match(clauses[index + 2]))
             plain = clause.rstrip(".!")

@@ -12,6 +12,7 @@ class SystemOp(str, Enum):
     OPEN_APP = "open_app"
     FOCUS_APP = "focus_app"
     SEARCH = "search"
+    SEARCH_EXPLORER = "search_explorer"
     SETTINGS = "settings"
     WIFI = "wifi"
     WIFI_CONNECT = "wifi_connect"
@@ -60,7 +61,7 @@ class SystemAction:
             return cls(kind, value)
         if kind in {SystemOp.OPEN_APP, SystemOp.FOCUS_APP} and value in APPS:
             return cls(kind, value)
-        if kind is SystemOp.SEARCH and 0 < len(value.strip()) <= 160 and value.isprintable():
+        if kind in {SystemOp.SEARCH, SystemOp.SEARCH_EXPLORER} and 0 < len(value.strip()) <= 160 and value.isprintable():
             return cls(kind, value.strip())
         if kind is SystemOp.SETTINGS and value in SETTINGS_PAGES:
             return cls(kind, value)

@@ -139,6 +139,43 @@ def search(platform, query: str) -> SystemResult:
     )) else SystemResult.UNVERIFIED)
 
 
+def search_explorer(platform, query: str) -> SystemResult:
+    win = platform._win
+    hwnd, _ = win.window()
+    if win.process_name(hwnd) != APPS["explorer"] or not win.is_app_window(hwnd):
+        return SystemResult.UNAVAILABLE
+
+    def searchbox(*, focused=False):
+        if win.window()[0] != hwnd:
+            return None
+        graph = platform.snapshot()
+        boxes = [node for node in graph if node.automation_id == "SearchEditBox" and node.role == "textbox"
+                 and "editable" in node.states and not {"password", "disabled", "offscreen"} & node.states]
+        if len(boxes) == 1 and (not focused or graph.focused == boxes[0]) and win.window()[0] == hwnd:
+            return boxes[0]
+        return None
+
+    try:
+        box = _until(platform.cancel, searchbox)
+        if not box or "focus" not in box.actions:
+            return SystemResult.UNAVAILABLE
+        platform.cancel.check()
+        platform.focus(box)
+        if not _until(platform.cancel, lambda: searchbox(focused=True)):
+            return SystemResult.UNVERIFIED
+        platform.press("ctrl+a")
+        if not searchbox(focused=True):
+            return SystemResult.UNVERIFIED
+        platform.insert_text(query)
+        if not _until(platform.cancel, lambda: (box := searchbox(focused=True)) and box.value == query):
+            return SystemResult.UNVERIFIED
+        platform.press("enter")
+        return (SystemResult.VERIFIED if _until(platform.cancel, lambda: (box := searchbox()) and box.value == query)
+                else SystemResult.UNVERIFIED)
+    except ActionUnavailable:
+        return SystemResult.UNVERIFIED
+
+
 def _settings_window(platform) -> bool:
     hwnd, _ = platform._win.window()
     return platform._win.hosts_settings(hwnd)

@@ -71,6 +71,18 @@ def test_system_demo_routes_all_four_steps():
         "abra o Spotify, baixe o volume para 30%, vá para o Explorador e pesquise Downloads",
     )
     assert outcome.ok and [action.value for action in desktop.actions] == ["spotify", 30, "explorer", "Downloads"]
+    assert desktop.actions[-1] == SystemAction.parse("search_explorer", "Downloads")
+
+
+@pytest.mark.parametrize(("command", "op"), [
+    ("vá para o Explorador e pesquise Downloads", "search_explorer"),
+    ("vá para o Explorador e pesquise Downloads no Iniciar", "search"),
+    ("vá para o Edge e pesquise Downloads", "search"),
+])
+def test_search_target_in_app_sequence(command, op):
+    desktop = Desktop()
+    assert Kernel(desktop, ScriptedIO()).command(command).ok
+    assert desktop.actions[-1] == SystemAction.parse(op, "Downloads")
 
 
 def test_model_cannot_emit_privileged_system_verbs():
@@ -231,6 +243,38 @@ def test_start_search_never_runs_a_result():
     assert windows_system.search(desktop, "Calculadora") is SystemResult.VERIFIED
     assert desktop.keys == ["win+s", "ctrl+a"]
     assert desktop.value == "Calculadora"
+
+
+@pytest.mark.parametrize("readback", ["Downloads", "wrong"])
+def test_explorer_search_only_submits_verified_search_box(monkeypatch, readback):
+    keys = []
+    box = Node("search", "textbox", value="", automation_id="SearchEditBox", actions=frozenset({"focus"}),
+               states=frozenset({"editable"}))
+    other = Node("address", "textbox", states=frozenset({"editable", "focused"}))
+    graph = UIGraph({box.id: box, other.id: other})
+
+    def focus(node):
+        nonlocal graph
+        assert node == box
+        graph = UIGraph({box.id: Node(box.id, box.role, value="", automation_id=box.automation_id,
+                                     states=frozenset({"editable", "focused"}))})
+
+    def insert(query):
+        nonlocal graph
+        assert query == "Downloads"
+        graph = UIGraph({box.id: Node(box.id, box.role, value=readback, automation_id=box.automation_id,
+                                     states=frozenset({"editable", "focused"}))})
+
+    win = SimpleNamespace(window=lambda: (1, None), process_name=lambda hwnd: "explorer.exe",
+                          is_app_window=lambda hwnd: True)
+    desktop = SimpleNamespace(_win=win, cancel=CancelToken(), snapshot=lambda: graph,
+                              focus=focus, press=keys.append, insert_text=insert)
+    monkeypatch.setattr(windows_system, "_until", lambda cancel, check: check())
+    result = windows_system.search_explorer(desktop, "Downloads")
+    if readback == "Downloads":
+        assert result is SystemResult.VERIFIED and keys == ["ctrl+a", "enter"]
+    else:
+        assert result is SystemResult.UNVERIFIED and keys == ["ctrl+a"]
 
 
 def test_open_uses_topmost_window_when_chrome_has_multiple_windows():
