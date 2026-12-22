@@ -43,6 +43,11 @@ def _fold(text: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
 
 
+def is_close_shortcut(label: str) -> bool:
+    *modifiers, key = (part.strip() for part in label.casefold().split("+"))
+    return (frozenset("ctrl" if part == "control" else part for part in modifiers), key) in _CLOSE_SHORTCUTS
+
+
 def classify(op: str, label: str = "", role: str = "", graph: UIGraph | None = None) -> Risk:
     """Risk of one primitive step. `label` is the resolved target's name (for `key`, the chord).
 
@@ -59,9 +64,7 @@ def classify(op: str, label: str = "", role: str = "", graph: UIGraph | None = N
     if op in {"set", "type", "toggle", "volume", "media", "wifi"}:
         return Risk.EDIT
     if op == "key":
-        *modifiers, key = (part.strip() for part in label.casefold().split("+"))
-        chord = frozenset("ctrl" if part == "control" else part for part in modifiers), key
-        if chord in _CLOSE_SHORTCUTS:
+        if is_close_shortcut(label):
             return Risk.COMMIT
         focused = graph.focused if graph else None
         if (focused is not None and (focused.role == "button" or "invoke" in focused.actions)

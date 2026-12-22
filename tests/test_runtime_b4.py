@@ -382,6 +382,28 @@ def test_skill_replay_preserves_raw_slots():
         assert loads(dumps(skill)) == [skill]
 
 
+def test_saved_close_shortcut_replays_only_after_confirmation(tmp_path):
+    class ClosingDesk(Desk):
+        def press(self, keys):
+            assert keys == "Control+W"
+            self.show(Node("window", "window", "Remaining tab"))
+
+    skill = Skill("close_tab", triggers=("close this tab",), steps=(Step("key", text="Control+W"),))
+    (tmp_path / "close_tab.fly").write_text(dumps(skill), encoding="utf-8")
+    desk = ClosingDesk(Node("window", "window", "Tab to close"))
+    io = ScriptedIO([False, True])
+    kernel = Kernel(desk, io, store=SkillStore(tmp_path))
+    assert kernel.store.skills["close_tab"].steps[-1] == skill.steps[0]
+
+    declined = kernel.command("close this tab", continuous=True)
+    assert not declined.ok and declined.layer == "L0" and declined.reason == "declined"
+    assert desk.snapshot().get("window").name == "Tab to close"
+    accepted = kernel.command("close this tab", continuous=True)
+    assert accepted.ok and accepted.layer == "L0"
+    assert desk.snapshot().get("window").name == "Remaining tab"
+    assert len(io.prompts) == 2 and all("Control+W" in prompt for prompt in io.prompts)
+
+
 def test_literal_slot_punctuation_and_following_b4_commands():
     window = Node("window", "window", "Demo")
     store = SkillStore()
