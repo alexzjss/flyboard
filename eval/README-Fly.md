@@ -53,6 +53,52 @@ continua desligada. Para reproduzir a avaliação L10, use a
 [calibração experimental Q4_K_M](../configs/holo-fly-l10-q4_k_m-calibration.json)
 somente com os pesos identificados pelos hashes no arquivo.
 
+### L11 experimental
+
+O [notebook L11](../notebooks/kaggle_l11.ipynb) continua o adaptador L9 em FP32,
+remove `torchao`, repete uma amostra do currículo L9 e exporta
+`flyboard-l11-Q4_K_M.gguf`. No cmd do Windows, com Kaggle CLI 2.x autenticada
+e acesso à saída privada do notebook L9 (`fly-sft.zip`), rode na raiz do repo:
+
+```bat
+python -m scripts.push_l11_kaggle
+```
+
+O envio executa em um notebook **privado**, com Tesla T4 e Internet; o token
+`KGAT_` pode ser fornecido em `KAGGLE_API_TOKEN` e o usuário em `KAGGLE_USERNAME`.
+A saída guarda o adaptador, o GGUF experimental (sem alterar o modelo padrão)
+e os relatórios `l11-run.json`, `l9-eval.json` e `l11-eval.json`.
+Se a exportação falhar depois de salvar o adaptador, coloque `l11-adapter.zip` e
+`l11-run.json` da execução em um dataset **privado** do Kaggle e rode
+`python -m scripts.push_l11_kaggle --resume-dataset USUARIO/DATASET` para exportar
+e avaliar sem treinar de novo.
+
+Gere o corpus determinístico localmente com
+`python -m train.fly_l11_data --output data/l11`. Cada episódio fica inteiro em
+uma partição; validação/teste usam outros nomes e fluxos de foco adicionais, e
+Firefox é exclusivo do teste. Os dados simulam controles UIA; não são evidência
+de funcionamento no desktop real.
+
+Para auditar os logs locais:
+`python -m train.fly_l11_ingest CAMINHO.jsonl`. O log nativo omite pedido,
+rótulos, título e literais; sozinho, não vira dado de treino. Para fixtures
+revisadas e não sensíveis, acrescente `--reviews REVISAO.jsonl --output data/revisado.jsonl`.
+Cada linha revisada tem `run`, `turn` (índice zero por execução, incluindo a linha
+terminal), `request`, `app` (objeto de `AppContext.encode()` completo) e `target`
+(uma ação Fly literal, `ask` ou `done`). O ingester confere estrutura,
+histórico e verificação com o logger; não converte falhas em `ask`. Revise
+intenção e dados sensíveis antes de fornecer exemplos ao runner via `--reviewed`.
+O notebook padrão usa zero exemplos reais.
+
+Gates no teste: próxima ação exata ≥90%, literal exato ≥98%, `ask` explícito
+para alvo ausente ≥95% e `done` ≥90%. A avaliação usa o mesmo prompt e gramática
+do adaptador de execução (o fallback em erro não conta como `ask`). O comparativo
+L9 executa o sintético de texto e a suíte fixa do Arquiteto no Chromium headless
+com a L9 publicada e L11 em Q4_K_M: sem queda de parse, objetivo verificado,
+literal, abstenção, grupo por número de passos ou família do Arquiteto, e piso
+de 98% no grupo de quatro passos. L2v não muda. Os resultados não certificam
+Windows, Spotify, Claude nem latência na GTX 1650 Super.
+
 ### L2v-1 experimental
 
 `python -m train.fly_l7_kaggle --curriculum l2v1` treina uma LoRA visual
