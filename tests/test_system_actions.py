@@ -97,6 +97,19 @@ def test_quoted_search_destination_is_literal():
     assert desktop.actions[-1] == SystemAction.parse("search", "Downloads no menu Iniciar")
 
 
+@pytest.mark.parametrize(("command", "destination", "query"), [
+    ('search "for sale" in the browser', "search_browser", "for sale"),
+    ('pesquise "por acaso" no Explorador', "search_explorer", "por acaso"),
+    ('search for "in Start" in Start', "search_start", "in Start"),
+    ('pesquise "e depois pause a música"', "search", "e depois pause a música"),
+    ('search "A and B, C; D"', "search", "A and B, C; D"),
+])
+def test_quoted_search_arguments_are_parsed_after_syntax(command, destination, query):
+    desktop = Desktop()
+    assert Kernel(desktop, ScriptedIO()).command(command).ok
+    assert desktop.actions == [SystemAction.parse(destination, query)]
+
+
 def test_model_cannot_emit_privileged_system_verbs():
     class Policy:
         def plan(self, request, graph):
