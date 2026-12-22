@@ -121,6 +121,8 @@ def _goal_satisfied(request, context, initial, graph, steps, initial_title, obse
             for node in changed))
     if match := _NAV_GOAL.match(request):
         target = match[1].strip(' .!?"“”')
+        if context.process.casefold() == "explorer.exe":
+            return bool(target and _mentions(title, target, fuzzy=True))
         return bool(target and (_mentions(title, target) or any(
             _mentions(node.name, target) and (node.role in {"heading", "window"} or "selected" in node.states)
             for node in changed)))
@@ -285,9 +287,24 @@ class InAppLoop:
                     if not steps:
                         result.reason = "no_verified_steps"
                         break
-                    result.ok = _goal_satisfied(
-                        request, context, initial, graph, steps, initial_title, result.observations)
-                    result.reason = "" if result.ok else "goal_unverified"
+                    deadline = time.perf_counter() + self.interpreter.default_within_ms / 1000
+                    result.reason = "goal_unverified"
+                    while True:
+                        cancel.check()
+                        graph = self.platform.snapshot()
+                        current, _, title = self.platform.app_context()
+                        if current != identity:
+                            result.reason = "app_changed"
+                            break
+                        context = replace(context, title=title)
+                        if _goal_satisfied(request, context, initial, graph, steps, initial_title, result.observations):
+                            result.ok, result.reason = True, ""
+                            break
+                        remaining = int((deadline - time.perf_counter()) * 1000)
+                        if remaining <= 0:
+                            break
+                        self.platform.wait_settled(self.interpreter.quiet_ms, min(remaining, 75))
+                        time.sleep(.02)
                     if result.ok:
                         self.remember(identity, request, Program(tuple(steps)), bindings, result)
                     break
@@ -314,7 +331,11 @@ class InAppLoop:
                         break
                     cancel.check()
                 fresh = self.platform.snapshot()
-                if self.platform.app_context()[0] != identity or fresh.nodes != graph.nodes or fresh.focused != graph.focused:
+                stable_urlbar = (step.op == "type" and process in {"firefox.exe", "zen.exe"}
+                                 and node.role == "combobox" and node.automation_id == "urlbar-input"
+                                 and fresh.focused == node and fresh.size == graph.size)
+                if (self.platform.app_context()[0] != identity or fresh.focused != graph.focused
+                        or (fresh.nodes != graph.nodes and not stable_urlbar)):
                     result.reason = "app_changed"
                     break
                 marker = (title, context.nodes, step, tuple(env.items()))

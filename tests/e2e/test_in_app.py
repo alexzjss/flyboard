@@ -137,6 +137,22 @@ def test_done_after_irrelevant_change_is_unverified_and_not_learned():
     assert not kernel.store.skills
 
 
+def test_done_waits_for_explorer_to_open_the_folder_after_selection():
+    folder = control("folder", "Documents", role="listitem")
+    selected = replace(folder, states=frozenset({"selected"}))
+    desktop = Desktop("explorer.exe", [[folder], [selected]], title="Administrator")
+
+    def settle(*_):
+        desktop.title = "Documents"
+        return True
+
+    desktop.wait_settled = settle
+    kernel = Kernel(desktop, ScriptedIO([True]), next_step=Script(invoke("folder"), NextDecision("done")))
+    run, *_ = kernel.in_app.run("entre em Documentos", kernel.envelope)
+    assert run.ok and desktop.title == "Documents"
+    assert desktop.actions == ["folder"]
+
+
 def test_done_without_acting_falls_back_to_model_routing():
     class Policy:
         def plan(self, request, screen):
@@ -157,6 +173,27 @@ def test_open_new_tab_and_search_routes_to_loop_not_app_launch():
     outcome = kernel.command("abra nova aba e pesquise Flyboard")
     assert outcome.ok and outcome.layer == "L2-loop"
     assert desktop.actions == ["ctrl+t", "Flyboard", "enter"]
+
+
+def test_firefox_typing_survives_a_background_tab_update():
+    address = replace(search_box(), role="combobox", automation_id="urlbar-input", actions=frozenset({"focus"}))
+    old_page = Node("old-page", "group", "Previous page")
+    desktop = Desktop("firefox.exe", [[], [address, old_page], [control("page", "Flyboard", role="link")]],
+                      titles=("Previous page", "New Tab", "Flyboard — Search"))
+    desktop.insert_text = lambda value: desktop.set_value(address, value)
+
+    class UpdatingScript(Script):
+        def next_step(self, request, context):
+            decision = super().next_step(request, context)
+            if decision.step and decision.step.op == "type":
+                desktop.screens[1][1] = replace(old_page, states=frozenset({"offscreen"}))
+            return decision
+
+    typing = NextDecision("step", Step("type", text="{v1}"), {"v1": "Flyboard"})
+    script = UpdatingScript(key("ctrl+t"), typing, key("enter"), NextDecision("done"))
+    kernel = Kernel(desktop, ScriptedIO([True, True]), next_step=script)
+    outcome = kernel.command("abra nova aba e pesquise Flyboard")
+    assert outcome.ok and desktop.actions == ["ctrl+t", "Flyboard", "enter"]
 
 
 def test_done_after_typing_into_urlbar_does_not_verify_search():
