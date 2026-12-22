@@ -53,6 +53,44 @@ class FakeVAD:
         return any(frame)
 
 
+def test_cuda_transcribe_error_retries_on_cpu_and_stays_there(monkeypatch):
+    devices = []
+    warnings = []
+
+    class Model:
+        def __init__(self, model, *, device, compute_type, **kwargs):
+            devices.append((device, compute_type))
+            self.device = device
+
+        def transcribe(self, *args, **kwargs):
+            def segments():
+                if self.device == "cuda":
+                    raise RuntimeError("Library cublas64_12.dll is not found")
+                yield SimpleNamespace(text=" Olá")
+
+            return segments(), None
+
+    pytest.importorskip("numpy")
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=Model))
+    engine = FasterWhisper("small", device="cuda", on_cuda_fallback=warnings.append)
+    assert engine.transcribe(b"\x00\x00") == "Olá"
+    assert engine.transcribe(b"\x00\x00") == "Olá"
+    assert devices == [("cuda", "int8_float16"), ("cpu", "int8")]
+    assert len(warnings) == 1 and "cublas64_12.dll" in warnings[0]
+
+
+def test_capture_continues_after_a_transcription_error():
+    engine = Mock()
+    engine.transcribe.side_effect = [RuntimeError("modelo indisponível"), "segundo áudio"]
+    events = [Press(COMMAND), bytes([1]) * FRAME_BYTES, Release(perf_counter())] * 2
+    speech = LocalSpeech(engine, events=events, vad=FakeVAD())
+    warnings = []
+    speech.on_error = warnings.append
+    utterance, = speech.utterances()
+    assert utterance.text == "segundo áudio"
+    assert len(warnings) == 1 and "modelo indisponível" in warnings[0]
+
+
 def test_app_ptt_modes_and_overlapping_presses(monkeypatch):
     monkeypatch.setattr("flyboard.speech.capture.perf_counter", Mock(side_effect=range(1, 10)))
     capture = PushToTalk()

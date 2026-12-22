@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from queue import SimpleQueue
@@ -118,6 +118,16 @@ class LocalSpeech:
         self.events = events
         self.spoken_punctuation = spoken_punctuation
         self.partial_ms = partial_ms
+        self.on_error: Callable[[str], None] | None = None
+
+    def _transcribe(self, pcm: bytes) -> str:
+        try:
+            return self.engine.transcribe(pcm)
+        except (RuntimeError, OSError, ValueError) as error:
+            if self.on_error is None:
+                raise
+            self.on_error(f"Falha ao transcrever este áudio: {error}")
+            return ""
 
     def utterances(self) -> Iterator[Utterance]:
         mode = ""
@@ -147,7 +157,7 @@ class LocalSpeech:
                     if pcm:
                         raw = (
                             last_decoded if _is_silent_extension(pcm, last_audio)
-                            else worker.submit(self.engine.transcribe, pcm).result()
+                            else worker.submit(self._transcribe, pcm).result()
                         )
                         formatted = self._text(raw, mode)
                         if formatted:
@@ -173,7 +183,7 @@ class LocalSpeech:
                         pcm = buffer.voiced()
                         if pcm and not _is_silent_extension(pcm, last_audio):
                             partial_audio, partial_duration = pcm, buffer.ms
-                            partial = worker.submit(self.engine.transcribe, pcm)
+                            partial = worker.submit(self._transcribe, pcm)
                         next_partial = buffer.ms + self.partial_ms
 
     def _text(self, text: str, mode: str) -> str:
