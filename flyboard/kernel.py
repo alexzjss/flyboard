@@ -11,7 +11,7 @@ from flyboard.core.io import UserIO
 from flyboard.core.safety import CancelToken, Envelope, Risk, classify_target
 from flyboard.core.system import SYSTEM_OPS
 from flyboard.dsl import Program, Selector, Step, substitute
-from flyboard.executor import REPAIRABLE, UNVERIFIED, Grounder, Interpreter, RunResult, StepTrace
+from flyboard.executor import DECLINED, REPAIRABLE, UNVERIFIED, Grounder, Interpreter, RunResult, StepTrace
 from flyboard.verifier import resolve
 from flyboard.journal import Journal
 from flyboard.platform.base import Platform
@@ -167,6 +167,8 @@ class Kernel:
             acted = run.traces[-1].method not in ("", "none")
             if proposal.skill:
                 if run.reason in REPAIRABLE and not acted and self._repair(proposal, run, outcome):
+                    break
+                if outcome.reason == DECLINED:
                     break
                 self.store.record(proposal.skill, ok=False)
             # Another layer may retry from scratch only while nothing has been changed yet.

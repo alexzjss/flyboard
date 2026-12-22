@@ -391,17 +391,19 @@ def test_saved_close_shortcut_replays_only_after_confirmation(tmp_path):
     skill = Skill("close_tab", triggers=("close this tab",), steps=(Step("key", text="Control+W"),))
     (tmp_path / "close_tab.fly").write_text(dumps(skill), encoding="utf-8")
     desk = ClosingDesk(Node("window", "window", "Tab to close"))
-    io = ScriptedIO([False, True])
+    io = ScriptedIO([False, False, False, True])
     kernel = Kernel(desk, io, store=SkillStore(tmp_path))
     assert kernel.store.skills["close_tab"].steps[-1] == skill.steps[0]
 
-    declined = kernel.command("close this tab", continuous=True)
-    assert not declined.ok and declined.layer == "L0" and declined.reason == "declined"
-    assert desk.snapshot().get("window").name == "Tab to close"
+    for _ in range(3):
+        declined = kernel.command("close this tab", continuous=True)
+        assert not declined.ok and declined.layer == "L0" and declined.reason == "declined"
+        assert desk.snapshot().get("window").name == "Tab to close"
     accepted = kernel.command("close this tab", continuous=True)
     assert accepted.ok and accepted.layer == "L0"
     assert desk.snapshot().get("window").name == "Remaining tab"
-    assert len(io.prompts) == 2 and all("Control+W" in prompt for prompt in io.prompts)
+    assert len(io.prompts) == 4 and all("Control+W" in prompt for prompt in io.prompts)
+    assert kernel.store.stats["close_tab"]["runs"] == 1
 
 
 def test_literal_slot_punctuation_and_following_b4_commands():
