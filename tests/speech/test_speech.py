@@ -107,6 +107,21 @@ def test_continuous_unrecognized_or_incomplete_model_output_never_prompts():
     platform.system_action.assert_not_called()
 
 
+def test_hands_free_edit_needs_prefix_or_confirmation():
+    io = ScriptedIO()
+    field = Node("edit", "textbox", states=frozenset({"focused", "editable"}), value="")
+    nodes = {field.id: field}
+    platform = SimpleNamespace(snapshot=lambda: UIGraph(dict(nodes)),
+                               insert_text=Mock(side_effect=lambda text: nodes.update(edit=replace(field, value=text))),
+                               wait_settled=lambda *_: True)
+    kernel = Kernel(platform, io)
+    assert kernel.handle(Utterance("type ambient text", CONTINUOUS)).reason == "declined"
+    platform.insert_text.assert_not_called()
+    assert len(io.prompts) == 1
+    kernel.handle(Utterance("Flyboard, type wanted text", CONTINUOUS))
+    platform.insert_text.assert_called_once_with("wanted text")
+
+
 def test_cuda_transcribe_error_retries_on_cpu_and_stays_there(monkeypatch):
     devices = []
     warnings = []

@@ -1,6 +1,7 @@
 """The kernel wires the modules into the three request paths: dictation, command, composition."""
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -9,7 +10,7 @@ from typing import Protocol
 from flyboard.core.io import UserIO
 from flyboard.core.safety import CancelToken, Envelope, Risk, classify_target
 from flyboard.core.system import SYSTEM_OPS
-from flyboard.dsl import Program, Selector, Step, substitute
+from flyboard.dsl import Program, Selector, Step, render, substitute
 from flyboard.executor import REPAIRABLE, UNVERIFIED, Grounder, Interpreter, RunResult, StepTrace
 from flyboard.verifier import resolve
 from flyboard.journal import Journal
@@ -118,6 +119,10 @@ class Kernel:
         began = time.perf_counter()
         self.cancel.reset()
         outcome = Outcome(False, COMMAND)
+        prefix = re.match(r"^\s*flyboard(?:\s*,\s*|\s+)", text, re.IGNORECASE) if continuous else None
+        if prefix:
+            text = text[prefix.end():]
+        confirmed_edit = bool(prefix)
         request, skip = Request(text), set()
         if continuous:
             skip.update(layer.name for layer in self.router.layers if layer.name not in {"L0", "L1", "L2"})
@@ -138,6 +143,16 @@ class Kernel:
             outcome.layer = proposal.layer
             if continuous and (proposal.missing or proposal.unnamed):
                 return None
+            if continuous and not confirmed_edit and any(
+                step.op in {"set", "type", "toggle"} or (
+                    step.op == "key" and render(step.text or "", proposal.env).lower() not in
+                    {"tab", "shift+tab", "esc", "alt+tab", "ctrl+tab", "ctrl+shift+tab", "win+s", "win+e"}
+                ) for step in proposal.program.steps
+            ):
+                if not self.io.confirm(f"Executar o comando ouvido e alterar conteúdo? “{text}”"):
+                    outcome.reason = "declined"
+                    break
+                confirmed_edit = True
             if proposal.missing and not self.io.confirm(self._partial(proposal, graph)):
                 outcome.reason = "incomplete"
                 break
@@ -162,7 +177,8 @@ class Kernel:
             # A step that failed its post-condition has already acted: never run it a second time.
             acted = run.traces[-1].method not in ("", "none")
             if proposal.skill:
-                if run.reason in REPAIRABLE and not acted and self._repair(proposal, run, outcome):
+                if run.reason in REPAIRABLE and not acted and (not continuous or confirmed_edit) \
+                        and self._repair(proposal, run, outcome):
                     break
                 self.store.record(proposal.skill, ok=False)
             # Another layer may retry from scratch only while nothing has been changed yet.
