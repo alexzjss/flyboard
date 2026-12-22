@@ -117,8 +117,8 @@ def test_focus_checks_foreground_executable(monkeypatch):
         def process_name(self, hwnd):
             return {1: "notepad.exe", 2: "spotify.exe"}[hwnd]
 
-        def is_app_window(self, hwnd):
-            return True
+        def is_app_window(self, hwnd, exe):
+            return self.process_name(hwnd) == exe
 
         def app_windows(self, executable):
             assert executable == "spotify.exe"
@@ -148,8 +148,8 @@ def test_open_activates_new_window_when_shell_launches_in_background(monkeypatch
         def process_name(self, hwnd):
             return {1: "notepad.exe", 2: "brave.exe"}[hwnd]
 
-        def is_app_window(self, hwnd):
-            return True
+        def is_app_window(self, hwnd, exe):
+            return self.process_name(hwnd) == exe
 
         def app_windows(self, executable):
             return [2] if self.launched else []
@@ -169,7 +169,7 @@ def test_focus_dismisses_start_search_before_switching_apps():
     win = SimpleNamespace(
         window=lambda: (foreground[0], None),
         process_name=lambda hwnd: {1: "searchapp.exe", 2: "spotify.exe", 3: "explorer.exe"}[hwnd],
-        is_app_window=lambda hwnd: True,
+        is_app_window=lambda hwnd, exe: hwnd == 2 and exe == "spotify.exe",
         app_windows=lambda exe: [2],
     )
 
@@ -237,7 +237,8 @@ def test_open_uses_topmost_window_when_chrome_has_multiple_windows():
     active = [1]
     win = SimpleNamespace(window=lambda: (active[0], None),
                           process_name=lambda hwnd: "explorer.exe" if hwnd == 1 else "chrome.exe",
-                          is_app_window=lambda hwnd: True, app_windows=lambda exe: [3, 2],
+                          is_app_window=lambda hwnd, exe: hwnd in (2, 3) and exe == "chrome.exe",
+                          app_windows=lambda exe: [3, 2],
                           activate=lambda hwnd: active.__setitem__(0, hwnd))
     desktop = SimpleNamespace(_win=win, cancel=CancelToken())
     assert windows_system.app_action(desktop, "chrome", True) is SystemResult.VERIFIED

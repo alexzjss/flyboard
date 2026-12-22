@@ -70,7 +70,7 @@ def app_action(platform, app: str, launch: bool) -> SystemResult:
 
     def active():
         hwnd, _ = win.window()
-        if win.process_name(hwnd) == exe and win.is_app_window(hwnd):
+        if win.is_app_window(hwnd, exe):
             return hwnd
         return None
 

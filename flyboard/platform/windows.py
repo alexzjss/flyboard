@@ -168,11 +168,13 @@ class _Win32:
         self._bind(self.user, "GetForegroundWindow", wt.HWND)
         self._bind(self.user, "GetWindowThreadProcessId", wt.DWORD, wt.HWND, ct.POINTER(wt.DWORD))
         self._bind(self.user, "IsWindowVisible", wt.BOOL, wt.HWND)
+        self._bind(self.user, "IsWindowEnabled", wt.BOOL, wt.HWND)
         self._bind(self.user, "IsIconic", wt.BOOL, wt.HWND)
         self._bind(self.user, "ShowWindowAsync", wt.BOOL, wt.HWND, ct.c_int)
         self._bind(self.user, "SetForegroundWindow", wt.BOOL, wt.HWND)
         self._bind(self.user, "GetClassNameW", ct.c_int, wt.HWND, wt.LPWSTR, ct.c_int)
         self._bind(self.user, "GetWindow", wt.HWND, wt.HWND, wt.UINT)
+        self._bind(self.user, "GetAncestor", wt.HWND, wt.HWND, wt.UINT)
         self._bind(self.user, "FindWindowExW", wt.HWND, wt.HWND, wt.HWND, wt.LPCWSTR, wt.LPCWSTR)
         self._enum_callback = ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
         self._bind(self.user, "EnumWindows", wt.BOOL, self._enum_callback, wt.LPARAM)
@@ -220,13 +222,22 @@ class _Win32:
         name = ct.create_unicode_buffer(128)
         return name.value if hwnd and self.user.GetClassNameW(hwnd, name, len(name)) else ""
 
-    def is_app_window(self, hwnd: int) -> bool:
+    def is_app_window(self, hwnd: int, executable: str = "") -> bool:
         if not hwnd or not self.user.IsWindowVisible(hwnd):
             return False
+        if self.user.GetWindow(hwnd, 4):  # GW_OWNER
+            if not executable or not self.user.IsWindowEnabled(hwnd):
+                return False
+            hwnd = self.user.GetAncestor(hwnd, 3)  # GA_ROOTOWNER
+            if not hwnd:
+                return False
+        process = self.process_name(hwnd)
+        if executable and process != executable:
+            return False
         kind = self.window_class(hwnd)
-        if self.process_name(hwnd) == "explorer.exe":
+        if process == "explorer.exe":
             return kind in {"CabinetWClass", "ExploreWClass"}
-        return bool(kind and not self.user.GetWindow(hwnd, 4))  # GW_OWNER
+        return bool(kind)
 
     def hosts_settings(self, hwnd: int) -> bool:
         if self.process_name(hwnd) == "systemsettings.exe":
