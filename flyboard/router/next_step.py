@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import unquote_plus, urlsplit
 from uuid import uuid4
 
 from flyboard.core.graph import UIGraph, diff
@@ -16,6 +17,7 @@ from flyboard.core.safety import Cancelled
 from flyboard.dsl import Program, Selector, Step
 from flyboard.executor import RunResult
 from flyboard.platform.base import ActionUnavailable
+from flyboard.platform.windows_system import BROWSER_PROCESSES
 from flyboard.router.model import _outside
 from flyboard.router.rules import _fold
 from flyboard.verifier import resolve
@@ -33,6 +35,9 @@ _NAV_GOAL = re.compile(
     r"^(?:entre|navegue|v[aá]|go|switch|mude|troque|abra|open)\s+"
     r"(?:(?:em|at[eé]|para|to|into)\s+)?(?:(?:o|a|the)\s+)?(?:(?:chat|pasta|folder|aba|tab)\s+)?(.+)$", re.I)
 _NEW_TAB = re.compile(r"\b(?:nov[ao] aba|new tab)\b", re.I)
+_ADDRESS_BAR = re.compile(r"^(?:urlbar(?:-input)?|addresseditbox|address(?: and search)? bar|"
+                          r"search or enter address|barra de endere[cç]os?(?: e pesquisa)?|"
+                          r"pesquisar ou digitar endere[cç]o)$", re.I)
 
 
 def in_app_goal(text: str) -> bool:
@@ -54,7 +59,13 @@ def _mentions(text: str, label: str, *, fuzzy: bool = False) -> bool:
     ) for start in range(len(words) - size + 1) if (candidate := words[start:start + size]))
 
 
-def _goal_satisfied(request, context, initial, graph, steps, initial_title) -> bool:
+def _address(graph):
+    return next((node.value for node in graph if node.role == "textbox"
+                 and not {"offscreen", "password"} & node.states
+                 and (_ADDRESS_BAR.fullmatch(node.automation_id) or _ADDRESS_BAR.fullmatch(node.name))), None)
+
+
+def _goal_satisfied(request, context, initial, graph, steps, initial_title, observations) -> bool:
     if _NEW_TAB.search(request) and not any(step.op == "key" and step.text == "ctrl+t" for step in steps):
         return False
     def evidence(node):
@@ -65,13 +76,30 @@ def _goal_satisfied(request, context, initial, graph, steps, initial_title) -> b
     title = context.title if context.title != initial_title else ""
     if match := _SEARCH_GOAL.search(request):
         target = match[1].strip(' .!?"“”')
-        return bool(target and (
-            _mentions(title, target) or any(
-                (node.role in _RESULT_ROLES | {"heading"} and _mentions(node.name, target))
-                or (node.role == "textbox" and _fold(node.value or "") == _fold(target)
-                    and re.search(r"busc|pesquis|search|address|endere[cç]|urlbar",
-                                  node.name + " " + node.automation_id, re.I))
-                for node in changed)))
+        if not target:
+            return False
+        submitted = [before for index, (before, _) in observations.items()
+                     if steps[index].op == "invoke" or (
+                         steps[index].op == "key" and steps[index].text in {"enter", "alt+enter"})]
+        if not submitted:
+            return False
+        url = _address(graph)
+        if url and url != _address(initial) and _mentions(unquote_plus(url), target) and any(
+                _address(before) != url for before in submitted):
+            try:
+                parsed = urlsplit(url)
+                if parsed.scheme in {"http", "https"} and parsed.hostname:
+                    return True
+            except ValueError:
+                pass
+        if _mentions(title, target):
+            return True
+        if context.process.casefold() in BROWSER_PROCESSES | {"chromium"} or _address(initial) is not None or url:
+            return False
+        return any(node.role in (_RESULT_ROLES - {"tab"}) | {"heading"} and _mentions(node.name, target)
+                   and any(not (old := before.get(node.id)) or evidence(old) != evidence(node)
+                           for before in submitted)
+                   for node in changed)
     if match := _PLAY_GOAL.match(request):
         target = context.previous_result or match[1].strip(' .!?"“”')
         return bool(target and any(
@@ -238,7 +266,8 @@ class InAppLoop:
                 decision = self.policy.next_step(request, context)
                 cancel.check()
                 if decision.kind == "done":
-                    result.ok = bool(steps) and _goal_satisfied(request, context, initial, graph, steps, initial_title)
+                    result.ok = bool(steps) and _goal_satisfied(
+                        request, context, initial, graph, steps, initial_title, result.observations)
                     result.reason = "" if result.ok else "goal_unverified"
                     if result.ok:
                         self.remember(identity, request, Program(tuple(steps)), bindings, result)

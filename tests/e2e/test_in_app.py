@@ -24,13 +24,14 @@ class Script:
 
 
 class Desktop:
-    def __init__(self, process, screens, *, title="Test app"):
+    def __init__(self, process, screens, *, title="Test app", titles=()):
         self.process, self.title, self.screens = process, title, screens
+        self.titles = titles
         self.index = 0
         self.actions = []
 
     def app_context(self):
-        return 1, self.process, self.title
+        return 1, self.process, self.titles[self.index] if self.titles else self.title
 
     def snapshot(self):
         nodes = (Node("window", "window", self.title), *self.screens[self.index])
@@ -136,12 +137,32 @@ def test_done_after_irrelevant_change_is_unverified_and_not_learned():
 
 
 def test_open_new_tab_and_search_routes_to_loop_not_app_launch():
-    desktop = Desktop("firefox.exe", [[], [search_box()], [control("page", "Flyboard", role="link")]])
+    desktop = Desktop("firefox.exe", [[], [search_box()], [control("page", "Flyboard", role="link")]],
+                      titles=("Previous page", "New Tab", "Flyboard — Search"))
     script = Script(key("ctrl+t"), set_text("Flyboard"), key("enter"), NextDecision("done"))
     kernel = Kernel(desktop, ScriptedIO([True, True]), next_step=script)
     outcome = kernel.command("abra nova aba e pesquise Flyboard")
     assert outcome.ok and outcome.layer == "L2-loop"
     assert desktop.actions == ["ctrl+t", "Flyboard", "enter"]
+
+
+def test_done_after_typing_into_urlbar_does_not_verify_search():
+    address = replace(search_box(), name="Address bar", automation_id="urlbar-input")
+    desktop = Desktop("firefox.exe", [[address]])
+    kernel = Kernel(desktop, ScriptedIO([True]), next_step=Script(set_text("Flyboard"), NextDecision("done")))
+    run, *_ = kernel.in_app.run("pesquise Flyboard", kernel.envelope)
+    assert desktop.actions == ["Flyboard"]
+    assert not run.ok and run.reason == "goal_unverified"
+
+
+def test_submitted_search_can_verify_with_a_new_url_and_unchanged_title():
+    address = replace(search_box(), name="Address bar", automation_id="urlbar-input", value="https://example.org/")
+    results = replace(address, value="https://example.org/search?q=Flyboard", states=frozenset({"editable"}))
+    desktop = Desktop("firefox.exe", [[address], [results]])
+    script = Script(set_text("Flyboard"), key("enter"), NextDecision("done"))
+    kernel = Kernel(desktop, ScriptedIO([True, True]), next_step=script)
+    run, *_ = kernel.in_app.run("pesquise Flyboard", kernel.envelope)
+    assert run.ok and desktop.actions == ["Flyboard", "enter"]
 
 
 def test_replayed_search_updates_the_result_in_the_current_window():
