@@ -196,6 +196,23 @@ def test_search_remembers_result_with_track_and_artist():
     assert len(kernel.io.prompts) == 2
 
 
+@pytest.mark.parametrize("request_text", ["toque o primeiro", "play first result"])
+@pytest.mark.parametrize("play_first", [True, False])
+def test_ordinal_playback_checks_first_visible_result(request_text, play_first):
+    first, remembered = "Primeira Faixa", "Outra Faixa"
+    hidden = replace(control("hidden", "Hidden track", role="listitem"), states=frozenset({"offscreen"}))
+    desktop = Desktop("spotify.exe", [[hidden, control("first", first, role="listitem"),
+                                       control("other", remembered, role="listitem")],
+                                      [Node("status", "status", f"Playing {first if play_first else remembered}")]])
+    script = Script(invoke("first" if play_first else "other"), NextDecision("done"))
+    kernel = Kernel(desktop, ScriptedIO([True]), next_step=script)
+    kernel.in_app.memory[1] = "pesquise Outra Faixa", remembered
+    outcome = kernel.command(request_text)
+    assert outcome.ok == play_first
+    assert outcome.reason == ("" if play_first else "goal_unverified")
+    assert not outcome.compiled
+
+
 @pytest.mark.parametrize(("control_", "step", "label"), [
     (control("other", "Unrelated control"), invoke("other"), "Unrelated control"),
     (search_box(), set_text("Flyboard"), "Buscar"),

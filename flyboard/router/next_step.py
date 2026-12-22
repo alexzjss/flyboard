@@ -26,9 +26,9 @@ _RESULT_ROLES = {"listitem", "row", "tab", "option", "link", "treeitem"}
 _KEYS = {"ctrl+t", "ctrl+l", "enter", "esc", "tab", "shift+tab", "up", "down", "alt+enter"}
 _GOAL = re.compile(r"(?:ent(?:re|rar)|navegue|v[aá] at[eé]|open|abra|go (?:to|into)|search|find|procure|pesquise"
                    r"|busque|play|toque|d[aá](?:\s+(?:o|um))?\s+play|reproduza|switch|mude|troque)\b", re.I)
+_FIRST_RESULT = r"(?:[oa] primeir[oa](?: resultad[oa])?|primeir[oa] resultad[oa]|(?:the )?first(?: one| result)?)"
 _FOLLOW_UP = re.compile(
-    r"\b(?:nel[ae]|nisso|ess[ae]|iss[oa]|it|that (?:one|result)|[oa] primeir[oa]|"
-    r"primeir[oa] resultad[oa]|(?:the )?first (?:one|result))\b", re.I)
+    rf"\b(?:nel[ae]|nisso|ess[ae]|iss[oa]|it|that (?:one|result)|{_FIRST_RESULT})\b", re.I)
 _SEARCH_GOAL = re.compile(r"\b(?:pesquise|busque|procure|search|find)\s+(?:(?:for|por)\s+)?(.+)$", re.I)
 _PLAY_GOAL = re.compile(r"^(?:play|toque|d[aá](?:\s+(?:o|um))?\s+play|reproduza)\s+(.+)$", re.I)
 _NAV_GOAL = re.compile(
@@ -63,6 +63,11 @@ def _address(graph):
     return next((node.value for node in graph if node.role == "textbox"
                  and not {"offscreen", "password"} & node.states
                  and (_ADDRESS_BAR.fullmatch(node.automation_id) or _ADDRESS_BAR.fullmatch(node.name))), None)
+
+
+def _ordinal_play(request):
+    match = _PLAY_GOAL.match(request)
+    return bool(match and re.fullmatch(_FIRST_RESULT, match[1].strip(" .!?"), re.I))
 
 
 def _goal_satisfied(request, context, initial, graph, steps, initial_title, observations) -> bool:
@@ -101,7 +106,12 @@ def _goal_satisfied(request, context, initial, graph, steps, initial_title, obse
                            for before in submitted)
                    for node in changed)
     if match := _PLAY_GOAL.match(request):
-        target = context.previous_result or match[1].strip(' .!?"“”')
+        if _ordinal_play(request):
+            target = next((node.name for node in initial if node.name and
+                           node.role in {"listitem", "row", "option", "link"} and
+                           not {"offscreen", "disabled", "password"} & node.states), "")
+        else:
+            target = context.previous_result or match[1].strip(' .!?"“”')
         return bool(target and any(
             node.role == "status" and _mentions(node.name, target)
             and re.match(r"(?:now playing|playing|tocando|reproduzindo)\b", _fold(node.name))
@@ -251,7 +261,7 @@ class InAppLoop:
         graph = initial = self.platform.snapshot()
         context = AppContext.capture(process, title, graph)
         previous_goal = previous_result = ""
-        if is_follow_up(request):
+        if is_follow_up(request) and not _ordinal_play(request):
             previous_goal, previous_result = self.memory.get(identity, ("", ""))
         completed = []
         seen = set()
