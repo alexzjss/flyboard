@@ -319,8 +319,13 @@ class RuleLayer:
             if self.system:
                 if system := _system_step(clause, explorer=explorer, restore=restore):
                     steps.append(system)
-                    if system.op not in {"volume", "media", "search_explorer"}:
-                        explorer = system.op in {"open_app", "focus_app"} and system.text == "explorer"
+                    if system.op == "search_explorer":
+                        explorer = True
+                    elif system.op in {"open_app", "focus_app"}:
+                        explorer = system.text == "explorer"
+                    elif system.op in {"search", "search_start", "search_browser", "settings", "wifi", "airplane",
+                                       "wifi_connect"}:
+                        explorer = False
                     continue
             explorer = False
             ambiguous_boundary = (index + 2 < len(clauses) and _BARE_CONJUNCTION.fullmatch(clauses[index + 1])

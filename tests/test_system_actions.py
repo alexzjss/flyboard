@@ -84,6 +84,9 @@ def test_system_demo_routes_all_four_steps():
     ("vá para o Edge e pesquise Downloads", "search"),
     ("abra o Explorador, baixe o volume para 30 e pesquise Downloads", "search_explorer"),
     ("abra o Explorador e silencie o som e pause a música e pesquise Downloads", "search_explorer"),
+    ("pesquise Fotos no Explorador e depois pesquise Downloads", "search_explorer"),
+    ("vá para o Explorador e pesquise Fotos; pesquise Downloads", "search_explorer"),
+    ("search Photos in File Explorer; mute; search for Downloads", "search_explorer"),
 ])
 def test_search_target_in_app_sequence(command, op):
     desktop = Desktop()
