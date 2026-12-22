@@ -73,7 +73,8 @@ def test_overlay_aborts_when_the_platform_cancels_its_token():
     assert not overlay.submit_confirm(True)
 
 
-def test_continuous_voice_and_hotkey_mute_preserve_push_to_talk():
+@pytest.mark.parametrize("phrase", ["silêncio", "silencia", "silenciar", "fica quieto", "mute"])
+def test_continuous_voice_and_hotkey_mute_preserve_push_to_talk(phrase):
     heard = []
     backend = SyntheticHotkeyBackend()
     product = SimpleNamespace(kernel=SimpleNamespace(handle=heard.append), stt=None, close=lambda: None)
@@ -83,7 +84,7 @@ def test_continuous_voice_and_hotkey_mute_preserve_push_to_talk():
         def say(text, mode=CONTINUOUS):
             return app.submit(Utterance(text, mode)).result(timeout=3)
 
-        say("Flyboard, silêncio")
+        say(f"Flyboard, {phrase}")
         say("ignored")
         say("explicit", COMMAND)
         say("Flyboard, volta")

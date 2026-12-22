@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable
 from concurrent.futures import Future
 from queue import SimpleQueue
@@ -125,7 +126,9 @@ class FlyboardApp:
                 if self._microphone and not self._microphone.current(utterance.capture_generation):
                     result.set_result(None)
                     return result
-                control = re.fullmatch(r"flyboard[\s,]+(sil[eê]ncio|volta)[.!]?", utterance.text.strip(), re.IGNORECASE)
+                spoken = "".join(char for char in unicodedata.normalize("NFD", utterance.text.casefold())
+                                 if not unicodedata.combining(char))
+                control = re.fullmatch(r"flyboard[\s,]+(silenci(?:a|o|ar)|fica quieto|mute|volta)[.!]?", spoken.strip())
                 if control:
                     self._set_muted(control[1].lower() != "volta")
                 if control or self._muted:
