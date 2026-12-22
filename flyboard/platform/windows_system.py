@@ -7,6 +7,7 @@ import subprocess
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import unquote_plus, urlsplit
 
 from flyboard.core.graph import norm
 from flyboard.core.system import APP_ALIASES, APPS, SETTINGS_PAGES, SystemAmbiguous, SystemResult
@@ -173,49 +174,107 @@ def search(platform, query: str) -> SystemResult:
 def search_browser(platform, query: str, *, site: bool = False) -> SystemResult:
     win = platform._win
     hwnd = win.window()[0]
-    if win.process_name(hwnd) not in BROWSER_PROCESSES:
+    process = win.process_name(hwnd)
+    if process not in BROWSER_PROCESSES:
         return SystemResult.UNAVAILABLE
+    gecko = process in {"firefox.exe", "zen.exe"}
 
-    def address(focused=False):
+    def is_address(node):
+        automation_id = node.automation_id.casefold()
+        if gecko and automation_id == "urlbar-input":
+            return node.role in {"combobox", "textbox"}
+        return node.role == "textbox" and "editable" in node.states and (
+            automation_id in {"urlbar", "urlbar-input", "addresseditbox"}
+            or norm(node.name) in {"address and search bar", "search or enter address", "address bar",
+                                   "barra de endereço e pesquisa", "pesquisar ou digitar endereço",
+                                   "barra de endereços"})
+
+    def observe(focused=False):
         if win.window()[0] != hwnd:
             return None
         graph = platform.snapshot()
-        matches = [node for node in graph if node.role == "textbox" and "editable" in node.states
-                   and not {"password", "disabled", "offscreen"} & node.states
-                   and (node.automation_id.casefold() in {"urlbar", "urlbar-input", "addresseditbox"}
-                        or norm(node.name) in {"address and search bar", "search or enter address", "address bar",
-                                               "barra de endereço e pesquisa", "pesquisar ou digitar endereço",
-                                               "barra de endereços"})]
+        matches = [node for node in graph if not {"password", "disabled", "offscreen"} & node.states
+                   and is_address(node)]
         if win.window()[0] == hwnd and len(matches) == 1 and (not focused or graph.focused == matches[0]):
-            return matches[0]
+            return matches[0], graph
         return None
 
-    before = address()
+    def page_url(state):
+        box, graph = state
+        if gecko:
+            docs = []
+            for node in graph:
+                if (node.role != "textbox" or not node.value or {"offscreen", "editable", "password"} & node.states
+                        or not any(parent.automation_id == "tabbrowser-tabpanels"
+                                   for parent in graph.ancestors(node))):
+                    continue
+                try:
+                    parsed = urlsplit(node.value)
+                    if parsed.scheme in {"http", "https"} and parsed.hostname:
+                        docs.append(node.value)
+                except ValueError:
+                    continue
+            if len(docs) == 1:
+                return docs[0]
+        return box.value or ""
+
+    before = observe()
+    previous_url = page_url(before) if before else ""
     title = win.title(hwnd)
     literal = "https://" + query if site else "? " + query
     try:
         platform.press("ctrl+l")
-        if not _until(platform.cancel, lambda: address(True), seconds=.6):
+        state = _until(platform.cancel, lambda: observe(True), seconds=.6)
+        if not state:
             return SystemResult.UNVERIFIED
+        if gecko and site:
+            revert = next((node for node in state[1] if node.automation_id == "urlbar-revert-button"
+                           and node.role == "button" and "offscreen" not in node.states), None)
+            if revert:
+                if "invoke" not in revert.actions or win.window()[0] != hwnd:
+                    return SystemResult.UNVERIFIED
+                platform.invoke(revert)
+                if win.window()[0] != hwnd:
+                    return SystemResult.UNVERIFIED
+                platform.press("ctrl+l")
+                if not _until(platform.cancel, lambda: observe(True), seconds=.6):
+                    return SystemResult.UNVERIFIED
+            elif process == "zen.exe":
+                # Clear the selected value, then exit any search mode in the empty floating URL bar.
+                platform.press("backspace")
+                if not _until(platform.cancel, lambda: (state := observe(True)) and state[0].value == "", seconds=.6):
+                    return SystemResult.UNVERIFIED
+                platform.press("backspace")
+                if not _until(platform.cancel, lambda: observe(True), seconds=.6):
+                    return SystemResult.UNVERIFIED
         platform.insert_text(literal)
-        if not _until(platform.cancel, lambda: (box := address(True)) and box.value == literal, seconds=.6):
+        if process == "zen.exe" and not site:
+            # The floating URL bar can still have a top-site shortcut selected while entering search mode.
+            platform.wait_settled(quiet_ms=150, timeout_ms=600)
+        # Gecko can consume the search shortcut or autocomplete the root slash.
+        typed = {literal}
+        if gecko:
+            typed.add(literal + "/" if site else query)
+        if not _until(platform.cancel, lambda: (state := observe(True)) and state[0].value in typed, seconds=.6):
             return SystemResult.UNVERIFIED
         platform.press("enter")
 
         def navigated():
-            current = address()
+            current = observe()
             if not current:
                 return False
-            url = current.value or ""
+            url = page_url(current)
+            current_title = win.title(hwnd)
             if site:
-                from urllib.parse import urlsplit
-
                 parsed = urlsplit(url if "://" in url else "https://" + url)
                 return parsed.hostname == query and (
-                    bool(win.title(hwnd) and win.title(hwnd) != title)
-                    or (url != literal and (before is None or before.value != url)))
-            return bool((url and url != literal and (before is None or url != before.value))
-                        or (win.title(hwnd) and win.title(hwnd) != title))
+                    bool(current_title and current_title != title)
+                    or (url != previous_url and (url not in typed or current[1].focused != current[0])))
+            if gecko:
+                return ((current_title != title and norm(query) in norm(current_title))
+                        or (url not in typed and url != previous_url and norm(query) in norm(unquote_plus(url))))
+            return bool((url and url not in typed and url != previous_url)
+                        or (current_title and current_title != title))
 
         return SystemResult.VERIFIED if _until(platform.cancel, navigated) else SystemResult.UNVERIFIED
     except (ActionUnavailable, ValueError):

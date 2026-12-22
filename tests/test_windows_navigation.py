@@ -130,36 +130,83 @@ def test_browser_fallback_detects_duplicate_title_tab_identity(desktop):
     assert nav.navigate(desktop, SystemAction.parse("cycle_tab", "next")) is SystemResult.VERIFIED
 
 
+def test_switch_cycles_when_only_the_current_browser_tab_is_exposed(desktop):
+    labels = iter(["Other Page", "Hidden Target"])
+    tab = desktop.snapshot().get("a")
+    desktop.snapshot = lambda: UIGraph({tab.id: tab})
+    desktop._win.title = lambda _: "Mozilla Firefox"
+
+    def press(key):
+        nonlocal tab
+        tab = replace(tab, id=tab.id + "-next", name=next(labels))
+
+    desktop.press = Mock(side_effect=press)
+    assert Kernel(desktop, ScriptedIO()).command("mude para a aba Hidden Target").ok
+    assert [call.args for call in desktop.press.call_args_list] == [("ctrl+tab",), ("ctrl+tab",)]
+    desktop.invoke.assert_not_called()
+
+
 @pytest.mark.parametrize("command,literal,site", [
     ("search for Play and Pause Music", "? Play and Pause Music", False),
     ("abra o site example.org", "https://example.org", True),
 ])
 @pytest.mark.parametrize("changes", [True, False])
-def test_browser_search_and_site_need_navigation(monkeypatch, command, literal, site, changes):
+@pytest.mark.parametrize("process", ["chrome.exe", "firefox.exe", "zen.exe"])
+def test_browser_search_and_site_need_navigation(monkeypatch, command, literal, site, changes, process):
+    gecko = process != "chrome.exe"
     monkeypatch.setattr(windows_system, "_until", lambda cancel, check, **_: check())
-    win = SimpleNamespace(window=lambda: (1, None), title=lambda _: "Example — Zen" if "enter" in keys and changes
-                          else "Zen", process_name=lambda _: "zen.exe")
-    box = Node("address", "textbox", automation_id="urlbar-input", value="https://start.example",
-               states=frozenset({"focused", "editable"}))
+    win = SimpleNamespace(window=lambda: (1, None), title=lambda _: "Results for Play and Pause Music — Zen"
+                          if "enter" in keys and changes
+                          else "Zen", process_name=lambda _: process)
+    box = Node("address", "combobox" if gecko else "textbox", automation_id="urlbar-input",
+               value="https://start.example", states=frozenset({"focused"} if gecko else {"focused", "editable"}))
     keys = []
 
     def press(key):
         nonlocal box
         keys.append(key)
+        if key == "backspace":
+            box = replace(box, value="")
         if key == "enter" and changes:
             box = replace(box, value=literal if site else "https://search.example/?q=Play+and+Pause+Music")
 
     def insert(text):
         nonlocal box
         assert text == literal
-        box = replace(box, value=text)
+        box = replace(box, value=(text + "/" if site else text.removeprefix("? ")) if gecko else text)
 
     desktop = SimpleNamespace(_win=win, cancel=CancelToken(), snapshot=lambda: UIGraph({box.id: box}),
-                              press=press, insert_text=insert)
+                              press=press, insert_text=insert, wait_settled=Mock(return_value=True))
     desktop.system_action = lambda action: UIAPlatform.system_action(desktop, action)
     result = Kernel(desktop, ScriptedIO()).command(command)
     assert result.ok is changes
-    assert keys == ["ctrl+l", "enter"]
+    reset = ["backspace", "backspace"] if process == "zen.exe" and site else []
+    assert keys == ["ctrl+l", *reset, "enter"]
+
+
+@pytest.mark.parametrize("page_text", ["Resultados para Flyboard", "https://search.example/?q=Flyboard"])
+def test_gecko_uses_readonly_panel_value_only_when_it_is_a_url(monkeypatch, page_text):
+    monkeypatch.setattr(windows_system, "_until", lambda cancel, check, **_: check())
+    win = SimpleNamespace(window=lambda: (1, None), title=lambda _: "Firefox", process_name=lambda _: "firefox.exe")
+    panel = Node("panel", "group", automation_id="tabbrowser-tabpanels")
+    document = Node("document", "textbox", parent=panel.id, value="https://start.example/")
+    address = Node("address", "combobox", automation_id="urlbar-input", value="https://start.example/",
+                   states=frozenset({"focused", "editable"}))
+
+    def press(key):
+        nonlocal document
+        if key == "enter":
+            document = replace(document, value=page_text)
+
+    def insert(text):
+        nonlocal address
+        address = replace(address, value=text.removeprefix("? "))
+
+    desktop = SimpleNamespace(_win=win, cancel=CancelToken(),
+                              snapshot=lambda: UIGraph({node.id: node for node in (panel, document, address)}),
+                              press=press, insert_text=insert)
+    result = windows_system.search_browser(desktop, "Flyboard")
+    assert result is (SystemResult.VERIFIED if page_text.startswith("https://") else SystemResult.UNVERIFIED)
 
 
 def test_app_discovery_opens_only_unique_catalog_match(monkeypatch, desktop):

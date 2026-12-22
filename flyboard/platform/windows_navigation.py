@@ -84,20 +84,26 @@ def _browser_cycle(platform, action, hwnd):
     win = platform._win
     if win.process_name(hwnd) not in BROWSER_PROCESSES or action.op is SystemOp.CLOSE_TAB:
         return SystemResult.UNAVAILABLE
+
     def selected():
         if win.window()[0] != hwnd:
             return None
         graph = platform.snapshot()
-        identity = tuple(node.id for node in graph if node.role == "tab" and "selected" in node.states)
+        tabs = tuple(node for node in _tabs(graph) if "selected" in node.states)
+        identity = tuple(node.id for node in tabs)
         if not identity:
             identity = tuple(node.id for node in graph if node.role == "textbox" and "multiline" in node.states
                              and not {"offscreen", "editable"} & node.states)
-        return win.title(hwnd), identity
+        if win.window()[0] == hwnd:
+            return win.title(hwnd), identity, tabs[0].name if len(tabs) == 1 else ""
+
+    def matches(state):
+        return any(_match(str(action.value), [(True, label)]) for label in (state[2], state[0]) if label)
 
     start = selected()
     if not start:
         return SystemResult.UNAVAILABLE
-    if action.op is SystemOp.SWITCH_TAB and _match(str(action.value), [(True, start[0])]):
+    if action.op is SystemOp.SWITCH_TAB and matches(start):
         return SystemResult.VERIFIED
     limit = _CYCLE_LIMIT if action.op is SystemOp.SWITCH_TAB else 1
     key = "ctrl+shift+tab" if action.value == "previous" else "ctrl+tab"
@@ -108,12 +114,12 @@ def _browser_cycle(platform, action, hwnd):
                 break
             platform.press(key)
             changed = _until(platform.cancel, lambda: (
-                state if (state := selected()) and (state[1] != previous[1]
-                         if state[1] and previous[1] else state[0] != previous[0]) else None
+                state if (state := selected()) and (state[0] != previous[0]
+                         or (state[1] and previous[1] and state[1] != previous[1])) else None
             ), seconds=.35)
             if not changed or changed == start:
                 break
-            if action.op is SystemOp.CYCLE_TAB or _match(str(action.value), [(True, changed[0])]):
+            if action.op is SystemOp.CYCLE_TAB or matches(changed):
                 return SystemResult.VERIFIED
             previous = changed
     except ActionUnavailable:
@@ -147,7 +153,7 @@ def navigate(platform, action: SystemAction) -> SystemResult:
         exact = [node for node in tabs if norm(query) == norm(node.name)]
         target = graph.get(_match(query, ((node.id, node.name) for node in (exact or focused_tabs))))
         if target is None:
-            return SystemResult.UNAVAILABLE
+            return _browser_cycle(platform, action, hwnd)
 
     close = action.op is SystemOp.CLOSE_TAB
     control = target
