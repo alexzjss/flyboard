@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -84,6 +85,9 @@ def test_system_demo_routes_all_four_steps():
     ("vá para o Edge e pesquise Downloads", "search"),
     ("abra o Explorador, baixe o volume para 30 e pesquise Downloads", "search_explorer"),
     ("abra o Explorador e silencie o som e pause a música e pesquise Downloads", "search_explorer"),
+    ("pesquise Fotos no Explorador e depois pesquise Downloads", "search_explorer"),
+    ("vá para o Explorador e pesquise Fotos; pesquise Downloads", "search_explorer"),
+    ("search Photos in File Explorer; mute; search for Downloads", "search_explorer"),
 ])
 def test_search_target_in_app_sequence(command, op):
     desktop = Desktop()
@@ -95,6 +99,75 @@ def test_quoted_search_destination_is_literal():
     desktop = Desktop()
     assert Kernel(desktop, ScriptedIO()).command('pesquise "Downloads no menu Iniciar"').ok
     assert desktop.actions[-1] == SystemAction.parse("search", "Downloads no menu Iniciar")
+
+
+@pytest.mark.parametrize(("command", "destination", "query"), [
+    ('search "for sale" in the browser', "search_browser", "for sale"),
+    ('pesquise "por acaso" no Explorador', "search_explorer", "por acaso"),
+    ('search for "in Start" in Start', "search_start", "in Start"),
+    ('pesquise "e depois pause a música"', "search", "e depois pause a música"),
+    ('search "A and B, C; D"', "search", "A and B, C; D"),
+])
+def test_quoted_search_arguments_are_parsed_after_syntax(command, destination, query):
+    desktop = Desktop()
+    assert Kernel(desktop, ScriptedIO()).command(command).ok
+    assert desktop.actions == [SystemAction.parse(destination, query)]
+
+
+@pytest.mark.parametrize(("command", "expected"), [
+    ('search "for sale" in the browser', [("search_browser", "for sale")]),
+    ('pesquise "por acaso" no Explorador', [("search_explorer", "por acaso")]),
+    ('search for "in Start" in Start', [("search_start", "in Start")]),
+    ('pesquise "e depois pause a música"', [("search", "e depois pause a música")]),
+    ('search "A and B, C; D"', [("search", "A and B, C; D")]),
+    ('search "songs in browser"', [("search", "songs in browser")]),
+    ('pesquise "X no menu Iniciar"', [("search", "X no menu Iniciar")]),
+    ('search for train timetables in the Start menu', [("search_start", "train timetables")]),
+    ('pesquise X no menu Iniciar', [("search_start", "X")]),
+    ('pesquise X no Iniciar', [("search_start", "X")]),
+    ('search for X in Start', [("search_start", "X")]),
+    ('pesquise X no Explorador de Arquivos', [("search_explorer", "X")]),
+    ('search for X in File Explorer', [("search_explorer", "X")]),
+    ('pesquise X no navegador', [("search_browser", "X")]),
+    ('search for X in browser', [("search_browser", "X")]),
+    ('search for Play and Pause Music', [("search", "Play and Pause Music")]),
+    ('pesquise Design and Open Source', [("search", "Design and Open Source")]),
+    ('type play and pause', [("type", "play and pause")]),
+    ('digite play and pause', [("type", "play and pause")]),
+    ('type "hello and then mute"', [("type", "hello and then mute")]),
+    ('digite "olá e depois silencie"', [("type", "olá e depois silencie")]),
+    ('type hello and then mute and pause the music', [("type", "hello"), ("volume", "mute"), ("media", "pause")]),
+    ('digite "olá" e silencie o som', [("type", "olá"), ("volume", "mute")]),
+    ('digite "olá" no campo Mensagem e silencie o som', [("set", "olá"), ("volume", "mute")]),
+    ('set volume to 35 and resume playback', [("volume", "35"), ("media", "play")]),
+    ('mute and pause music', [("volume", "mute"), ("media", "pause")]),
+    ('open Spotify; set volume to 30', [("open_app", "spotify"), ("volume", "30")]),
+    ('abra o Explorador, baixe o volume para 30 e pesquise X',
+     [("open_app", "explorer"), ("volume", "30"), ("search_explorer", "X")]),
+    ('focus File Explorer and mute and search for X', [("focus_app", "explorer"), ("volume", "mute"),
+                                                       ("search_explorer", "X")]),
+    ('search X in File Explorer; search Y', [("search_explorer", "X"), ("search_explorer", "Y")]),
+    ('pesquise X no Explorador e depois pesquise Y', [("search_explorer", "X"), ("search_explorer", "Y")]),
+    ('vá para o Explorador e pesquise X; pesquise Y', [("focus_app", "explorer"), ("search_explorer", "X"),
+                                                      ("search_explorer", "Y")]),
+    ('search X in File Explorer; mute; search Y', [("search_explorer", "X"), ("volume", "mute"),
+                                                  ("search_explorer", "Y")]),
+    ('search X in File Explorer; focus Spotify; search Y', [("search_explorer", "X"), ("focus_app", "spotify"),
+                                                           ("search", "Y")]),
+    ('search X in File Explorer; search Y in Start; search Z', [("search_explorer", "X"), ("search_start", "Y"),
+                                                               ("search", "Z")]),
+    ('vá para o Explorador e pesquise X no menu Iniciar', [("focus_app", "explorer"), ("search_start", "X")]),
+    ('vá para o Explorador e pesquise X no navegador', [("focus_app", "explorer"), ("search_browser", "X")]),
+    ('pesquise "X e depois pause a música" e depois silencie', [("search", "X e depois pause a música"),
+                                                                 ("volume", "mute")]),
+    ('turn off Wi-Fi; mute', [("wifi", "off"), ("volume", "mute")]),
+    ('conecte à rede "Café e Depois"; silencie', [("wifi_connect", "Café e Depois"), ("volume", "mute")]),
+])
+def test_system_parser_corpus(command, expected):
+    field = Node("field", "textbox", "Mensagem", actions=frozenset({"set_value"}))
+    proposal = RuleLayer(system=True).propose(Request(command), UIGraph({field.id: field}))
+    assert proposal is not None
+    assert [(step.op, render(step.text, proposal.env)) for step in proposal.program.steps] == expected
 
 
 def test_model_cannot_emit_privileged_system_verbs():
@@ -294,6 +367,31 @@ def test_explorer_search_only_submits_verified_search_box(monkeypatch, readback,
     result = windows_system.search_explorer(desktop, "Downloads")
     expected = SystemResult.VERIFIED if shows_results and "enter" in expected_keys else SystemResult.UNVERIFIED
     assert result is expected and keys == expected_keys
+
+
+@pytest.mark.parametrize("updated,expected", [
+    (True, SystemResult.VERIFIED), (False, SystemResult.UNVERIFIED),
+])
+def test_explorer_repeated_search_with_unchanged_title(monkeypatch, updated, expected):
+    keys = []
+    query = []
+    box = Node("search", "textbox", automation_id="SearchEditBox", actions=frozenset({"focus"}),
+               states=frozenset({"editable", "focused"}))
+    pane = Node("results", "list", automation_id="ItemsView")
+
+    def snapshot():
+        filename = "after.txt" if updated and "enter" in keys else "before.txt"
+        value = query[-1] if query else "previous query"
+        item = Node(filename, "listitem", filename, parent=pane.id)
+        return UIGraph({node.id: node for node in (replace(box, value=value), pane, item)})
+
+    win = SimpleNamespace(window=lambda: (1, None), root_owner=lambda hwnd: hwnd,
+                          is_app_window=lambda *_: True, title=lambda _: "Search Results")
+    desktop = SimpleNamespace(_win=win, cancel=CancelToken(), snapshot=snapshot,
+                              focus=lambda _: None, press=keys.append, insert_text=query.append)
+    monkeypatch.setattr(windows_system, "_until", lambda cancel, check: check())
+    assert windows_system.search_explorer(desktop, "report") is expected
+    assert keys == ["ctrl+a", "enter"]
 
 
 def test_open_uses_topmost_window_when_chrome_has_multiple_windows():

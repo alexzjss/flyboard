@@ -104,7 +104,8 @@ def element_query(command: str) -> str | None:
     return None
 
 
-def _system_step(text: str, *, explorer: bool = False, search_text: str | None = None) -> Step | None:
+def _system_step(clause: str, *, explorer: bool = False, restore: Callable[[str], str] = str) -> Step | None:
+    text = restore(clause)
     folded = _fold(text.rstrip(".!"))
     if match := _APP_SEARCH.fullmatch(text):
         query = match[1].strip()
@@ -154,10 +155,9 @@ def _system_step(text: str, *, explorer: bool = False, search_text: str | None =
         if app := next((app for app, names in APP_ALIASES.items() if any(_fold(name) == label for name in names)), None):
             mode = "open_app" if folded.split()[0] in {"abra", "abrir", "open", "launch"} else "focus_app"
             return Step(mode, text=app, intent=quote(text))
-    if match := _SEARCH.fullmatch(text):
-        destination = _SEARCH_DESTINATION.search(search_text if search_text is not None else match[1])
-        query = match[1][:-len(destination[0])] if destination else match[1]
-        query = query.strip()
+    if match := _SEARCH.fullmatch(clause):
+        destination = _SEARCH_DESTINATION.search(match[1])
+        query = restore(match[1][:destination.start()] if destination else match[1]).strip()
         if 0 < len(query) <= 160 and query.isprintable():
             return Step(destination.lastgroup if destination else "search_explorer" if explorer else "search",
                         text=quote(query), intent=quote(text))
@@ -319,7 +319,7 @@ class RuleLayer:
             for separator, right in zip(parts[1::2], parts[2::2]):
                 left = clauses[-1]
                 if _BARE_CONJUNCTION.fullmatch(separator):
-                    system_right = _system_step(restore(right))
+                    system_right = _system_step(right, restore=restore)
                     literal_type = re.fullmatch(rf"(?:{_WRITE})\s+(.+)", left, re.IGNORECASE)
                     if (_SEARCH.fullmatch(left)
                             or (not _COMMAND_START.match(right) and not system_right)
@@ -330,7 +330,7 @@ class RuleLayer:
                 clauses.extend((separator, right))
             system_clauses = [part for clause in clauses[::2] for part in re.split(r"\s*,\s*", clause)]
             if len(system_clauses) > len(clauses[::2]) and all(
-                _system_step(restore(part)) for part in system_clauses
+                _system_step(part, restore=restore) for part in system_clauses
             ):
                 clauses = _SPLIT.split(";".join(system_clauses))
         explorer = False
@@ -339,12 +339,15 @@ class RuleLayer:
             if not clause:
                 continue
             if self.system:
-                search = _SEARCH.fullmatch(clause)
-                if system := _system_step(restore(clause), explorer=explorer,
-                                          search_text=search[1] if search else None):
+                if system := _system_step(clause, explorer=explorer, restore=restore):
                     steps.append(system)
-                    if system.op not in {"volume", "media", "search_explorer"}:
-                        explorer = system.op in {"open_app", "focus_app"} and system.text == "explorer"
+                    if system.op == "search_explorer":
+                        explorer = True
+                    elif system.op in {"open_app", "focus_app"}:
+                        explorer = system.text == "explorer"
+                    elif system.op in {"search", "search_start", "search_browser", "settings", "wifi", "airplane",
+                                       "wifi_connect"}:
+                        explorer = False
                     continue
             explorer = False
             ambiguous_boundary = (index + 2 < len(clauses) and _BARE_CONJUNCTION.fullmatch(clauses[index + 1])
