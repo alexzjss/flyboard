@@ -189,6 +189,32 @@ def test_visual_click_verifies_a_specific_new_postcondition(page):
     assert not result.ok and result.reason == "unverified" and not result.traces[0].verified
 
 
+def test_visual_approval_expires_if_the_canvas_redraws(page):
+    class Grounder:
+        def ground(self, description, png, size):
+            canvas = next(n for n in page.snapshot() if n.role == "canvas")
+            return canvas.bbox.left + 30, canvas.bbox.top + 30, 0.9
+
+    class RedrawOnApproval(ScriptedIO):
+        def confirm(self, prompt):
+            before = page.snapshot().nodes
+            page.page.evaluate("""() => {
+                const canvas = document.querySelector('#cv'), ctx = canvas.getContext('2d');
+                ctx.drawImage(canvas, 0, 0, 60, 60, 100, 0, 60, 60);
+                ctx.clearRect(0, 0, 60, 60);
+                canvas.onclick = () => window.visualClicks++;
+            }""")
+            assert page.snapshot().nodes == before
+            return super().confirm(prompt)
+
+    page.page.evaluate("window.visualClicks = 0")
+    io = RedrawOnApproval([True])
+    outcome = Kernel(page, io, grounder=Grounder()).command("clique em gravar")
+    assert io.prompts == ["Clicar em gravar aqui?"]
+    assert page.page.evaluate("window.visualClicks") == 0
+    assert not outcome.ok and outcome.reason == "unavailable"
+
+
 @pytest.mark.parametrize("op", ["type", "set", "toggle", "focus", "scroll"])
 def test_executor_rejects_nonclick_visual_steps_before_grounding(page, op):
     class Grounder:

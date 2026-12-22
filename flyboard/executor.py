@@ -155,6 +155,7 @@ class Interpreter:
             return graph, trace.ok
 
         node, point, visual_confidence = None, None, None
+        grounding_frame = None
         if step.selector is not None:
             if step.selector.kind == "visual":
                 if step.op != "invoke":
@@ -164,7 +165,11 @@ class Interpreter:
                 if visual_in_tree(description, graph):
                     trace.reason = NOT_FOUND
                     return graph, False
-                found = self._ground(description, graph)
+                if self.grounder is None:
+                    trace.reason = NOT_FOUND
+                    return graph, False
+                grounding_frame = self.platform.screenshot()
+                found = self._ground(description, graph, grounding_frame)
                 if found is None:
                     trace.reason = NOT_FOUND
                     return graph, False
@@ -210,7 +215,7 @@ class Interpreter:
                 return graph, False
             trace.confirmed = prompt
             now = self.platform.snapshot()
-            if now.nodes != graph.nodes or now.size != graph.size:
+            if now.nodes != graph.nodes or now.size != graph.size or self.platform.screenshot() != grounding_frame:
                 trace.reason = UNAVAILABLE
                 return graph, False
         elif point is None and trace.risk > envelope.max_risk and not granted and not named:
@@ -278,10 +283,10 @@ class Interpreter:
             return after
         return self.platform.snapshot()
 
-    def _ground(self, description: str, graph: UIGraph) -> tuple[int, int, float] | None:
-        if not self.grounder:
+    def _ground(self, description: str, graph: UIGraph, frame: bytes) -> tuple[int, int, float] | None:
+        if self.grounder is None:
             return None
-        found = self.grounder.ground(description, self.platform.screenshot(), graph.size)
+        found = self.grounder.ground(description, frame, graph.size)
         if not found:
             return None
         x, y, confidence = found
