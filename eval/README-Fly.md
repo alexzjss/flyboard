@@ -68,8 +68,9 @@ O envio executa em um notebook **privado**, com Tesla T4 e Internet; o token
 `KGAT_` pode ser fornecido em `KAGGLE_API_TOKEN` e o usuário em `KAGGLE_USERNAME`.
 A saída guarda o adaptador, o GGUF experimental (sem alterar o modelo padrão)
 e os relatórios `l11-run.json`, `l9-eval.json` e `l11-eval.json`.
-Se só a exportação falhar, use `python -m train.fly_l11_kaggle --resume-export CAMINHO`
-com o `l11-adapter.zip` em um novo notebook Kaggle.
+Se a exportação falhar depois de salvar o adaptador, rode
+`python -m scripts.push_l11_kaggle --resume-source USUARIO/flyboard-l11-next-step`
+para exportar e avaliar sem treinar de novo.
 
 Gere o corpus determinístico localmente com
 `python -m train.fly_l11_data --output data/l11`. Cada episódio fica inteiro em

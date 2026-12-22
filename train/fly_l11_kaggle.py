@@ -44,8 +44,10 @@ def export_model(work, adapter, output):
     converter = work / "converter"
     module("uv", "venv", "--python", "3.12", converter)
     python = converter / "bin/python"
-    module("uv", "pip", "install", "--python", python, "-r",
-           source / "requirements/requirements-convert_hf_to_gguf.txt", "protobuf>=6.31")
+    overrides = work / "converter-overrides.txt"
+    overrides.write_text("protobuf>=6.31.1,<7\n", encoding="utf-8")
+    module("uv", "pip", "install", "--python", python, "--overrides", overrides, "-r",
+           source / "requirements/requirements-convert_hf_to_gguf.txt")
     binary = download_llama(work, f"llama-{LLAMA}-bin-ubuntu-x64", work / "cpu", f"llama-{LLAMA}")
     f16 = merge / "l11-f16.gguf"
     run(python, source / "convert_hf_to_gguf.py", merge / "merged-hf", "--outfile", f16,
@@ -137,6 +139,22 @@ def train(work, output, l9_archive, reviewed=None):
     return l11, data, replay / "test.jsonl"
 
 
+def resume(work, output, archive):
+    adapter, data, replay = work / "l11-adapter", work / "l11", work / "l9"
+    shutil.unpack_archive(archive, adapter)
+    for artifact, name in ((archive, "l11-adapter.zip"), (archive.with_name("l11-run.json"), "l11-run.json")):
+        target = output / name
+        if artifact.is_file() and artifact.resolve() != target.resolve():
+            shutil.copyfile(artifact, target)
+    data.mkdir()
+    for split in ("val", "test"):
+        write_rows(data / f"{split}.jsonl", generate(split, DEFAULT_COUNTS[split]))
+    module("playwright", "install", "--with-deps", "chromium")
+    module("train.fly_data", "--output", replay, "--seed", "42", "--count", "0",
+           "--calibration-count", "0", "--test-count", "320")
+    return adapter, data, replay / "test.jsonl"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -144,6 +162,8 @@ def main():
     source.add_argument("--resume-export", type=Path, help="l11-adapter.zip from a finished training run")
     parser.add_argument("--reviewed", type=Path, help="Reviewed training examples from the JSONL ingester")
     args = parser.parse_args()
+    if args.resume_export and args.reviewed:
+        parser.error("--reviewed requires --l9-archive")
     output = Path("/kaggle/working")
     scratch = Path("/kaggle/temp")
     scratch.mkdir(parents=True, exist_ok=True)
@@ -153,11 +173,9 @@ def main():
 
     candidate = output / OUTPUT_NAME
     if args.resume_export:
-        adapter = work / "l11-adapter"
-        shutil.unpack_archive(args.resume_export, adapter)
-        export_model(work, adapter, candidate)
-        return
-    adapter, data, regression = train(work, output, args.l9_archive, args.reviewed)
+        adapter, data, regression = resume(work, output, args.resume_export)
+    else:
+        adapter, data, regression = train(work, output, args.l9_archive, args.reviewed)
     export_model(work, adapter, candidate)
     with candidate.open("rb") as stream:
         print(f"{candidate.name} sha256={hashlib.file_digest(stream, 'sha256').hexdigest()}", flush=True)
