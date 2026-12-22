@@ -184,6 +184,18 @@ def test_replayed_search_updates_the_result_in_the_current_window():
     assert script.contexts[-2].previous_result == second
 
 
+def test_search_remembers_result_with_track_and_artist():
+    song, label = "Minha Faixa", "Minha Faixa — A Banda"
+    desktop = Desktop("spotify.exe", [[search_box()], [control("result", label, role="listitem")],
+                                      [Node("status", "status", f"Playing {label}")]])
+    script = Script(set_text(song), key("enter"), NextDecision("done"), invoke("result"), NextDecision("done"))
+    kernel = Kernel(desktop, ScriptedIO([True, True]), next_step=script)
+    assert kernel.command(f'pesquise "{song}"').ok
+    assert kernel.command("dá play nela").ok
+    assert script.contexts[-2].previous_result == label
+    assert len(kernel.io.prompts) == 2
+
+
 @pytest.mark.parametrize(("control_", "step", "label"), [
     (control("other", "Unrelated control"), invoke("other"), "Unrelated control"),
     (search_box(), set_text("Flyboard"), "Buscar"),

@@ -219,10 +219,13 @@ class InAppLoop:
             return
         _, previous = self.memory.get(identity, ("", ""))
         label = previous if is_follow_up(request) else ""
+        search = _SEARCH_GOAL.search(request)
+        query = search[1].strip(' .!?"“”') if search else ""
 
         def matches(node):
             return bool(node.name and node.role in _RESULT_ROLES and "offscreen" not in node.states
-                        and (_mentions(request, node.name) or (previous and _fold(previous) == _fold(node.name))))
+                        and (_mentions(request, node.name) or (query and _mentions(node.name, query))
+                             or (previous and _fold(previous) == _fold(node.name))))
 
         for index, (before, after) in run.observations.items():
             step = program.steps[index]
