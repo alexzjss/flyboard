@@ -34,25 +34,29 @@ Os serviços escutam só em `127.0.0.1`. Nenhuma tela, áudio ou texto sai do se
 
 ## Instalação (Windows)
 
-No PowerShell:
+No Prompt de Comando (cmd):
 
-```powershell
+```bat
 git clone https://github.com/alexzjss/flyboard.git
 cd flyboard
-powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1
+scripts\install_windows.cmd
 ```
 
 O instalador:
 - prepara o Python;
 - baixa o modelo Flyboard (~740 MB) e o reconhecimento de voz (~490 MB), conferindo o SHA-256 de cada arquivo;
-- baixa o llama.cpp com CUDA;
+- baixa o llama.cpp e as bibliotecas de voz para CUDA se detectar uma GPU NVIDIA;
 - cria o atalho **Flyboard** na Área de Trabalho.
 
-Sem GPU NVIDIA, acrescente `-Cpu`.
+Para forçar CPU, use `scripts\install_windows.cmd -Cpu`. Os pesos de visão L2v‑2 estão no
+[dataset privado do Kaggle](https://www.kaggle.com/datasets/alexdejesussantana/flyboard-l2v2-gguf).
+Se a sua conta autenticada tem acesso a ele, use `scripts\install_windows.cmd -VisionFromKaggle`.
 
 ## Uso
 
-Abra pelo atalho, ou rode `scripts\start_flyboard.ps1`. Isso sobe o modelo local em `127.0.0.1:8091` e abre o Flyboard. Ao sair, o modelo é encerrado.
+Abra pelo atalho, ou rode `scripts\start_flyboard.cmd`. Isso sobe o modelo local de texto em
+`127.0.0.1:8091` e, se os pesos estiverem instalados, o de visão em `127.0.0.1:8093`.
+Ao sair, os servidores são encerrados. Se faltar VRAM, use `scripts\start_flyboard.cmd -VisionCpu`.
 
 Ele fica na bandeja do sistema, com um painel discreto que mostra o que está fazendo.
 
@@ -65,7 +69,7 @@ Ele fica na bandeja do sistema, com um painel discreto que mostra o que está fa
 | **F6** / **F7** | Confirmar / recusar uma ação sensível |
 | **Pause** | Parar imediatamente |
 
-Sem microfone, use o modo console: rode `scripts\start_flyboard.ps1 -NoGui` e digite os pedidos.
+Sem microfone, use o modo console: rode `scripts\start_flyboard.cmd -NoGui` e digite os pedidos.
 
 ### Comandos de sistema (Windows)
 
@@ -107,7 +111,7 @@ A T4 não é a GTX 1650 Super; as medições no PC-alvo estão pendentes.
 ## Limitações atuais
 
 - **Windows real:** a validação está em andamento. Os testes automatizados rodam no navegador (Chromium).
-- **Visão (L2v):** vem desligada até atingir ≥ 80% de acerto.
+- **Visão (L2v):** exige os pesos L2v‑2 e um servidor de visão ativo; sem eles, o texto continua funcionando.
 - **macOS:** planejado.
 
 ## Desenvolvimento

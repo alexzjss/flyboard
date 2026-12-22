@@ -45,3 +45,20 @@ def test_fetch_models_replaces_a_corrupt_file(tmp_path):
 
     assert fetch_models.fetch_file(item, model_dir) == "downloaded"
     assert target.read_bytes() == b"correct bytes"
+
+
+def test_vision_download_stages_and_publishes_both_gguf_files(tmp_path, monkeypatch):
+    calls = []
+
+    def download(command, *, check):
+        calls.append(command)
+        assert check and command[1:5] == ["datasets", "download", "-d", fetch_models.VISION_DATASET]
+        directory = Path(command[command.index("-p") + 1])
+        for name in fetch_models.VISION_FILES:
+            (directory / name).write_bytes(b"GGUF" + bytes(20))
+
+    monkeypatch.setattr(fetch_models.subprocess, "run", download)
+    assert fetch_models.fetch_vision(tmp_path) == "downloaded"
+    assert fetch_models.fetch_vision(tmp_path) == "present"
+    assert len(calls) == 1
+    assert {p.name for p in (tmp_path / "flyboard").iterdir()} == set(fetch_models.VISION_FILES.values())
