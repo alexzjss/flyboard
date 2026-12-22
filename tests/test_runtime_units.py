@@ -116,6 +116,21 @@ def test_rule_layer_quotes_protect_values_and_unknown_targets_abstain():
     assert layer.propose(Request("qual a previsão do tempo?"), FORM) is None
 
 
+def test_notepad_focus_prefers_editor_over_stale_winui_containers():
+    nodes = (
+        Node("window", "window", "Notepad"),
+        Node("pane", "group", parent="window", states=frozenset({"focused"})),
+        Node("editor", "textbox", "Editor de texto", parent="pane",
+             states=frozenset({"editable", "focused", "multiline"})),
+        Node("other", "group", parent="window", states=frozenset({"focused"})),
+        Node("disabled", "group", parent="window", states=frozenset({"disabled", "focused"})),
+    )
+    graph = {node.id: node for node in nodes}
+    assert UIGraph(graph).focused == nodes[2]
+    assert UIGraph(graph, focus_id="editor").focused == nodes[2]
+    assert UIGraph(graph, focus_id="other").focused == nodes[3]
+
+
 def test_router_threshold_rises_with_risk():
     class Fixed:
         name = "L1"
