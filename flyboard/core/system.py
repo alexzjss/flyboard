@@ -19,6 +19,11 @@ class SystemOp(str, Enum):
     WIFI = "wifi"
     WIFI_CONNECT = "wifi_connect"
     AIRPLANE = "airplane"
+    SWITCH_TAB = "switch_tab"
+    CLOSE_TAB = "close_tab"
+    CYCLE_TAB = "cycle_tab"
+    SWITCH_WINDOW = "switch_window"
+    CLOSE_WINDOW = "close_window"
 
 
 SYSTEM_OPS = frozenset(op.value for op in SystemOp)
@@ -37,13 +42,19 @@ SETTINGS_PAGES = {
 
 
 def needs_confirmation(op: str, value: str) -> bool:
-    return op in {"wifi_connect", "airplane"} or (op == "wifi" and value != "on")
+    return op in {"wifi_connect", "airplane", "close_window", "close_tab"} or (op == "wifi" and value != "on")
 
 
 class SystemResult(Enum):
     VERIFIED = "verified"
     UNVERIFIED = "unverified"
     UNAVAILABLE = "unavailable"
+
+
+class SystemAmbiguous(Exception):
+    def __init__(self, choices: tuple[str, ...]) -> None:
+        self.choices = choices
+        super().__init__(", ".join(choices))
 
 
 @dataclass(frozen=True)
@@ -66,6 +77,11 @@ class SystemAction:
         if kind in {SystemOp.SEARCH, SystemOp.SEARCH_EXPLORER, SystemOp.SEARCH_BROWSER, SystemOp.SEARCH_START} \
                 and 0 < len(value.strip()) <= 160 and value.isprintable():
             return cls(kind, value.strip())
+        if kind in {SystemOp.SWITCH_TAB, SystemOp.CLOSE_TAB, SystemOp.SWITCH_WINDOW, SystemOp.CLOSE_WINDOW}:
+            if 0 < len(value.strip()) <= 160 and value.isprintable():
+                return cls(kind, value.strip())
+        if kind is SystemOp.CYCLE_TAB and value in {"next", "previous"}:
+            return cls(kind, value)
         if kind is SystemOp.SETTINGS and value in SETTINGS_PAGES:
             return cls(kind, value)
         if kind in {SystemOp.WIFI, SystemOp.AIRPLANE} and value in {"on", "off"}:

@@ -1,0 +1,87 @@
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from flyboard.core.graph import Node, UIGraph
+from flyboard.core.io import ScriptedIO
+from flyboard.core.safety import CancelToken
+from flyboard.core.system import SystemAction, SystemResult
+from flyboard.kernel import Kernel
+from flyboard.platform import windows_navigation as nav
+
+
+@pytest.fixture
+def desktop(monkeypatch):
+    monkeypatch.setattr(nav, "_until", lambda cancel, effect, **_: effect())
+    nodes = {node.id: node for node in (
+        Node("window", "window", "Mozilla Firefox"),
+        Node("toolbar", "toolbar", "Tabs Toolbar", parent="window"),
+        Node("strip", "group", parent="toolbar"),
+        Node("a", "tab", "Mozilla Support", parent="strip", states=frozenset({"selected"}),
+             actions=frozenset({"invoke"})),
+        Node("b", "tab", "Documentação Python", parent="strip", actions=frozenset({"invoke"})),
+        Node("close", "button", "Close Tab", parent="b", actions=frozenset({"invoke"})),
+    )}
+    win = SimpleNamespace(window=lambda: (1, None), process_name=lambda _: "firefox.exe")
+    platform = SimpleNamespace(_win=win, cancel=CancelToken(), snapshot=lambda: UIGraph(dict(nodes)))
+
+    def invoke(node):
+        if node.id == "close":
+            del nodes["b"]
+        else:
+            for key in ("a", "b"):
+                nodes[key] = replace(nodes[key], states=frozenset({"selected"} if key == node.id else {}))
+
+    platform.invoke = Mock(side_effect=invoke)
+    platform.system_action = lambda action: nav.navigate(platform, action)
+    return platform
+
+
+def test_firefox_tab_selection_and_close_verify_the_target(desktop):
+    io = ScriptedIO([True])
+    kernel = Kernel(desktop, io)
+    assert kernel.command("mude para a aba documentação").ok
+    assert "selected" in desktop.snapshot().get("b").states
+    assert kernel.command("previous tab").ok
+    assert "selected" in desktop.snapshot().get("a").states
+    assert kernel.command("feche a aba documentação").ok
+    assert desktop.snapshot().get("b") is None
+    assert len(io.prompts) == 1
+
+
+def test_tab_ambiguity_lists_options_and_does_not_invoke(desktop):
+    before = desktop.snapshot()
+    desktop.snapshot = lambda: UIGraph({**before.nodes, "other": replace(before.get("b"), id="other")})
+    io = ScriptedIO()
+    result = Kernel(desktop, io).command("switch to tab documentação")
+    assert not result.ok and "Qual você quis dizer?" in io.messages[0]
+    desktop.invoke.assert_not_called()
+
+
+def test_window_close_requires_confirmation_and_verifies_disappearance(desktop):
+    win = desktop._win
+    win.named_windows = lambda: [(2, "Relatório - Bloco de notas")]
+    win.request_close = Mock(return_value=True)
+    win.user = SimpleNamespace(IsWindow=lambda _: True)
+    io = ScriptedIO([False, True, True])
+    kernel = Kernel(desktop, io)
+    assert kernel.command("feche a janela Relatório").reason == "declined"
+    win.request_close.assert_not_called()
+    assert kernel.command("close window Relatório").reason == "unverified"
+    win.user.IsWindow = lambda _: False
+    assert kernel.command("close window Relatório").ok
+
+
+def test_zen_title_fallback_is_bounded_and_only_verifies_matching_title(desktop):
+    win = desktop._win
+    win.process_name = lambda _: "zen.exe"
+    title = ["Start — Zen"]
+    win.title = lambda _: title[-1]
+    desktop.snapshot = lambda: UIGraph({})
+    desktop.press = Mock(side_effect=lambda _: title.append(f"Page {len(title)} — Zen"))
+    assert nav.navigate(desktop, SystemAction.parse("switch_tab", "Page 2")) is SystemResult.VERIFIED
+    assert desktop.press.call_count == 2
+    assert nav.navigate(desktop, SystemAction.parse("switch_tab", "not present")) is SystemResult.UNVERIFIED
+    assert desktop.press.call_count == 2 + nav._CYCLE_LIMIT

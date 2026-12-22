@@ -14,7 +14,7 @@ from typing import Protocol
 from flyboard.core.graph import Node, UIGraph
 from flyboard.core.io import UserIO
 from flyboard.core.safety import Cancelled, CancelToken, Envelope, Risk, classify, classify_target
-from flyboard.core.system import SYSTEM_OPS, SystemAction, SystemResult
+from flyboard.core.system import SYSTEM_OPS, SystemAction, SystemAmbiguous, SystemResult
 from flyboard.dsl.ast import Program, Step, render
 from flyboard.dsl.parser import dump_step
 from flyboard.platform.base import ActionUnavailable, KillSwitch, Platform
@@ -34,7 +34,7 @@ _VERBS = {"invoke": "acionar", "key": "pressionar", "set": "preencher", "type": 
           "open_app": "abrir aplicativo", "focus_app": "focar aplicativo", "search": "pesquisar",
           "search_explorer": "pesquisar no Explorador",
           "settings": "abrir Configurações", "wifi": "alterar Wi-Fi para", "wifi_connect": "conectar à rede",
-          "airplane": "alterar modo avião para"}
+          "airplane": "alterar modo avião para", "close_window": "fechar a janela", "close_tab": "fechar a aba"}
 _REGROUND_TOLERANCE_PX = 4
 
 
@@ -290,7 +290,12 @@ class Interpreter:
                 return graph
             trace.confirmed = prompt
         self.cancel.check()
-        result = dispatch(action)
+        try:
+            result = dispatch(action)
+        except SystemAmbiguous as error:
+            self.io.notify(f"Qual você quis dizer? {', '.join(error.choices)}.")
+            trace.reason = UNAVAILABLE
+            return graph
         if result is SystemResult.UNAVAILABLE:
             trace.reason = UNAVAILABLE
             return graph

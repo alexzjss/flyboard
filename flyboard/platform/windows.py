@@ -167,6 +167,8 @@ class _Win32:
         self._bind(self.user, "SetThreadDpiAwarenessContext", wt.HANDLE, wt.HANDLE)
         self._bind(self.user, "GetForegroundWindow", wt.HWND)
         self._bind(self.user, "GetWindowTextW", ct.c_int, wt.HWND, wt.LPWSTR, ct.c_int)
+        self._bind(self.user, "IsWindow", wt.BOOL, wt.HWND)
+        self._bind(self.user, "PostMessageW", wt.BOOL, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
         self._bind(self.user, "GetWindowThreadProcessId", wt.DWORD, wt.HWND, ct.POINTER(wt.DWORD))
         self._bind(self.user, "IsWindowVisible", wt.BOOL, wt.HWND)
         self._bind(self.user, "IsWindowEnabled", wt.BOOL, wt.HWND)
@@ -270,6 +272,21 @@ class _Win32:
 
         self.user.EnumWindows(collect, 0)
         return matches
+
+    def named_windows(self) -> list[tuple[int, str]]:
+        matches = []
+
+        @self._enum_callback
+        def collect(hwnd, _):
+            if self.is_app_window(hwnd) and (title := self.title(hwnd)):
+                matches.append((hwnd, title))
+            return True
+
+        self.user.EnumWindows(collect, 0)
+        return matches
+
+    def request_close(self, hwnd: int) -> bool:
+        return bool(self.user.PostMessageW(hwnd, 0x0010, 0, 0))
 
     def activate(self, hwnd: int) -> None:
         if self.user.IsIconic(hwnd):
@@ -952,6 +969,11 @@ class UIAPlatform:
         self._call("act", "invoke", node)
 
     def system_action(self, action: SystemAction) -> SystemResult:
+        if action.op in {SystemOp.SWITCH_TAB, SystemOp.CLOSE_TAB, SystemOp.CYCLE_TAB,
+                         SystemOp.SWITCH_WINDOW, SystemOp.CLOSE_WINDOW}:
+            from flyboard.platform.windows_navigation import navigate
+
+            return navigate(self, action)
         if action.op is SystemOp.VOLUME:
             from flyboard.platform.windows_system import volume
 

@@ -104,6 +104,22 @@ def element_query(command: str) -> str | None:
 
 def _system_step(text: str, *, explorer: bool = False, search_text: str | None = None) -> Step | None:
     folded = _fold(text.rstrip(".!"))
+    for pattern, op in (
+        (r"(?:mude para|v[aá] para|switch to|go to) (?:a |o |the )?(?:aba|tab) (.+)", "switch_tab"),
+        (r"(?:feche|close) (?:a |the )?(?:aba|tab) (.+)", "close_tab"),
+        (r"(?:mude para|v[aá] para|switch to|go to) (?:a |the )?(?:janela|window) (.+)", "switch_window"),
+        (r"(?:feche|close) (?:a |the )?(?:janela|window) (.+)", "close_window"),
+    ):
+        if match := re.fullmatch(pattern, text, re.IGNORECASE):
+            target = match[1].strip()
+            if 0 < len(target) <= 160 and target.isprintable():
+                return Step(op, text=quote(target), intent=quote(text))
+    for pattern, direction in (
+        (r"(?:proxima aba|aba seguinte|next tab)", "next"),
+        (r"(?:anterior aba|aba anterior|previous tab)", "previous"),
+    ):
+        if re.fullmatch(pattern, folded):
+            return Step("cycle_tab", text=direction, intent=quote(text))
     if match := re.fullmatch(
             r"(?:abra|open) (?:as |the )?(?:configuracoes|settings)(?:(?: de| do| for)?) (.+)", folded):
         pages = {"wi-fi": "wifi", "wifi": "wifi", "modo aviao": "airplane", "airplane mode": "airplane",

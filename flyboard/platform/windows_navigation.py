@@ -1,0 +1,121 @@
+"""Verified tab and window actions on the Windows desktop."""
+from __future__ import annotations
+
+from flyboard.core.graph import norm
+from flyboard.core.system import SystemAction, SystemAmbiguous, SystemOp, SystemResult
+from flyboard.platform.base import ActionUnavailable
+from flyboard.platform.windows_system import _until
+from flyboard.router.rules import similarity
+
+_BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "zen.exe"}
+_CLOSE_LABELS = {"close", "close tab", "fechar", "fechar aba", "fechar guia"}
+_CYCLE_LIMIT = 12
+
+
+def _match(query, candidates):
+    ranked = sorted(((similarity(query, name), key, name) for key, name in candidates),
+                    key=lambda item: -item[0])
+    if not ranked or ranked[0][0] < .68:
+        return None
+    matches = [(key, name) for score, key, name in ranked if score >= max(.68, ranked[0][0] - .08)]
+    if len(matches) > 1:
+        raise SystemAmbiguous(tuple(name for _, name in matches[:5]))
+    return matches[0][0]
+
+
+def _tabs(graph):
+    return [node for node in graph if node.role == "tab" and not {"disabled", "offscreen"} & node.states]
+
+
+def _window(platform, action):
+    win, query = platform._win, str(action.value)
+    target = _match(query, win.named_windows())
+    if target is None:
+        return SystemResult.UNAVAILABLE
+    platform.cancel.check()
+    if action.op is SystemOp.CLOSE_WINDOW:
+        if not win.request_close(target):
+            return SystemResult.UNAVAILABLE
+        return (SystemResult.VERIFIED if _until(platform.cancel, lambda: not win.user.IsWindow(target))
+                else SystemResult.UNVERIFIED)
+    else:
+        win.activate(target)
+        return (SystemResult.VERIFIED if _until(platform.cancel, lambda: win.window()[0] == target)
+                else SystemResult.UNVERIFIED)
+
+
+def _browser_cycle(platform, action, hwnd):
+    win = platform._win
+    if win.process_name(hwnd) not in _BROWSERS or action.op is SystemOp.CLOSE_TAB:
+        return SystemResult.UNAVAILABLE
+    start = win.title(hwnd)
+    if action.op is SystemOp.SWITCH_TAB and _match(str(action.value), [(True, start)]):
+        return SystemResult.VERIFIED
+    limit = _CYCLE_LIMIT if action.op is SystemOp.SWITCH_TAB else 1
+    key = "ctrl+shift+tab" if action.value == "previous" else "ctrl+tab"
+    title = start
+    try:
+        for _ in range(limit):
+            if win.window()[0] != hwnd:
+                break
+            platform.press(key)
+            changed = _until(platform.cancel, lambda: (
+                win.title(hwnd) if win.window()[0] == hwnd and win.title(hwnd) != title else ""
+            ), seconds=.35)
+            if not changed or changed == start:
+                break
+            if action.op is SystemOp.CYCLE_TAB or _match(str(action.value), [(True, changed)]):
+                return SystemResult.VERIFIED
+            title = changed
+    except ActionUnavailable:
+        pass
+    return SystemResult.UNVERIFIED
+
+
+def navigate(platform, action: SystemAction) -> SystemResult:
+    if action.op in {SystemOp.SWITCH_WINDOW, SystemOp.CLOSE_WINDOW}:
+        return _window(platform, action)
+    hwnd, _ = platform._win.window()
+    graph = platform.snapshot()
+    if not hwnd or platform._win.window()[0] != hwnd:
+        return SystemResult.UNAVAILABLE
+    tabs = _tabs(graph)
+    if not tabs and not any(node.role == "tab" for node in graph):
+        return _browser_cycle(platform, action, hwnd)
+    if action.op is SystemOp.CYCLE_TAB:
+        selected = [node for node in tabs if "selected" in node.states]
+        if len(selected) != 1:
+            return SystemResult.UNAVAILABLE
+        group = [node for node in tabs if node.parent == selected[0].parent]
+        offset = 1 if action.value == "next" else -1
+        target = group[(group.index(selected[0]) + offset) % len(group)]
+    else:
+        target = graph.get(_match(str(action.value), ((node.id, node.name) for node in tabs)))
+        if target is None:
+            return SystemResult.UNAVAILABLE
+
+    close = action.op is SystemOp.CLOSE_TAB
+    control = target
+    if close:
+        controls = [node for node in graph if node.role == "button" and norm(node.name) in _CLOSE_LABELS
+                    and "invoke" in node.actions and target in graph.ancestors(node)]
+        if len(controls) != 1:
+            return SystemResult.UNAVAILABLE
+        control = controls[0]
+    elif "selected" in target.states:
+        return SystemResult.VERIFIED
+    if "invoke" not in control.actions or platform._win.window()[0] != hwnd:
+        return SystemResult.UNAVAILABLE
+    platform.cancel.check()
+    platform.invoke(control)
+
+    def effect():
+        if platform._win.window()[0] != hwnd:
+            return False
+        fresh = platform.snapshot()
+        if platform._win.window()[0] != hwnd:
+            return False
+        node = fresh.get(target.id)
+        return node is None if close else node is not None and "selected" in node.states
+
+    return SystemResult.VERIFIED if _until(platform.cancel, effect) else SystemResult.UNVERIFIED
