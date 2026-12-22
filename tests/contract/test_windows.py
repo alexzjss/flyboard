@@ -48,6 +48,7 @@ def test_unicode_batch_uses_utf16_units_without_return_key():
 @pytest.mark.parametrize(("property_id", "event_id"), [(30055, None), (None, 20008)])
 def test_scroll_and_layout_events_refresh_descendant_geometry(property_id, event_id):
     api = Mock()
+    api.GetFocusedElementBuildCache.return_value = None
     client = Mock()
     client.CreateObject.return_value = api
     uia = Mock()
@@ -65,7 +66,7 @@ def test_scroll_and_layout_events_refresh_descendant_geometry(property_id, event
         "2": _Entry(Node("2", "group", parent="1"), sender, ("3",)),
         "3": _Entry(Node("3", "button", bbox=Rect(0, 400, 40, 430), parent="2"), None, ()),
     }
-    before = tree._publish()
+    before = tree._publish("")
     tree._watch("root")
 
     def read(element, parent, dest):
@@ -95,6 +96,7 @@ def test_scroll_and_layout_events_refresh_descendant_geometry(property_id, event
 
 def _mock_tree(hwnd=17):
     api = Mock()
+    api.GetFocusedElementBuildCache.return_value = None
     client = Mock()
     client.CreateObject.return_value = api
 

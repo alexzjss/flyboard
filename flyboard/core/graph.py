@@ -51,6 +51,7 @@ class UIGraph:
     nodes: Mapping[str, Node]
     size: tuple[int, int] = (0, 0)  # pixel extent that bboxes and pointer coordinates refer to
     epoch: int = 0
+    focus_id: str = ""
 
     def __iter__(self) -> Iterator[Node]:
         return iter(self.nodes.values())
@@ -63,12 +64,13 @@ class UIGraph:
 
     @property
     def focused(self) -> Node | None:
-        """Deepest focused node (containers may also report focus)."""
-        found = None
-        for node in self:
-            if "focused" in node.states:
-                found = node
-        return found
+        """Prefer the platform's focus identity over cached focus flags."""
+        if authoritative := self.get(self.focus_id):
+            return authoritative
+        parents = {node.parent for node in self}
+        candidates = (node for node in reversed(tuple(self))
+                      if "focused" in node.states and not {"disabled", "offscreen"} & node.states)
+        return max(candidates, key=lambda node: ("editable" in node.states, node.id not in parents), default=None)
 
     def ancestors(self, node: Node) -> Iterator[Node]:
         seen = set()
