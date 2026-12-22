@@ -447,6 +447,23 @@ def test_skill_repair(change):
     assert desk.invoked == [edited.id]
 
 
+def test_hands_free_skill_repairs_a_renamed_field_after_writing_first_field():
+    window = Node("window", "window", "Form")
+    name = control("name", "textbox", "Nome", "window", "set_value")
+    email = control("email", "textbox", "E-mail", "window", "set_value")
+    desk = Desk(window, name, email)
+    io = ScriptedIO()
+    kernel = Kernel(desk, io)
+    assert kernel.command('preencha Nome com "Ana" e E-mail com "ana@example.com"').compiled
+
+    desk.show(window, name, replace(email, name="Seu e-mail"))
+    outcome = kernel.command('preencha Nome com "Bia" e E-mail com "bia@example.com"', continuous=True)
+    assert outcome.ok and outcome.repaired and outcome.layer == "L0+L1"
+    assert desk.snapshot().get("name").value == "Bia"
+    assert desk.snapshot().get("email").value == "bia@example.com"
+    assert not io.prompts
+
+
 def test_unnamed_dialog_button_uses_resolved_ancestry():
     window = Node("window", "window", "Screen A")
     dialog = control("dialog", "dialog", "Settings")

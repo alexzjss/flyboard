@@ -166,7 +166,7 @@ class Kernel:
             # A step that failed its post-condition has already acted: never run it a second time.
             acted = run.traces[-1].method not in ("", "none")
             if proposal.skill:
-                if run.reason in REPAIRABLE and not acted and not continuous and self._repair(proposal, run, outcome):
+                if run.reason in REPAIRABLE and not acted and self._repair(proposal, run, outcome):
                     break
                 self.store.record(proposal.skill, ok=False)
             # Another layer may retry from scratch only while nothing has been changed yet.
