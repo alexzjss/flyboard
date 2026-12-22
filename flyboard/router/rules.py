@@ -23,9 +23,6 @@ _SCROLL = r"role|rolar|rola|scroll"
 _KEY = r"aperte|pressione|tecle|use|press|hit"
 _NEXT = r"pr[oó]xim[oa]|seguinte|next"
 _PREVIOUS = r"anterior|previous|prev"
-_SYSTEM_VERBS = (r"ajuste|defina|coloque|abaixe|baixe|mudo|silencie|re[aá]tive|play|pause|retome|mute|unmute|set|pule|volte|"
-                 r"v[aá] para|switch to|"
-                 r"pesquise|procure|search|foque|focus|ligue|desligue|conecte|connect|turn")
 _VERBS = "|".join((_CLICK, _WRITE, _FILL, _OFF, _ON, _SELECT, _OPEN, _SCROLL, _KEY, _NEXT, _PREVIOUS))
 _COMMAND_START = re.compile(rf"(?:{_VERBS})\b", re.IGNORECASE)
 _SEARCH = re.compile(r"(?:pesquise|procure|search)(?: por| for)?\s+(.+)", re.IGNORECASE)
@@ -35,14 +32,14 @@ _RELATIVE = re.compile(rf"(?:(?:v[aá]|go)\s+(?:para|to)\s+{_ART})?(?P<t>{_NEXT}
 _FIELD = r"(?:(?:o|a|the)\s+)?(?:(?:campo|field|caixa)\s+)?"
 
 
-def _command_split(verbs: str) -> re.Pattern:
+def _command_split(starter: str) -> re.Pattern:
     return re.compile(
         rf"(\s*(?:;|,?\s+e\s+depois\s+|,?\s+depois\s+|,?\s+ent[ãa]o\s+|,?\s+and\s+then\s+|,?\s+then\s+"
-        rf"|,?\s+(?:e|and)\s+(?=(?:{verbs})\b))\s*)", re.IGNORECASE)
+        rf"|,?\s+(?:e|and)\s+(?={starter}))\s*)", re.IGNORECASE)
 
 
-_SPLIT = _command_split(_VERBS)
-_SYSTEM_SPLIT = _command_split(f"{_VERBS}|{_SYSTEM_VERBS}")
+_SPLIT = _command_split(rf"(?:{_VERBS})\b")
+_POSSIBLE_SPLIT = _command_split(r"\S")
 _BARE_CONJUNCTION = re.compile(r"\s*,?\s*(?:e|and)\s+", re.IGNORECASE)
 _EXPLICIT_CLICK = re.compile(rf"(?:{_CLICK})\s+(?:em|no|na|on)\s+", re.IGNORECASE)
 _PATTERNS = (
@@ -287,7 +284,7 @@ class RuleLayer:
             literal = quote(env[hole.strip("{}")])
             return quote(restore(fragment)).replace(literal, hole, 1)
 
-        clauses = (_SYSTEM_SPLIT if self.system else _SPLIT).split(text)
+        clauses = (_POSSIBLE_SPLIT if self.system else _SPLIT).split(text)
         if self.system:
             parts, clauses = clauses, clauses[:1]
             for separator, right in zip(parts[1::2], parts[2::2]):

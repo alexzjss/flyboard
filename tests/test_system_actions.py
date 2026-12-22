@@ -245,17 +245,24 @@ def test_open_uses_topmost_window_when_chrome_has_multiple_windows():
 
 
 @pytest.mark.parametrize("system", [False, True])
-def test_type_keeps_system_words_as_literal_text(system):
-    proposal = RuleLayer(system=system).propose(Request("digite play and pause"), UIGraph({}))
+@pytest.mark.parametrize("verb", ["digite", "type"])
+def test_type_keeps_system_words_as_literal_text(system, verb):
+    proposal = RuleLayer(system=system).propose(Request(f"{verb} play and pause"), UIGraph({}))
     assert [step.op for step in proposal.program.steps] == ["type"]
     assert proposal.env == {"v1": "play and pause"}
 
 
 @pytest.mark.parametrize("query", ["Play and Pause Music", "Design and Open Source"])
-def test_windows_search_keeps_command_words_in_query(query):
-    proposal = RuleLayer(system=True).propose(Request(f"pesquise {query}"), UIGraph({}))
+@pytest.mark.parametrize("verb", ["pesquise", "search for"])
+def test_windows_search_keeps_command_words_in_query(query, verb):
+    proposal = RuleLayer(system=True).propose(Request(f"{verb} {query}"), UIGraph({}))
     step, = proposal.program.steps
     assert step.op == "search" and render(step.text, proposal.env) == query
+
+
+def test_conjunction_uses_the_actual_windows_command_grammar():
+    proposal = RuleLayer(system=True).propose(Request("set volume to 35 and resume playback"), UIGraph({}))
+    assert [(step.op, step.text) for step in proposal.program.steps] == [("volume", "35"), ("media", "play")]
 
 
 def test_windows_search_can_be_followed_by_an_explicit_command():
