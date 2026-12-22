@@ -33,6 +33,10 @@ COMMIT_STEMS = re.compile(
     r"|(?:restore|restaurar)\s+(?:backup|data|dados|system|sistema|defaults|padrao)\b)",
     re.IGNORECASE)
 NAVIGATE_ROLES = frozenset({"tab", "menu", "menuitem", "link", "heading", "listitem", "combobox"})
+_CLOSE_SHORTCUTS = {
+    (frozenset({"alt"}), "f4"), (frozenset({"ctrl"}), "f4"), (frozenset({"ctrl"}), "q"),
+    (frozenset({"ctrl"}), "w"), (frozenset({"ctrl", "shift"}), "w"),
+}
 
 
 def _fold(text: str) -> str:
@@ -55,6 +59,10 @@ def classify(op: str, label: str = "", role: str = "", graph: UIGraph | None = N
     if op in {"set", "type", "toggle", "volume", "media", "wifi"}:
         return Risk.EDIT
     if op == "key":
+        *modifiers, key = (part.strip() for part in label.casefold().split("+"))
+        chord = frozenset("ctrl" if part == "control" else part for part in modifiers), key
+        if chord in _CLOSE_SHORTCUTS:
+            return Risk.COMMIT
         focused = graph.focused if graph else None
         if (focused is not None and (focused.role == "button" or "invoke" in focused.actions)
                 and (label == " " or label.rsplit("+", 1)[-1].strip().lower() == "space")

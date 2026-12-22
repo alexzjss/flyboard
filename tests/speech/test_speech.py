@@ -130,6 +130,16 @@ def test_hands_free_close_still_requires_confirmation():
     assert len(io.prompts) == 1
 
 
+@pytest.mark.parametrize("shortcut", ["Alt+F4", "Ctrl+W", "Ctrl+Shift+W", "Shift+Control+W", "Ctrl+Q", "Ctrl+F4"])
+def test_hands_free_close_shortcuts_require_confirmation(shortcut):
+    io = ScriptedIO()
+    platform = SimpleNamespace(snapshot=lambda: UIGraph({}), press=Mock())
+    kernel = Kernel(platform, io)
+    assert kernel.handle(Utterance(f"press {shortcut}", CONTINUOUS)).reason == "declined"
+    platform.press.assert_not_called()
+    assert len(io.prompts) == 1
+
+
 def test_cuda_transcribe_error_retries_on_cpu_and_stays_there(monkeypatch):
     devices = []
     warnings = []
