@@ -166,6 +166,7 @@ class _Win32:
         self._bind(self.user, "SetProcessDpiAwarenessContext", wt.BOOL, wt.HANDLE)
         self._bind(self.user, "SetThreadDpiAwarenessContext", wt.HANDLE, wt.HANDLE)
         self._bind(self.user, "GetForegroundWindow", wt.HWND)
+        self._bind(self.user, "GetWindowTextW", ct.c_int, wt.HWND, wt.LPWSTR, ct.c_int)
         self._bind(self.user, "GetWindowThreadProcessId", wt.DWORD, wt.HWND, ct.POINTER(wt.DWORD))
         self._bind(self.user, "IsWindowVisible", wt.BOOL, wt.HWND)
         self._bind(self.user, "IsWindowEnabled", wt.BOOL, wt.HWND)
@@ -217,6 +218,10 @@ class _Win32:
         finally:
             self.kernel.CloseHandle(handle)
         return ""
+
+    def title(self, hwnd: int) -> str:
+        name = ct.create_unicode_buffer(1024)
+        return name.value if self.user.GetWindowTextW(hwnd, name, len(name)) else ""
 
     def window_class(self, hwnd: int) -> str:
         name = ct.create_unicode_buffer(128)

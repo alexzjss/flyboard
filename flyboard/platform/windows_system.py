@@ -170,9 +170,16 @@ def search_explorer(platform, query: str) -> SystemResult:
         platform.insert_text(query)
         if not _until(platform.cancel, lambda: (box := searchbox(focused=True)) and box.value == query):
             return SystemResult.UNVERIFIED
+        before_title = win.title(hwnd)
         platform.press("enter")
-        return (SystemResult.VERIFIED if _until(platform.cancel, lambda: (box := searchbox()) and box.value == query)
-                else SystemResult.UNVERIFIED)
+
+        def results_visible():
+            if win.root_owner(win.window()[0]) != hwnd:
+                return False
+            after_title = win.title(hwnd)
+            return bool(before_title and after_title and before_title != after_title)
+
+        return SystemResult.VERIFIED if _until(platform.cancel, results_visible) else SystemResult.UNVERIFIED
     except ActionUnavailable:
         return SystemResult.UNVERIFIED
 

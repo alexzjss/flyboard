@@ -251,7 +251,8 @@ def test_start_search_never_runs_a_result():
     ("Downloads", 3, []),
     ("wrong", 1, ["ctrl+a"]),
 ])
-def test_explorer_search_only_submits_verified_search_box(monkeypatch, readback, focus_hwnd, expected_keys):
+@pytest.mark.parametrize("shows_results", [False, True])
+def test_explorer_search_only_submits_verified_search_box(monkeypatch, readback, focus_hwnd, expected_keys, shows_results):
     keys = []
     foreground = 1
     box = Node("search", "textbox", value="", automation_id="SearchEditBox", actions=frozenset({"focus"}),
@@ -273,12 +274,13 @@ def test_explorer_search_only_submits_verified_search_box(monkeypatch, readback,
                                      states=frozenset({"editable", "focused"}))})
 
     win = SimpleNamespace(window=lambda: (foreground, None), root_owner=lambda hwnd: {1: 1, 2: 1, 3: 3}[hwnd],
-                          is_app_window=lambda hwnd, exe: hwnd == 1 and exe == "explorer.exe")
+                          is_app_window=lambda hwnd, exe: hwnd == 1 and exe == "explorer.exe",
+                          title=lambda _: "Search Results" if shows_results and "enter" in keys else "Home")
     desktop = SimpleNamespace(_win=win, cancel=CancelToken(), snapshot=lambda: graph,
                               focus=focus, press=keys.append, insert_text=insert)
     monkeypatch.setattr(windows_system, "_until", lambda cancel, check: check())
     result = windows_system.search_explorer(desktop, "Downloads")
-    expected = SystemResult.VERIFIED if "enter" in expected_keys else SystemResult.UNVERIFIED
+    expected = SystemResult.VERIFIED if shows_results and "enter" in expected_keys else SystemResult.UNVERIFIED
     assert result is expected and keys == expected_keys
 
 
