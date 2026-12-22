@@ -48,6 +48,7 @@ class FlyboardApp:
         self._muted = False
         self._speech_checkpoint = (0, False)
         self._active: Future[Outcome | None] | None = None
+        self._active_mode: str | None = None
         self._ready: Future[Product] = Future()
         self._queue: SimpleQueue[tuple[Utterance, Future[Outcome | None], tuple[int, bool]] | None] = SimpleQueue()
         self._worker = Thread(target=self._work, args=(build_product,), name="flyboard-actions")
@@ -72,8 +73,7 @@ class FlyboardApp:
     def _toggle_mute(self) -> None:
         with self._lock:
             self._set_muted(not self._muted)
-            if self._active is not None:
-                self._set_muted(True)
+            if self._muted and self._active_mode == CONTINUOUS:
                 self.overlay.trigger_stop()
 
     def stop(self) -> None:
@@ -137,6 +137,7 @@ class FlyboardApp:
             checkpoint = self._checkpoint()
             self.overlay.set_state(state, generation=checkpoint[0])
             self._active = result
+            self._active_mode = utterance.mode
             if self._microphone:
                 self._microphone.suspend(True)
             self._queue.put((utterance, result, checkpoint))
@@ -162,6 +163,7 @@ class FlyboardApp:
                         self.overlay.notify(f"Falha ao executar o pedido: {exc}")
                 with self._lock:
                     self._active = None
+                    self._active_mode = None
                     if self._microphone:
                         self._microphone.suspend(False)
                     self.overlay.set_state(self._idle_state(), stopped=self.cancel.cancelled)
