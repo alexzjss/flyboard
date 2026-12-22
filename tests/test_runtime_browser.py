@@ -216,6 +216,32 @@ def test_visual_approval_expires_if_the_canvas_redraws(page):
     assert not outcome.ok and outcome.reason == "unavailable"
 
 
+def test_visual_approval_survives_a_redraw_outside_the_target_region(page):
+    class Grounder:
+        def ground(self, description, png, size):
+            canvas = next(n for n in page.snapshot() if n.role == "canvas")
+            return canvas.bbox.left + 30, canvas.bbox.top + 30, 0.9
+
+    class RedrawOnApproval(ScriptedIO):
+        def confirm(self, prompt):
+            before = page.snapshot().nodes
+            frame = page.screenshot()
+            page.page.evaluate("""() => {
+                const ctx = document.querySelector('#cv').getContext('2d');
+                ctx.fillStyle = 'blue';
+                ctx.fillRect(160, 0, 40, 60);
+            }""")
+            assert page.snapshot().nodes == before
+            assert page.screenshot() != frame
+            return super().confirm(prompt)
+
+    io = RedrawOnApproval([True])
+    outcome = Kernel(page, io, grounder=Grounder()).command("clique em gravar")
+    assert io.prompts == ["Clicar em gravar aqui?"]
+    assert not outcome.ok and outcome.reason == "unverified"
+    assert status(page) == "Gravando"
+
+
 @pytest.mark.parametrize("op", ["type", "set", "toggle", "focus", "scroll"])
 def test_executor_rejects_nonclick_visual_steps_before_grounding(page, op):
     class Grounder:

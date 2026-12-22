@@ -5,6 +5,7 @@ resolve -> authorise -> act (semantic first, pixels last) -> settle -> verify.
 """
 from __future__ import annotations
 
+import io
 import math
 import time
 from collections.abc import Mapping
@@ -30,6 +31,27 @@ REPAIRABLE = frozenset({NOT_FOUND, AMBIGUOUS, POSTCONDITION})
 
 _VERBS = {"invoke": "acionar", "key": "pressionar", "set": "preencher", "type": "digitar",
           "toggle": "alternar", "open": "abrir"}
+_TARGET_RADIUS = 48
+
+
+def _same_target_region(before: bytes, after: bytes, point: tuple[int, int], size: tuple[int, int]) -> bool:
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(before)) as old, Image.open(io.BytesIO(after)) as new:
+            if old.size != new.size:
+                return False
+            x, y = point
+            sx, sy = old.width / size[0], old.height / size[1]
+            region = (
+                math.floor(max(0, x - _TARGET_RADIUS) * sx),
+                math.floor(max(0, y - _TARGET_RADIUS) * sy),
+                math.ceil(min(size[0], x + _TARGET_RADIUS + 1) * sx),
+                math.ceil(min(size[1], y + _TARGET_RADIUS + 1) * sy),
+            )
+            return old.crop(region).convert("RGB").tobytes() == new.crop(region).convert("RGB").tobytes()
+    except OSError:
+        return False
 
 
 class Grounder(Protocol):
@@ -215,7 +237,8 @@ class Interpreter:
                 return graph, False
             trace.confirmed = prompt
             now = self.platform.snapshot()
-            if now.nodes != graph.nodes or now.size != graph.size or self.platform.screenshot() != grounding_frame:
+            if now.nodes != graph.nodes or now.size != graph.size or not _same_target_region(
+                    grounding_frame, self.platform.screenshot(), point, graph.size):
                 trace.reason = UNAVAILABLE
                 return graph, False
         elif point is None and trace.risk > envelope.max_risk and not granted and not named:
