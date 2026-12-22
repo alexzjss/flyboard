@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -310,6 +311,31 @@ def test_explorer_search_only_submits_verified_search_box(monkeypatch, readback,
     result = windows_system.search_explorer(desktop, "Downloads")
     expected = SystemResult.VERIFIED if shows_results and "enter" in expected_keys else SystemResult.UNVERIFIED
     assert result is expected and keys == expected_keys
+
+
+@pytest.mark.parametrize("updated,expected", [
+    (True, SystemResult.VERIFIED), (False, SystemResult.UNVERIFIED),
+])
+def test_explorer_repeated_search_with_unchanged_title(monkeypatch, updated, expected):
+    keys = []
+    query = []
+    box = Node("search", "textbox", automation_id="SearchEditBox", actions=frozenset({"focus"}),
+               states=frozenset({"editable", "focused"}))
+    pane = Node("results", "list", automation_id="ItemsView")
+
+    def snapshot():
+        filename = "after.txt" if updated and "enter" in keys else "before.txt"
+        value = query[-1] if query else "previous query"
+        item = Node(filename, "listitem", filename, parent=pane.id)
+        return UIGraph({node.id: node for node in (replace(box, value=value), pane, item)})
+
+    win = SimpleNamespace(window=lambda: (1, None), root_owner=lambda hwnd: hwnd,
+                          is_app_window=lambda *_: True, title=lambda _: "Search Results")
+    desktop = SimpleNamespace(_win=win, cancel=CancelToken(), snapshot=snapshot,
+                              focus=lambda _: None, press=keys.append, insert_text=query.append)
+    monkeypatch.setattr(windows_system, "_until", lambda cancel, check: check())
+    assert windows_system.search_explorer(desktop, "report") is expected
+    assert keys == ["ctrl+a", "enter"]
 
 
 def test_open_uses_topmost_window_when_chrome_has_multiple_windows():

@@ -196,7 +196,7 @@ def search_explorer(platform, query: str) -> SystemResult:
     if not win.is_app_window(hwnd, APPS["explorer"]):
         return SystemResult.UNAVAILABLE
 
-    def searchbox(*, focused=False):
+    def observe(*, focused=False):
         foreground = win.window()[0]
         if win.root_owner(foreground) != hwnd:
             return None
@@ -204,8 +204,20 @@ def search_explorer(platform, query: str) -> SystemResult:
         boxes = [node for node in graph if node.automation_id == "SearchEditBox" and node.role == "textbox"
                  and "editable" in node.states and not {"password", "disabled", "offscreen"} & node.states]
         if len(boxes) == 1 and (not focused or graph.focused == boxes[0]) and win.window()[0] == foreground:
-            return boxes[0]
+            return boxes[0], graph
         return None
+
+    def searchbox(*, focused=False):
+        state = observe(focused=focused)
+        return state[0] if state else None
+
+    def results(graph):
+        panes = [node for node in graph if node.automation_id.casefold() in {"itemsview", "uiitemsview"}
+                 and "offscreen" not in node.states]
+        if len(panes) != 1:
+            return None
+        return frozenset((item.id, item.name) for item in graph
+                         if item.role in {"listitem", "row"} and panes[0] in graph.ancestors(item))
 
     try:
         box = _until(platform.cancel, searchbox)
@@ -221,14 +233,23 @@ def search_explorer(platform, query: str) -> SystemResult:
         platform.insert_text(query)
         if not _until(platform.cancel, lambda: (box := searchbox(focused=True)) and box.value == query):
             return SystemResult.UNVERIFIED
-        before_title = win.title(hwnd)
+        state = observe(focused=True)
+        if not state or state[0].value != query:
+            return SystemResult.UNVERIFIED
+        before_title, before_results = win.title(hwnd), results(state[1])
         platform.press("enter")
 
         def results_visible():
             if win.root_owner(win.window()[0]) != hwnd:
                 return False
             after_title = win.title(hwnd)
-            return bool(before_title and after_title and before_title != after_title)
+            if before_title and after_title and before_title != after_title:
+                return True
+            state = observe()
+            if state and state[0].value == query and before_results is not None:
+                after_results = results(state[1])
+                return after_results is not None and after_results != before_results
+            return False
 
         return SystemResult.VERIFIED if _until(platform.cancel, results_visible) else SystemResult.UNVERIFIED
     except ActionUnavailable:
