@@ -1,5 +1,8 @@
+import json
+from pathlib import Path
+
 from flyboard import config
-from flyboard.app.build import ABSENT, DOUBLE, PAGE, _models, demo
+from flyboard.app.build import ABSENT, CALIBRATIONS, DOUBLE, PAGE, _models, demo
 
 
 def test_demo_d1_to_d4_runs_without_model_servers_and_labels_every_part():
@@ -12,9 +15,34 @@ def test_demo_d1_to_d4_runs_without_model_servers_and_labels_every_part():
     assert rows[3]["verificado"] and rows[3]["confirmacoes"] == 1 and not rows[3]["compilada"]
 
 
-def test_default_models_select_adapters_per_request_on_one_server(monkeypatch):
-    monkeypatch.setattr("flyboard.app.build._llama_up", lambda port: True)
-    models = _models(8091, None, True)
+def test_default_models_use_separate_merged_servers(monkeypatch):
+    ports = []
+
+    def ready(port, *, single_server=False):
+        assert not single_server
+        ports.append(port)
+        return True
+
+    monkeypatch.setattr("flyboard.app.build._llama_up", ready)
+    models = _models(config.LLAMA_PORT, None, True)
+    policy, grounder = models["policy"], models["grounder"]
+    assert ports == [config.LLAMA_PORT, config.VISION_PORT]
+    assert (policy.client.port, grounder.client.port) == tuple(ports)
+    assert policy.client.lora_id is None and grounder.client.lora_id is None
+    assert policy.calibration.estimate(0.95) == 1
+    assert grounder.calibration.estimate(0.75) == 0
+    profile = "holo-fly-l9-q4_k_m-calibration.json"
+    original = Path(__file__).resolve().parents[2] / "configs" / profile
+    assert json.loads((CALIBRATIONS / profile).read_text()) == json.loads(original.read_text())
+
+
+def test_single_server_opt_in_selects_adapters_per_request(monkeypatch):
+    def ready(port, *, single_server=False):
+        assert port == config.LLAMA_PORT and single_server
+        return True
+
+    monkeypatch.setattr("flyboard.app.build._llama_up", ready)
+    models = _models(config.LLAMA_PORT, None, True, single_server=True)
     policy, grounder = models["policy"], models["grounder"]
     assert (policy.client.host, policy.client.port) == (grounder.client.host, grounder.client.port)
     assert (policy.client.lora_id, grounder.client.lora_id) == (0, 1)
@@ -26,3 +54,4 @@ def test_keys_avoid_modifiers_and_ports_are_distinct():
     keys = [*config.PUSH_TO_TALK, config.CONFIRM_YES, config.CONFIRM_NO, config.STOP]
     assert len(set(keys)) == 6 and not any("+" in key for key in keys)
     assert config.LLAMA_PORT != config.WHISPER_PORT
+    assert config.VISION_PORT not in {config.LLAMA_PORT, config.WHISPER_PORT}

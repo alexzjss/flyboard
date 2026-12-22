@@ -60,7 +60,9 @@ def main() -> None:
     parser.add_argument("--headed", action="store_true", help="Mostrar a janela do navegador.")
     parser.add_argument("--skills", default=".flyboard/skills", help="Diretório da biblioteca de habilidades.")
     parser.add_argument("--journal", default=".flyboard/journal.jsonl", help="Caminho para o diário local.")
-    parser.add_argument("--llama-port", type=int, default=config.LLAMA_PORT, help="Porta do servidor llama.cpp local.")
+    parser.add_argument("--llama-port", type=int, default=config.LLAMA_PORT, help="Porta do servidor de texto.")
+    parser.add_argument("--vision-port", type=int, default=config.VISION_PORT, help="Porta do servidor de visão.")
+    parser.add_argument("--single-server", action="store_true", help="Usa um único servidor com LoRAs por requisição.")
     parser.add_argument("--stt-model", type=Path, help="Pasta do modelo faster-whisper (CTranslate2).")
     parser.add_argument("--stt-device", choices=("cpu", "cuda"), default="cpu", help="Dispositivo do STT.")
     parser.add_argument("--no-gui", action="store_true", help="Não abrir painel nem bandeja.")
@@ -75,7 +77,7 @@ def main() -> None:
 
     assemble = partial(build, platform=platform_name, platform_options=options, skills=args.skills,
                        journal=args.journal, llama_port=args.llama_port, stt_model=args.stt_model,
-                       stt_device=args.stt_device)
+                       stt_device=args.stt_device, vision_port=args.vision_port, single_server=args.single_server)
     app = FlyboardApp(lambda io, cancel: assemble(io, cancel=cancel), gui=not args.no_gui,
                       hotkey_backend=PynputHotkeyBackend.create())
     try:

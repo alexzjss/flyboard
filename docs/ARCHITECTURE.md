@@ -315,11 +315,14 @@ Regras da L1: empate entre candidatos (margem < 0,05) derruba a confiança para 
 Depois de uma falha, outra camada só tenta do zero se nenhum passo EDIT ou COMMIT já foi aplicado.
 Caso contrário o kernel para e informa onde parou.
 
-No modo padrão, um servidor serve L9 e L2v-2 por requisição. A L2v só propõe
+Por padrão, dois servidores locais servem os pesos mesclados: L9 na porta 8091,
+com a calibração original, e L2v-2 na 8093. O modo de pouca VRAM usa um servidor
+com adaptadores por requisição e calibração própria. A L2v só propõe
 um clique se L1/L2 não resolveram o pedido e o alvo não consta na árvore.
 O limiar de roteamento acima não é a confiança do ponto: o executor exige
 1,00 de confiança calibrada para clicar sem perguntar e sempre confirma
-ações de risco. Cliques visuais não são aprendidos como skills.
+ações de risco. Como ainda não há calibração para a L2v-2 mesclada, todo ponto
+válido nesse modo exige confirmação. Cliques visuais não são aprendidos como skills.
 
 ## 7. Orçamento de latência
 
