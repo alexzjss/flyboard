@@ -285,8 +285,10 @@ def test_visual_abstains_for_ax_targets_and_nonclick_requests(page, query):
     assert not outcome.ok and outcome.layer != "L2v"
 
 
-@pytest.mark.parametrize("element", ["<h2>Gravar áudio</h2>", "<button>Gravar vídeo</button>"])
-def test_visual_fallback_ignores_nonmatching_accessible_names(page, element):
+@pytest.mark.parametrize("element", [
+    "<h2>Gravar áudio</h2>", "<h2>Gravar</h2>", "<p>Gravar</p>", "<button>Gravar vídeo</button>",
+])
+def test_visual_fallback_ignores_headings_text_and_nonmatching_control_names(page, element):
     page.page.evaluate("(html) => document.body.insertAdjacentHTML('afterbegin', html)", element)
 
     class Grounder:
@@ -298,6 +300,26 @@ def test_visual_fallback_ignores_nonmatching_accessible_names(page, element):
     assert layer.propose(Request("clique em gravar"), page.snapshot()) is not None
     outcome = Kernel(page, ScriptedIO(), grounder=Grounder(), layers=[layer]).command("clique em gravar")
     assert outcome.reason == "unverified" and status(page) == "Gravando"
+
+
+@pytest.mark.parametrize("element,role", [
+    ('<select aria-label="Gravar" disabled><option>Áudio</option></select>', "combobox"),
+    ('<input aria-label="Gravar" readonly>', "textbox"),
+    ('<input type="range" aria-label="Gravar">', "slider"),
+])
+def test_named_controls_without_click_actions_block_visual_fallback(page, element, role):
+    page.page.evaluate("(html) => document.body.insertAdjacentHTML('afterbegin', html)", element)
+    graph = page.snapshot()
+    control = next(node for node in graph if node.role == role and node.name == "Gravar")
+    assert not control.actions & {"invoke", "toggle"}
+    assert VisualLayer().propose(Request("clique em gravar"), graph) is None
+
+    class Grounder:
+        def ground(self, description, png, size):
+            pytest.fail("Named accessible control reached visual grounding")
+
+    program = loads_program('invoke visual "gravar"')
+    assert Interpreter(page, ScriptedIO(), grounder=Grounder()).run(program).reason == "not_found"
 
 
 def test_policy_model_layer_and_prompt_injection_envelope(page):

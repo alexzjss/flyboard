@@ -23,6 +23,10 @@ from flyboard.verifier import resolve
 
 ASK = 0.9  # an unnamed target is put to the user only when the model is at least this sure
 _REQUEST_QUOTED = re.compile(r'«([^»]*)»|' + _QUOTED.pattern)
+_CONTROL_ROLES = frozenset({
+    "button", "link", "textbox", "checkbox", "radio", "combobox", "list", "listitem", "menu",
+    "menuitem", "tab", "toolbar", "slider",
+})
 
 # A verb the request says -> the steps able to carry it out (`op`, or `op arg`).
 _SAID = tuple((re.compile(rf"(?<!\w)(?:{verbs})(?!\w)"), ops) for verbs, ops in (
@@ -179,9 +183,9 @@ class VisualLayer:
 
 def visual_in_tree(target: str, graph: UIGraph) -> bool:
     name = _fold(target.replace("-", " "))
-    click_roles = {"button", "link", "menuitem", "tab", "checkbox", "radio"}
     return bool(name) and any(
-        (node.actions & {"invoke", "toggle"} or node.role in click_roles)
-        and _fold(node.name.replace("-", " ")) == name
+        _fold(node.name.replace("-", " ")) == name
+        and node.role not in {"heading", "text"}
+        and (node.role in _CONTROL_ROLES or node.actions & {"invoke", "toggle", "set_value"})
         for node in graph
     )
