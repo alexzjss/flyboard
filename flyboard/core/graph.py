@@ -11,7 +11,7 @@ from typing import NamedTuple
 ROLES = frozenset({
     "window", "dialog", "button", "link", "textbox", "checkbox", "radio", "combobox", "list",
     "listitem", "menu", "menuitem", "tab", "heading", "text", "image", "canvas", "table", "row",
-    "cell", "toolbar", "status", "slider", "group",
+    "cell", "toolbar", "status", "slider", "switch", "option", "group",
 })
 STATES = frozenset({
     "focused", "disabled", "checked", "expanded", "selected", "editable", "multiline", "password",

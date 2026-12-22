@@ -24,8 +24,8 @@ from flyboard.verifier import resolve
 ASK = 0.9  # an unnamed target is put to the user only when the model is at least this sure
 _REQUEST_QUOTED = re.compile(r'«([^»]*)»|' + _QUOTED.pattern)
 _CONTROL_ROLES = frozenset({
-    "button", "link", "textbox", "checkbox", "radio", "combobox", "list", "listitem", "menu",
-    "menuitem", "tab", "toolbar", "slider",
+    "button", "link", "textbox", "checkbox", "radio", "combobox", "menuitem", "tab",
+    "switch", "slider", "option",
 })
 
 # A verb the request says -> the steps able to carry it out (`op`, or `op arg`).
@@ -184,8 +184,6 @@ class VisualLayer:
 def visual_in_tree(target: str, graph: UIGraph) -> bool:
     name = _fold(target.replace("-", " "))
     return bool(name) and any(
-        _fold(node.name.replace("-", " ")) == name
-        and node.role not in {"heading", "text"}
-        and (node.role in _CONTROL_ROLES or node.actions & {"invoke", "toggle", "set_value"})
+        node.role in _CONTROL_ROLES and _fold(node.name.replace("-", " ")) == name
         for node in graph
     )

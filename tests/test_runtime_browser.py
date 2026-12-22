@@ -325,6 +325,7 @@ def test_visual_abstains_for_ax_targets_and_nonclick_requests(page, query):
 
 @pytest.mark.parametrize("element", [
     "<h2>Gravar áudio</h2>", "<h2>Gravar</h2>", "<p>Gravar</p>", "<button>Gravar vídeo</button>",
+    "<ul><li>Gravar</li></ul>", '<img alt="Gravar" width="10" height="10">',
 ])
 def test_visual_fallback_ignores_headings_text_and_nonmatching_control_names(page, element):
     page.page.evaluate("(html) => document.body.insertAdjacentHTML('afterbegin', html)", element)
@@ -344,6 +345,8 @@ def test_visual_fallback_ignores_headings_text_and_nonmatching_control_names(pag
     ('<select aria-label="Gravar" disabled><option>Áudio</option></select>', "combobox"),
     ('<input aria-label="Gravar" readonly>', "textbox"),
     ('<input type="range" aria-label="Gravar">', "slider"),
+    ('<div role="switch" aria-label="Gravar" aria-checked="false">Off</div>', "switch"),
+    ('<div role="listbox"><div role="option" aria-label="Gravar">Áudio</div></div>', "option"),
 ])
 def test_named_controls_without_click_actions_block_visual_fallback(page, element, role):
     page.page.evaluate("(html) => document.body.insertAdjacentHTML('afterbegin', html)", element)
